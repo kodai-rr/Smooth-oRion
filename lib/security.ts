@@ -1,0 +1,54 @@
+import { timingSafeEqual } from "crypto";
+
+const hits = new Map<string, number[]>();
+
+export function limited(key: string, limit: number, windowMs: number) {
+  const now = Date.now();
+  const recent = (hits.get(key) ?? []).filter((time) => now - time < windowMs);
+  if (recent.length >= limit) {
+    hits.set(key, recent);
+    return true;
+  }
+  recent.push(now);
+  hits.set(key, recent);
+  return false;
+}
+
+export function safeEqual(left: string, right: string) {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  if (a.length !== b.length || a.length === 0) return false;
+  return timingSafeEqual(a, b);
+}
+
+export function publicText(value: string, max = 180) {
+  return value
+    .replace(/[\u0000-\u001f<>]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+}
+
+export function scrub(message: string, secret: string) {
+  const text = publicText(message, 300);
+  if (!secret || secret.length < 6) return text;
+  return text.split(secret).join("[redacted]");
+}
+
+export function httpsUrl(value: unknown) {
+  if (typeof value !== "string" || value.length > 2000) return undefined;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password) return undefined;
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+export function safeSecret(value: unknown, max: number) {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim().slice(0, max);
+  if (!trimmed || /[\u0000-\u001f]/.test(trimmed)) return undefined;
+  return trimmed;
+}

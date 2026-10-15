@@ -1,0 +1,80 @@
+export type XUser = {
+  id: string;
+  name: string;
+  username: string;
+  profileImageUrl?: string;
+};
+
+export type Posted = {
+  id: string;
+  text: string;
+  url: string;
+  createdAt: string;
+};
+
+export type DayCount = {
+  replies: number;
+  drafts: number;
+  posts: number;
+};
+
+export type Stats = {
+  replies: number;
+  drafts: number;
+  posts: number;
+  days: Record<string, DayCount>;
+};
+
+export type SpotifyUser = {
+  id: string;
+  name: string;
+  image?: string;
+};
+
+export type SessionData = {
+  xaiApiKey?: string;
+  xClientId?: string;
+  xClientSecret?: string;
+  spotifyClientId?: string;
+  spotifyClientSecret?: string;
+  model?: string;
+  oauth?: {
+    state: string;
+    verifier: string;
+  };
+  spotifyOauth?: {
+    state: string;
+  };
+  x?: {
+    accessToken: string;
+    refreshToken?: string;
+    expiresAt: number;
+    user: XUser;
+  };
+  spotify?: {
+    accessToken: string;
+    refreshToken?: string;
+    expiresAt: number;
+    user: SpotifyUser;
+  };
+  posts?: Posted[];
+  stats?: Stats;
+};
+
+export type PublicSession = {
+  grok: boolean;
+  grokSource: "saved" | "environment" | null;
+  xConfigured: boolean;
+  xSource: "saved" | "environment" | null;
+  xConnected: boolean;
+  spotifyConfigured: boolean;
+  spotifySource: "saved" | "environment" | null;
+  spotifyConnected: boolean;
+  spotifyUser: SpotifyUser | null;
+  user: XUser | null;
+  posts: Posted[];
+  stats: Stats;
+  model: string;
+  callbackUrl: string;
+  spotifyCallbackUrl: string;
+};
