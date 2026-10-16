@@ -117,7 +117,7 @@ export default function Studio() {
   const [model, setModel] = useState("grok-4.7");
   const [showSecret, setShowSecret] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"x" | "spotify" | null>(null);
   const [spotifyId, setSpotifyId] = useState("");
   const [spotifySecret, setSpotifySecret] = useState("");
   const [now, setNow] = useState<Track | null>(null);
@@ -899,35 +899,53 @@ export default function Studio() {
                   Remove saved app
                 </button>
               ) : null}
-              <p className="note">Callback: {status?.spotifyCallbackUrl || "http://localhost:3000/api/spotify/callback"}</p>
+              <p className="note">Redirect URI: {status?.spotifyCallbackUrl || "http://127.0.0.1:3000/api/spotify/callback"}</p>
             </div>
 
             <div className="card">
               <h2>
                 <Link2 size={22} strokeWidth={1.75} />
-                Callback
+                Redirect URIs
               </h2>
-              <p>In the X developer portal, set the OAuth 2.0 callback to this exact URL. The app type should be a confidential web app, with read and write.</p>
+              <p>
+                Register the address in your browser bar, including the host and port. <code>127.0.0.1</code> and <code>localhost</code> are different URIs. Copy the values below into each developer portal before you press Connect or Link.
+              </p>
+              <p className="uri-label">X callback URI</p>
               <div className="code">
-                <code>{status?.callbackUrl || "http://localhost:3000/api/x/callback"}</code>
+                <code>{status?.callbackUrl || "http://127.0.0.1:3000/api/x/callback"}</code>
                 <button
                   className="ghost"
                   type="button"
                   onClick={() => {
                     void navigator.clipboard.writeText(status?.callbackUrl || "");
-                    setCopied(true);
+                    setCopied("x");
                   }}
                 >
-                  {copied ? <Check size={16} strokeWidth={1.75} /> : <Copy size={16} strokeWidth={1.75} />}
-                  {copied ? "Copied" : "Copy"}
+                  {copied === "x" ? <Check size={16} strokeWidth={1.75} /> : <Copy size={16} strokeWidth={1.75} />}
+                  {copied === "x" ? "Copied" : "Copy"}
+                </button>
+              </div>
+              <p className="uri-label">Spotify redirect URI</p>
+              <div className="code">
+                <code>{status?.spotifyCallbackUrl || "http://127.0.0.1:3000/api/spotify/callback"}</code>
+                <button
+                  className="ghost"
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(status?.spotifyCallbackUrl || "");
+                    setCopied("spotify");
+                  }}
+                >
+                  {copied === "spotify" ? <Check size={16} strokeWidth={1.75} /> : <Copy size={16} strokeWidth={1.75} />}
+                  {copied === "spotify" ? "Copied" : "Copy"}
                 </button>
               </div>
               <ol className="steps">
-                <li>Create a project and app at developer.x.com.</li>
-                <li>Enable OAuth 2.0, user authentication, and tweet write.</li>
-                <li>Paste the callback, then save the client ID and secret here.</li>
-                <li>Create a key at console.x.ai for Grok.</li>
-                <li>Create an app at developer.spotify.com and paste its redirect URI for the listening card.</li>
+                <li>Open Kodai and look at the address bar. If it says 127.0.0.1:3001, every URI you add must use 127.0.0.1 and port 3001.</li>
+                <li>On developer.x.com, open your app, then User authentication settings. Set the type to a confidential web app with Read and Write.</li>
+                <li>Under Callback URI / Redirect URL, paste the X callback. You can set the website URL to the same host with no path, such as http://127.0.0.1:3001.</li>
+                <li>On developer.spotify.com, open the app, then Settings. Under Redirect URIs, add the Spotify URI and save.</li>
+                <li>Paste each client ID and secret into the cards above, save, then press Connect X or Link Spotify.</li>
               </ol>
             </div>
 

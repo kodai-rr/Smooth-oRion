@@ -5,5 +5,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   const session = await getSession();
-  return NextResponse.json(present(session.data, originFrom(request)));
+  return NextResponse.json(present(session.data, originFrom(request)), {
+    headers: { "Cache-Control": "no-store" },
+  });
 }

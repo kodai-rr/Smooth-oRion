@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { credentials, getSession, originFrom } from "@/lib/session";
+import { credentials, originFrom, withSession } from "@/lib/session";
+import { safeEqual } from "@/lib/security";
 import { exchangeCode, fetchMe } from "@/lib/x";
 
 export const dynamic = "force-dynamic";
@@ -21,29 +22,30 @@ export async function GET(request: Request) {
 
   if (denied) return back(origin, "x_denied");
 
-  const session = await getSession();
-  const expected = session.data.oauth;
-  if (!code || !state || !expected || state !== expected.state) {
-    return back(origin, "x_state");
-  }
+  return withSession(async (session) => {
+    const expected = session.data.oauth;
+    if (!code || !state || !expected || !safeEqual(state, expected.state)) {
+      return back(origin, "x_state");
+    }
 
-  try {
-    const creds = credentials(session.data);
-    const token = await exchangeCode(creds, code, expected.verifier, `${origin}/api/x/callback`);
-    const user = await fetchMe(token.access_token);
-    session.data.x = {
-      accessToken: token.access_token,
-      refreshToken: token.refresh_token,
-      expiresAt: Date.now() + (token.expires_in || 7200) * 1000,
-      user,
-    };
-    delete session.data.oauth;
-    await session.save(session.data);
-    return NextResponse.redirect(`${origin}/?view=account&connected=1`);
-  } catch (error) {
-    delete session.data.oauth;
-    await session.save(session.data);
-    const message = error instanceof Error ? error.message : "X login failed.";
-    return back(origin, "x_token", message);
-  }
+    try {
+      const creds = credentials(session.data);
+      const token = await exchangeCode(creds, code, expected.verifier, `${origin}/api/x/callback`);
+      const user = await fetchMe(token.access_token);
+      session.data.x = {
+        accessToken: token.access_token,
+        refreshToken: token.refresh_token,
+        expiresAt: Date.now() + (token.expires_in || 7200) * 1000,
+        user,
+      };
+      delete session.data.oauth;
+      await session.save(session.data);
+      return NextResponse.redirect(`${origin}/?view=account&connected=1`);
+    } catch (error) {
+      delete session.data.oauth;
+      await session.save(session.data);
+      const message = error instanceof Error ? error.message : "X login failed.";
+      return back(origin, "x_token", message);
+    }
+  });
 }

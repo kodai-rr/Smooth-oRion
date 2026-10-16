@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { credentials, getSession } from "@/lib/session";
+import { credentials, withSession } from "@/lib/session";
 import { authorizedToken, createPost, rememberPost, XError } from "@/lib/x";
 
 export const dynamic = "force-dynamic";
@@ -12,24 +12,23 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "That post is longer than X allows." }, { status: 400 });
   }
 
-  const session = await getSession();
-  const creds = credentials(session.data);
+  return withSession(async (session) => {
+    const creds = credentials(session.data);
 
-  try {
-    const token = await authorizedToken(session.data, creds);
-    const id = await createPost(token, text);
-    const post = rememberPost(session.data, id, text);
-    await session.save(session.data);
-    return NextResponse.json({ post });
-  } catch (error) {
-    if (error instanceof XError && (error.status === 401 || /expired|connect/i.test(error.message))) {
-      delete session.data.x;
+    try {
+      const token = await authorizedToken(session.data, creds);
+      const id = await createPost(token, text);
+      const post = rememberPost(session.data, id, text);
       await session.save(session.data);
-    } else {
-      await session.save(session.data);
+      return NextResponse.json({ post });
+    } catch (error) {
+      if (error instanceof XError && error.status === 401) {
+        delete session.data.x;
+        await session.save(session.data);
+      }
+      const message = error instanceof Error ? error.message : "Could not post to X.";
+      const status = error instanceof XError ? error.status : 502;
+      return NextResponse.json({ error: message }, { status });
     }
-    const message = error instanceof Error ? error.message : "Could not post to X.";
-    const status = error instanceof XError ? error.status : 502;
-    return NextResponse.json({ error: message }, { status });
-  }
+  });
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { cleanPost, complete, draftMessages, GrokError, streamChat, type ChatTurn } from "@/lib/grok";
-import { credentials, getSession } from "@/lib/session";
+import { credentials, withSession } from "@/lib/session";
+import { scrub } from "@/lib/security";
 import { bump } from "@/lib/stats";
 import { authorizedToken, createPost, rememberPost, XError } from "@/lib/x";
 
@@ -37,7 +38,7 @@ export async function POST(request: Request) {
 
   if (!body) return NextResponse.json({ error: "Missing request." }, { status: 400 });
 
-  const session = await getSession();
+  return withSession(async (session) => {
   const creds = credentials(session.data);
   if (!creds.xaiApiKey) {
     return NextResponse.json(
@@ -56,7 +57,7 @@ export async function POST(request: Request) {
       return new Response(stream, {
         headers: {
           "Content-Type": "text/event-stream; charset=utf-8",
-          "Cache-Control": "no-cache, no-transform",
+          "Cache-Control": "no-cache, no-transform, no-store",
           Connection: "keep-alive",
         },
       });
@@ -92,15 +93,19 @@ export async function POST(request: Request) {
       } catch (error) {
         await session.save(session.data);
         const postError = error instanceof Error ? error.message : "X did not accept the post.";
-        return NextResponse.json({ text, post: null, postError });
+        return NextResponse.json({ text, post: null, postError: scrub(postError, creds.xaiApiKey) });
       }
     }
 
     return NextResponse.json({ error: "Unknown Grok mode." }, { status: 400 });
   } catch (error) {
     const raw = error instanceof Error ? error.message : "Grok failed.";
-    const message = raw === "fetch failed" ? "Could not reach Grok. Check your connection and API key." : raw;
+    const message = scrub(
+      raw === "fetch failed" ? "Could not reach Grok. Check your connection and API key." : raw,
+      creds.xaiApiKey,
+    );
     const status = error instanceof GrokError || error instanceof XError ? error.status : 502;
     return NextResponse.json({ error: message }, { status: status >= 400 && status < 600 ? status : 502 });
   }
+  });
 }

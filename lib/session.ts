@@ -1,22 +1,14 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  randomBytes,
-  scryptSync,
-} from "crypto";
-import { promises as fs } from "fs";
-import path from "path";
+import { randomBytes } from "crypto";
 import { cookies } from "next/headers";
+import { readSession, removeSession, writeSession } from "./store";
 import type { PublicSession, SessionData } from "./types";
 import { emptyStats } from "./stats";
 
 const COOKIE = "kodai_sid";
-const DIR = path.join(process.cwd(), "data", "sessions");
-const MAGIC = Buffer.from("KD1");
+const MAX_AGE = 60 * 60 * 24 * 30;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
 const tails = new Map<string, Promise<unknown>>();
-let derived: { secret: string; key: Buffer } | null = null;
 
 export function sessionCookie(id: string) {
   const secure = process.env.NODE_ENV === "production";
@@ -28,7 +20,7 @@ export function sessionCookie(id: string) {
       sameSite: "lax" as const,
       secure,
       path: "/",
-      maxAge: 60 * 60 * 24 * 30,
+      maxAge: MAX_AGE,
     },
   };
 }
@@ -50,17 +42,6 @@ export type SessionHandle = {
 
 function env(name: string) {
   return process.env[name]?.trim() || "";
-}
-
-function secretKey() {
-  const secret = env("SESSION_SECRET");
-  if (secret.length < 16) {
-    throw new Error("Set SESSION_SECRET to at least 16 characters.");
-  }
-  if (derived?.secret === secret) return derived.key;
-  const key = scryptSync(secret, "kodai-x-grok-v1", 32);
-  derived = { secret, key };
-  return key;
 }
 
 function safeModel(value: string) {
@@ -111,65 +92,6 @@ function safeId(value: string | undefined) {
   return value && /^[a-f0-9]{32}$/.test(value) ? value : null;
 }
 
-function parseSession(raw: string): SessionData {
-  try {
-    const parsed = JSON.parse(raw, (key, value) => {
-      if (key === "__proto__" || key === "constructor" || key === "prototype") return undefined;
-      return value;
-    }) as SessionData;
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function seal(data: SessionData) {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", secretKey(), iv);
-  const body = Buffer.concat([cipher.update(JSON.stringify(data), "utf8"), cipher.final()]);
-  return Buffer.concat([MAGIC, iv, cipher.getAuthTag(), body]);
-}
-
-function unseal(buf: Buffer): SessionData {
-  if (buf.length < MAGIC.length + 12 + 16 || !buf.subarray(0, MAGIC.length).equals(MAGIC)) return {};
-  try {
-    const iv = buf.subarray(3, 15);
-    const tag = buf.subarray(15, 31);
-    const body = buf.subarray(31);
-    const decipher = createDecipheriv("aes-256-gcm", secretKey(), iv);
-    decipher.setAuthTag(tag);
-    const json = Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
-    return parseSession(json);
-  } catch {
-    return {};
-  }
-}
-
-function fileFor(id: string) {
-  if (!safeId(id)) throw new Error("Invalid session.");
-  return path.join(DIR, `${id}.json`);
-}
-
-async function readFile(id: string): Promise<SessionData> {
-  try {
-    const buf = await fs.readFile(fileFor(id));
-    if (buf[0] === 0x7b) return parseSession(buf.toString("utf8"));
-    return unseal(buf);
-  } catch {
-    return {};
-  }
-}
-
-async function writeFile(id: string, data: SessionData) {
-  await fs.mkdir(DIR, { recursive: true, mode: 0o700 });
-  await fs.chmod(DIR, 0o700).catch(() => {});
-  const file = fileFor(id);
-  const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
-  await fs.writeFile(tmp, seal(data), { mode: 0o600 });
-  await fs.rename(tmp, file);
-  await fs.chmod(file, 0o600).catch(() => {});
-}
-
 function lock<T>(id: string, fn: () => Promise<T>): Promise<T> {
   const prev = tails.get(id) ?? Promise.resolve();
   const run = prev.then(fn, fn);
@@ -196,18 +118,19 @@ export async function getSession(): Promise<SessionHandle> {
     const cookie = sessionCookie(id);
     jar.set(cookie.name, cookie.value, cookie.options);
   }
-  const data = await readFile(id);
-  return {
+  const data = (await readSession(id)) ?? {};
+  const handle: SessionHandle = {
     id,
     data,
-    save: (next?: SessionData) => writeFile(id, next ?? data),
+    save: (next?: SessionData) => writeSession(id, next ?? handle.data),
   };
+  return handle;
 }
 
 export async function withSession<T>(fn: (session: SessionHandle) => Promise<T>) {
   const session = await getSession();
   return lock(session.id, async () => {
-    session.data = await readFile(session.id);
+    session.data = (await readSession(session.id)) ?? {};
     return fn(session);
   });
 }
@@ -216,25 +139,41 @@ export async function rotateSession(data: SessionData) {
   const jar = await cookies();
   const current = await readCookieId();
   const nextId = randomBytes(16).toString("hex");
-  await writeFile(nextId, data);
+  await writeSession(nextId, data);
   const cookie = sessionCookie(nextId);
   jar.set(cookie.name, cookie.value, cookie.options);
-  if (current) await fs.unlink(fileFor(current)).catch(() => {});
+  if (current && current !== nextId) await removeSession(current);
   return cookie;
 }
 
-export function originFrom(request: Request) {
-  const configured = env("APP_URL").replace(/\/$/, "");
-  if (configured) {
-    const url = new URL(configured);
-    if (url.protocol !== "http:" && url.protocol !== "https:") {
-      throw new Error("APP_URL must be http or https.");
+function localOrigin(request: Request) {
+  const requestUrl = new URL(request.url);
+  const candidates = [request.headers.get("host")?.trim(), requestUrl.host];
+  for (const host of candidates) {
+    if (!host) continue;
+    try {
+      const parsed = new URL(`${requestUrl.protocol}//${host}`);
+      if (!LOCAL_HOSTS.has(parsed.hostname)) continue;
+      const protocol = requestUrl.protocol === "https:" ? "https:" : "http:";
+      return `${protocol}//${parsed.host}`;
+    } catch {
+      continue;
     }
-    return url.origin;
   }
-  const url = new URL(request.url);
-  if (!LOCAL_HOSTS.has(url.hostname)) {
-    throw new Error("Set APP_URL before connecting accounts on this host.");
+  return null;
+}
+
+export function originFrom(request: Request) {
+  // Stay on the host and port that set the session cookie. APP_URL can point at
+  // a different local server, which drops the cookie and renders a broken page.
+  const local = localOrigin(request);
+  if (local) return local;
+
+  const configured = env("APP_URL").replace(/\/$/, "");
+  if (!configured) throw new Error("Set APP_URL before connecting accounts on this host.");
+  const url = new URL(configured);
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error("APP_URL must be http or https.");
   }
   return url.origin;
 }
