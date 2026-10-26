@@ -1,5 +1,3 @@
-const GROK_URL = "https://api.x.ai/v1/chat/completions";
-
 export class GrokError extends Error {
   status: number;
   constructor(message: string, status = 400) {
@@ -45,50 +43,60 @@ function textOf(content: unknown): string {
   return "";
 }
 
-function readError(payload: unknown, status: number) {
+function readError(payload: unknown, status: number, label: string) {
   if (payload && typeof payload === "object") {
     const record = payload as { error?: { message?: string } | string; message?: string };
     if (typeof record.error === "string") return record.error;
     if (record.error?.message) return record.error.message;
     if (record.message) return record.message;
   }
-  if (status === 401 || status === 403) return "Grok refused the API key. Check it in Account.";
-  return "Grok could not complete that request.";
+  if (status === 401 || status === 403) return `${label} refused the API key. Check it in Account.`;
+  return `${label} could not complete that request.`;
 }
 
-export async function complete(apiKey: string, model: string, messages: { role: string; content: string }[]) {
-  const response = await fetch(GROK_URL, {
+export type ChatTarget = {
+  url: string;
+  apiKey: string;
+  model: string;
+  label: string;
+  headers?: Record<string, string>;
+};
+
+export async function complete(target: ChatTarget, messages: { role: string; content: string }[]) {
+  const response = await fetch(target.url, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      Authorization: `Bearer ${target.apiKey}`,
       "Content-Type": "application/json",
+      ...target.headers,
     },
-    body: JSON.stringify({ model, messages, stream: false }),
+    body: JSON.stringify({ model: target.model, messages, stream: false }),
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new GrokError(readError(payload, response.status), response.status);
+  if (!response.ok) throw new GrokError(readError(payload, response.status, target.label), response.status);
   const content = textOf(payload?.choices?.[0]?.message?.content);
-  if (!content.trim()) throw new GrokError("Grok returned an empty reply.");
+  if (!content.trim()) throw new GrokError(`${target.label} returned an empty reply.`);
   return content.trim();
 }
 
-export async function streamChat(apiKey: string, model: string, turns: ChatTurn[]) {
+export async function streamChat(target: ChatTarget, turns: ChatTurn[], system = CHAT_SYSTEM) {
   const messages = [
-    { role: "system", content: CHAT_SYSTEM },
+    { role: "system", content: system },
     ...turns.map((turn) => ({ role: turn.role, content: turn.content })),
   ];
-  const response = await fetch(GROK_URL, {
+  const response = await fetch(target.url, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      Authorization: `Bearer ${target.apiKey}`,
       "Content-Type": "application/json",
+      ...target.headers,
     },
-    body: JSON.stringify({ model, messages, stream: true }),
+    body: JSON.stringify({ model: target.model, messages, stream: true }),
   });
 
   if (!response.ok || !response.body) {
     const payload = await response.json().catch(() => ({}));
-    throw new GrokError(readError(payload, response.status), response.status);
+    throw new GrokError(readError(payload, response.status, target.label), response.status);
   }
 
   const upstream = response.body;

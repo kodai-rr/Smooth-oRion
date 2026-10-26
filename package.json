@@ -9,9 +9,11 @@
   },
   "dependencies": {
     "lucide-react": "^1.57.0",
-    "next": "^15.5.4",
+    "next": "15.5.28",
     "react": "^19.1.1",
-    "react-dom": "^19.1.1"
+    "react-dom": "^19.1.1",
+    "satellite.js": "^5.0.0",
+    "trystero": "^0.26.0"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",

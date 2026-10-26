@@ -64,8 +64,23 @@ function basic(creds: Creds) {
   return `Basic ${Buffer.from(`${creds.spotifyClientId}:${creds.spotifyClientSecret}`).toString("base64")}`;
 }
 
+async function spotifyFetch(url: string, init: RequestInit) {
+  try {
+    return await fetch(url, init);
+  } catch (error) {
+    const cause = error instanceof Error ? (error as { cause?: { code?: string } }).cause : undefined;
+    const offline = cause?.code === "ENOTFOUND" || cause?.code === "EAI_AGAIN" || cause?.code === "ECONNREFUSED" || cause?.code === "ENETUNREACH";
+    throw new SpotifyError(
+      offline
+        ? "Could not reach Spotify from this machine. Check the connection, then link again."
+        : "Could not reach Spotify. Link again in a moment.",
+      502,
+    );
+  }
+}
+
 async function tokenRequest(creds: Creds, body: URLSearchParams): Promise<TokenResponse> {
-  const response = await fetch(TOKEN, {
+  const response = await spotifyFetch(TOKEN, {
     method: "POST",
     headers: {
       Authorization: basic(creds),
@@ -102,7 +117,7 @@ export function refreshAccess(creds: Creds, refreshToken: string) {
 }
 
 export async function fetchProfile(token: string): Promise<SpotifyUser> {
-  const response = await fetch(`${API}/me`, { headers: { Authorization: `Bearer ${token}` } });
+  const response = await spotifyFetch(`${API}/me`, { headers: { Authorization: `Bearer ${token}` } });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new SpotifyError(readError(payload) || "Could not read the Spotify profile.", response.status);
   const image = Array.isArray(payload.images) ? payload.images[0]?.url : undefined;
@@ -114,7 +129,7 @@ export async function fetchProfile(token: string): Promise<SpotifyUser> {
 }
 
 export async function fetchNow(token: string): Promise<NowPlaying | null> {
-  const response = await fetch(`${API}/me/player/currently-playing`, {
+  const response = await spotifyFetch(`${API}/me/player/currently-playing`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (response.status === 204) return null;
@@ -125,7 +140,7 @@ export async function fetchNow(token: string): Promise<NowPlaying | null> {
 }
 
 export async function fetchRecent(token: string): Promise<RecentTrack[]> {
-  const response = await fetch(`${API}/me/player/recently-played?limit=5`, {
+  const response = await spotifyFetch(`${API}/me/player/recently-played?limit=5`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   const payload = await response.json().catch(() => ({}));

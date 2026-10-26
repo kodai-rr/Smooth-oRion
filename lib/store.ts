@@ -22,6 +22,7 @@ const SECRET_NAMES = [
   "x.refreshToken",
   "spotify.accessToken",
   "spotify.refreshToken",
+  "providerKeys",
 ] as const;
 
 type SecretName = (typeof SECRET_NAMES)[number];
@@ -105,9 +106,13 @@ function detach(data: SessionData) {
   keep("xaiApiKey", payload.xaiApiKey);
   keep("xClientSecret", payload.xClientSecret);
   keep("spotifyClientSecret", payload.spotifyClientSecret);
+  if (payload.providerKeys && Object.keys(payload.providerKeys).length) {
+    keep("providerKeys", JSON.stringify(payload.providerKeys));
+  }
   delete payload.xaiApiKey;
   delete payload.xClientSecret;
   delete payload.spotifyClientSecret;
+  delete payload.providerKeys;
 
   if (payload.oauth) {
     keep("oauth.verifier", payload.oauth.verifier);
@@ -142,6 +147,15 @@ function attach(payload: SessionData, secrets: Map<string, string>): SessionData
   if (xaiApiKey) data.xaiApiKey = xaiApiKey;
   if (xClientSecret) data.xClientSecret = xClientSecret;
   if (spotifyClientSecret) data.spotifyClientSecret = spotifyClientSecret;
+  const providerKeys = take("providerKeys");
+  if (providerKeys) {
+    try {
+      const parsed = JSON.parse(providerKeys) as SessionData["providerKeys"];
+      if (parsed && typeof parsed === "object") data.providerKeys = parsed;
+    } catch {
+      // Leave the keys unset when the sealed record cannot be read.
+    }
+  }
   if (data.oauth) data.oauth = { ...data.oauth, verifier: take("oauth.verifier") || "" };
   if (data.x) {
     data.x = {

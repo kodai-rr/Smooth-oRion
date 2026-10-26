@@ -1,0 +1,329 @@
+import { degreesLat, degreesLong, eciToGeodetic, gstime, propagate, twoline2satrec } from "satellite.js";
+
+export type EyeBox = {
+  id: string;
+  label: string;
+  lamin: number;
+  lomin: number;
+  lamax: number;
+  lomax: number;
+};
+
+export const EYE_BOXES: EyeBox[] = [
+  { id: "atlantic", label: "North Atlantic", lamin: 20, lomin: -80, lamax: 65, lomax: 10 },
+  { id: "europe", label: "Europe", lamin: 35, lomin: -12, lamax: 62, lomax: 32 },
+  { id: "pacific", label: "West Pacific", lamin: 10, lomin: 110, lamax: 50, lomax: 180 },
+  { id: "americas", label: "Americas", lamin: -40, lomin: -130, lamax: 55, lomax: -35 },
+];
+
+export const EYE_LAYERS = ["flight", "military", "satellite", "quake", "storm", "launch", "event"] as const;
+export type EyeLayer = (typeof EYE_LAYERS)[number];
+export type SignalLayer = EyeLayer | "lane";
+
+export type Marker = {
+  id: string;
+  layer: SignalLayer;
+  title: string;
+  detail: string;
+  lat: number;
+  lon: number;
+  heading?: number;
+};
+
+export type EyePicture = {
+  box: string;
+  label: string;
+  at: number;
+  markers: Marker[];
+  counts: Record<EyeLayer, number>;
+  notes: string[];
+};
+
+const SAT_GROUPS = [
+  { id: "stations", cap: 40 },
+  { id: "gps-ops", cap: 40 },
+  { id: "visual", cap: 80 },
+  { id: "starlink", cap: 120 },
+] as const;
+
+export function eyeBox(id: string | null) {
+  return EYE_BOXES.find((box) => box.id === id) ?? EYE_BOXES[0];
+}
+
+function sample<T>(items: T[], max: number) {
+  if (items.length <= max) return items;
+  const step = items.length / max;
+  const picked: T[] = [];
+  for (let index = 0; index < max; index += 1) picked.push(items[Math.floor(index * step)]);
+  return picked;
+}
+
+function coordinatePair(value: unknown): number[] {
+  let cursor = value;
+  while (Array.isArray(cursor) && Array.isArray(cursor[0])) cursor = cursor[0];
+  return Array.isArray(cursor) ? cursor : [];
+}
+
+async function readText(url: string, timeoutMs: number) {
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: { Accept: "application/json, text/plain, */*", "User-Agent": "Kodai/1.0" },
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error(String(response.status));
+  return response.text();
+}
+
+function slot<T>(ttl: number) {
+  let cached: { at: number; value: T } | null = null;
+  let pending: Promise<T> | null = null;
+  return async (load: () => Promise<T>, empty: T) => {
+    if (cached && Date.now() - cached.at < ttl) return cached.value;
+    if (pending) return pending;
+    pending = load()
+      .then((value) => {
+        cached = { at: Date.now(), value };
+        return value;
+      })
+      .catch(() => cached?.value ?? empty)
+      .finally(() => {
+        pending = null;
+      });
+    return pending;
+  };
+}
+
+const flightsOf = new Map<string, ReturnType<typeof slot<Marker[]>>>();
+const militaryOf = slot<Marker[]>(12_000);
+const quakesOf = slot<Marker[]>(60_000);
+const satsOf = slot<Marker[]>(45_000);
+const stormsOf = slot<Marker[]>(120_000);
+const launchesOf = slot<Marker[]>(180_000);
+const eventsOf = slot<Marker[]>(120_000);
+
+async function loadFlights(box: EyeBox) {
+  let load = flightsOf.get(box.id);
+  if (!load) {
+    load = slot<Marker[]>(12_000);
+    flightsOf.set(box.id, load);
+  }
+  return load(async () => {
+    const url = `https://opensky-network.org/api/states/all?lamin=${box.lamin}&lomin=${box.lomin}&lamax=${box.lamax}&lomax=${box.lomax}`;
+    const payload = JSON.parse(await readText(url, 4500)) as { states?: unknown[][] | null };
+    const rows = Array.isArray(payload.states) ? payload.states : [];
+    return sample(
+      rows.flatMap((row) => {
+        const lat = Number(row[6]);
+        const lon = Number(row[5]);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return [];
+        const call = String(row[1] ?? "").trim() || String(row[0] ?? "flight");
+        const alt = Math.round(Number(row[7]) || 0);
+        const vel = Math.round(Number(row[9]) || 0);
+        const heading = Number(row[10]);
+        const head = Number.isFinite(heading) ? Math.round(heading) : undefined;
+        return [{ id: `flight:${row[0]}`, layer: "flight" as const, title: call, detail: `${alt} m · ${vel} m/s${head != null ? ` · ${head}°` : ""}`, lat, lon, heading: head }];
+      }),
+      280,
+    );
+  }, []);
+}
+
+async function loadMilitary() {
+  return militaryOf(async () => {
+    const payload = JSON.parse(await readText("https://api.adsb.lol/v2/mil", 4500)) as { ac?: Record<string, unknown>[] };
+    return (payload.ac ?? []).flatMap((row) => {
+      const lat = Number(row.lat);
+      const lon = Number(row.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return [];
+      const call = String(row.flight ?? row.r ?? row.hex ?? "military").trim();
+      const alt = Math.round(Number(row.alt_baro) || 0);
+      const heading = Number(row.track);
+      const head = Number.isFinite(heading) ? Math.round(heading) : undefined;
+      return [{ id: `mil:${row.hex ?? call}`, layer: "military" as const, title: call, detail: `${alt} ft · public ADS-B${head != null ? ` · ${head}°` : ""}`, lat, lon, heading: head }];
+    });
+  }, []);
+}
+
+function parseLatLon(lat: string, lon: string) {
+  const latMatch = /^(-?\d+(?:\.\d+)?)([NS])$/i.exec(lat.trim());
+  const lonMatch = /^(-?\d+(?:\.\d+)?)([EW])$/i.exec(lon.trim());
+  if (!latMatch || !lonMatch) return null;
+  const latitude = Number(latMatch[1]) * (latMatch[2].toUpperCase() === "S" ? -1 : 1);
+  const longitude = Number(lonMatch[1]) * (lonMatch[2].toUpperCase() === "W" ? -1 : 1);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+  return { lat: latitude, lon: longitude };
+}
+
+function tleRecords(text: string) {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const records: { name: string; one: string; two: string }[] = [];
+  for (let index = 0; index < lines.length; ) {
+    if (lines[index].startsWith("1 ") && lines[index + 1]?.startsWith("2 ")) {
+      records.push({ name: "Satellite", one: lines[index], two: lines[index + 1] });
+      index += 2;
+    } else if (lines[index + 1]?.startsWith("1 ") && lines[index + 2]?.startsWith("2 ")) {
+      records.push({ name: lines[index].slice(0, 24).trim(), one: lines[index + 1], two: lines[index + 2] });
+      index += 3;
+    } else {
+      index += 1;
+    }
+  }
+  return records;
+}
+
+function placeSatellites(text: string, cap: number, group: string) {
+  const now = new Date();
+  const gmst = gstime(now);
+  const placed: Marker[] = [];
+  for (const record of sample(tleRecords(text), cap)) {
+    try {
+      const satrec = twoline2satrec(record.one, record.two);
+      const propagated = propagate(satrec, now);
+      if (!propagated || typeof propagated.position === "boolean" || !propagated.position) continue;
+      const geo = eciToGeodetic(propagated.position, gmst);
+      const lat = degreesLat(geo.latitude);
+      const lon = degreesLong(geo.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      placed.push({
+        id: `sat:${group}:${record.two.slice(2, 7).trim()}`,
+        layer: "satellite",
+        title: record.name,
+        detail: group,
+        lat,
+        lon,
+      });
+    } catch {
+      // A bad element line is skipped. The rest of the group still plots.
+    }
+  }
+  return placed;
+}
+
+async function loadSatellites() {
+  return satsOf(async () => {
+    const groups = await Promise.all(
+      SAT_GROUPS.map(async (group) => {
+        try {
+          const text = await readText(`https://celestrak.org/NORAD/elements/gp.php?GROUP=${group.id}&FORMAT=tle`, group.id === "starlink" ? 6000 : 4000);
+          return placeSatellites(text, group.cap, group.id);
+        } catch {
+          return [];
+        }
+      }),
+    );
+    return groups.flat();
+  }, []);
+}
+
+async function loadQuakes() {
+  return quakesOf(async () => {
+    const payload = JSON.parse(await readText("https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson", 4500)) as {
+      features?: { id?: string; properties?: { mag?: number; place?: string }; geometry?: { coordinates?: number[] } }[];
+    };
+    return (payload.features ?? [])
+      .flatMap((feature) => {
+        const [lon, lat] = feature.geometry?.coordinates ?? [];
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return [];
+        const mag = Math.round((Number(feature.properties?.mag) || 0) * 10) / 10;
+        return [{ id: `quake:${feature.id}`, layer: "quake" as const, title: `M ${mag}`, detail: String(feature.properties?.place ?? "Earthquake").slice(0, 80), lat, lon }];
+      })
+      .sort((left, right) => Number(right.title.slice(2)) - Number(left.title.slice(2)))
+      .slice(0, 24);
+  }, []);
+}
+
+async function loadStorms() {
+  return stormsOf(async () => {
+    const payload = JSON.parse(await readText("https://www.nhc.noaa.gov/CurrentStorms.json", 4500)) as {
+      activeStorms?: { id?: string; name?: string; classification?: string; latitude?: string; longitude?: string; intensity?: string }[];
+    };
+    return (payload.activeStorms ?? []).flatMap((storm) => {
+      const point = parseLatLon(String(storm.latitude ?? ""), String(storm.longitude ?? ""));
+      if (!point) return [];
+      return [{
+        id: `storm:${storm.id ?? storm.name}`,
+        layer: "storm" as const,
+        title: storm.name || "Storm",
+        detail: `${storm.classification ?? "Storm"}${storm.intensity ? ` · ${storm.intensity} kt` : ""}`,
+        ...point,
+      }];
+    });
+  }, []);
+}
+
+async function loadLaunches() {
+  return launchesOf(async () => {
+    const payload = JSON.parse(await readText("https://ll.thespacedevs.com/2.2.0/launch/upcoming/?limit=8", 4500)) as {
+      results?: { id?: string; name?: string; net?: string; pad?: { latitude?: number | string; longitude?: number | string; name?: string } }[];
+    };
+    return (payload.results ?? []).flatMap((launch) => {
+      const lat = Number(launch.pad?.latitude);
+      const lon = Number(launch.pad?.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return [];
+      return [{
+        id: `launch:${launch.id ?? launch.name}`,
+        layer: "launch" as const,
+        title: String(launch.name ?? "Launch").slice(0, 80),
+        detail: launch.net ? new Date(launch.net).toUTCString() : launch.pad?.name || "Upcoming",
+        lat,
+        lon,
+      }];
+    });
+  }, []);
+}
+
+async function loadEvents() {
+  return eventsOf(async () => {
+    const payload = JSON.parse(await readText("https://eonet.gsfc.nasa.gov/api/v3/events?status=open&limit=24", 4500)) as {
+      events?: { id?: string; title?: string; categories?: { title?: string }[]; geometry?: { coordinates?: number[] }[] }[];
+    };
+    return (payload.events ?? []).flatMap((event) => {
+      const geometry = event.geometry?.[event.geometry.length - 1];
+      const [lon, lat] = coordinatePair(geometry?.coordinates);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return [];
+      return [{
+        id: `event:${event.id}`,
+        layer: "event" as const,
+        title: String(event.title ?? "Event").slice(0, 80),
+        detail: event.categories?.[0]?.title || "Earth event",
+        lat,
+        lon,
+      }];
+    });
+  }, []);
+}
+
+export async function eyePicture(boxId: string | null): Promise<EyePicture> {
+  const box = eyeBox(boxId);
+  const [flights, military, satellites, quakes, storms, launches, events] = await Promise.all([
+    loadFlights(box),
+    loadMilitary(),
+    loadSatellites(),
+    loadQuakes(),
+    loadStorms(),
+    loadLaunches(),
+    loadEvents(),
+  ]);
+  const groups: Record<EyeLayer, Marker[]> = { flight: flights, military, satellite: satellites, quake: quakes, storm: storms, launch: launches, event: events };
+  const notes: string[] = [];
+  if (!flights.length) notes.push("Civil flights are quiet in this window.");
+  if (!military.length) notes.push("No military ADS-B right now.");
+  if (!satellites.length) notes.push("Orbital elements have not arrived yet.");
+  const markers = EYE_LAYERS.flatMap((layer) => groups[layer]);
+  return {
+    box: box.id,
+    label: box.label,
+    at: Date.now(),
+    markers,
+    counts: {
+      flight: flights.length,
+      military: military.length,
+      satellite: satellites.length,
+      quake: quakes.length,
+      storm: storms.length,
+      launch: launches.length,
+      event: events.length,
+    },
+    notes,
+  };
+}

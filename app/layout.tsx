@@ -10,7 +10,7 @@ const jakarta = Plus_Jakarta_Sans({
 
 export const metadata: Metadata = {
   title: "Kodai",
-  description: "A studio for talking with Grok and posting on X.",
+  description: "A private studio for thinking, listening, and posting.",
   robots: { index: false, follow: false },
 };
 

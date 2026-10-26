@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { readSession, removeSession, writeSession } from "./store";
 import type { PublicSession, SessionData } from "./types";
 import { emptyStats } from "./stats";
+import { envKeyName, modelLabel, modelTier, PROVIDER_IDS, safeModel, safeProvider, type ProviderId } from "./models";
 
 const COOKIE = "kodai_sid";
 const MAX_AGE = 60 * 60 * 24 * 30;
@@ -31,7 +32,10 @@ export type Creds = {
   xClientSecret: string;
   spotifyClientId: string;
   spotifyClientSecret: string;
+  provider: ProviderId;
   model: string;
+  apiKey: string;
+  secrets: string[];
 };
 
 export type SessionHandle = {
@@ -44,34 +48,55 @@ function env(name: string) {
   return process.env[name]?.trim() || "";
 }
 
-function safeModel(value: string) {
-  return /^[A-Za-z0-9._:-]{1,64}$/.test(value) ? value : "grok-4.7";
+function savedProviderKey(data: SessionData, provider: ProviderId) {
+  if (provider === "xai") return data.xaiApiKey?.trim() || "";
+  return data.providerKeys?.[provider]?.trim() || "";
 }
 
 export function credentials(data: SessionData): Creds {
-  const savedKey = data.xaiApiKey?.trim() || "";
+  const provider = safeProvider(data.provider);
+  const savedKey = savedProviderKey(data, provider);
   const savedId = data.xClientId?.trim() || "";
   const savedSecret = data.xClientSecret?.trim() || "";
   const savedSpotify = data.spotifyClientId?.trim() || "";
   const savedSpotifySecret = data.spotifyClientSecret?.trim() || "";
+  const xaiApiKey = data.xaiApiKey?.trim() || env("XAI_API_KEY");
+  const apiKey = savedKey || env(envKeyName(provider));
+  const secrets = [xaiApiKey, apiKey, ...PROVIDER_IDS.map((id) => savedProviderKey(data, id) || env(envKeyName(id)))].filter(
+    (value, index, all) => value.length >= 6 && all.indexOf(value) === index,
+  );
   return {
-    xaiApiKey: savedKey || env("XAI_API_KEY"),
+    xaiApiKey,
     xClientId: savedId || env("X_CLIENT_ID"),
     xClientSecret: savedSecret || env("X_CLIENT_SECRET"),
     spotifyClientId: savedSpotify || env("SPOTIFY_CLIENT_ID"),
     spotifyClientSecret: savedSpotifySecret || env("SPOTIFY_CLIENT_SECRET"),
-    model: safeModel(data.model?.trim() || env("GROK_MODEL") || "grok-4.7"),
+    provider,
+    model: safeModel(data.model, provider),
+    apiKey,
+    secrets,
   };
 }
 
 export function present(data: SessionData, origin: string): PublicSession {
   const creds = credentials(data);
-  const savedKey = Boolean(data.xaiApiKey?.trim());
+  const savedKey = Boolean(savedProviderKey(data, creds.provider));
   const savedId = Boolean(data.xClientId?.trim());
   const savedSpotify = Boolean(data.spotifyClientId?.trim());
+  const keys = Object.fromEntries(
+    PROVIDER_IDS.map((id) => [id, Boolean(savedProviderKey(data, id) || env(envKeyName(id)))]),
+  );
   return {
     grok: Boolean(creds.xaiApiKey),
-    grokSource: savedKey ? "saved" : creds.xaiApiKey ? "environment" : null,
+    grokSource: data.xaiApiKey?.trim() ? "saved" : creds.xaiApiKey ? "environment" : null,
+    provider: creds.provider,
+    model: creds.model,
+    modelLabel: modelLabel(creds.provider, creds.model),
+    tier: modelTier(creds.provider, creds.model),
+    llm: Boolean(creds.apiKey),
+    llmSource: savedKey ? "saved" : creds.apiKey ? "environment" : null,
+    keys,
+    savedKeys: Object.fromEntries(PROVIDER_IDS.map((id) => [id, Boolean(savedProviderKey(data, id))])),
     xConfigured: Boolean(creds.xClientId),
     xSource: savedId ? "saved" : creds.xClientId ? "environment" : null,
     xConnected: Boolean(data.x?.accessToken && data.x.user),
@@ -82,7 +107,6 @@ export function present(data: SessionData, origin: string): PublicSession {
     user: data.x?.user ?? null,
     posts: data.posts ?? [],
     stats: data.stats ?? emptyStats(),
-    model: creds.model,
     callbackUrl: `${origin}/api/x/callback`,
     spotifyCallbackUrl: `${origin}/api/spotify/callback`,
   };

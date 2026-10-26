@@ -37,7 +37,9 @@ export type SessionData = {
   xClientSecret?: string;
   spotifyClientId?: string;
   spotifyClientSecret?: string;
+  provider?: string;
   model?: string;
+  providerKeys?: Partial<Record<"openrouter" | "groq" | "gemini" | "openai" | "anthropic", string>>;
   oauth?: {
     state: string;
     verifier: string;
@@ -74,7 +76,14 @@ export type PublicSession = {
   user: XUser | null;
   posts: Posted[];
   stats: Stats;
+  provider: string;
   model: string;
+  modelLabel: string;
+  tier: "free" | "paid";
+  llm: boolean;
+  llmSource: "saved" | "environment" | null;
+  keys: Record<string, boolean>;
+  savedKeys: Record<string, boolean>;
   callbackUrl: string;
   spotifyCallbackUrl: string;
 };

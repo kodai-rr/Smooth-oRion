@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Room from "./room";
+import EyeView from "./eye";
+import { PROVIDERS, type ProviderId } from "@/lib/models";
 import {
   AlertCircle,
   AlignLeft,
@@ -8,6 +11,7 @@ import {
   AtSign,
   Check,
   CircleCheck,
+  CircleHelp,
   Copy,
   Eye,
   EyeOff,
@@ -20,17 +24,20 @@ import {
   MessageCircle,
   Music2,
   PenLine,
+  Radar,
   RefreshCw,
   Smile,
   Sparkles,
   Square,
   Sun,
   Unlink,
+  Users,
+  X,
   Zap,
   type LucideIcon,
 } from "lucide-react";
 
-type View = "dashboard" | "talk" | "compose" | "account";
+type View = "dashboard" | "talk" | "room" | "eye" | "compose" | "account";
 type Message = { role: "user" | "assistant"; content: string };
 type XUser = { id: string; name: string; username: string; profileImageUrl?: string };
 type Post = { id: string; text: string; url: string; createdAt: string };
@@ -60,7 +67,14 @@ type Status = {
   user: XUser | null;
   posts: Post[];
   stats: Stats;
+  provider: string;
   model: string;
+  modelLabel: string;
+  tier: "free" | "paid";
+  llm: boolean;
+  llmSource: "saved" | "environment" | null;
+  keys: Record<string, boolean>;
+  savedKeys: Record<string, boolean>;
   callbackUrl: string;
   spotifyCallbackUrl: string;
 };
@@ -68,6 +82,8 @@ type Status = {
 const NAV: { id: View; label: string; icon: LucideIcon }[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { id: "talk", label: "Talk", icon: MessageCircle },
+  { id: "room", label: "Room", icon: Users },
+  { id: "eye", label: "Skim Earth Tracker", icon: Radar },
   { id: "compose", label: "Compose", icon: PenLine },
   { id: "account", label: "Account", icon: KeyRound },
 ];
@@ -99,6 +115,8 @@ const ERRORS: Record<string, string> = {
 
 export default function Studio() {
   const [view, setView] = useState<View>("dashboard");
+  const [roomOpen, setRoomOpen] = useState(false);
+  const [eyeOpen, setEyeOpen] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
   const [notice, setNotice] = useState<{ tone: "bad" | "good"; text: string } | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -111,13 +129,15 @@ export default function Studio() {
   const [writing, setWriting] = useState(false);
   const [posting, setPosting] = useState(false);
   const [live, setLive] = useState<Post | null>(null);
-  const [xaiKey, setXaiKey] = useState("");
+  const [provider, setProvider] = useState<ProviderId>("xai");
+  const [providerKey, setProviderKey] = useState("");
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [model, setModel] = useState("grok-4.7");
   const [showSecret, setShowSecret] = useState(false);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState<"x" | "spotify" | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [spotifyId, setSpotifyId] = useState("");
   const [spotifySecret, setSpotifySecret] = useState("");
   const [now, setNow] = useState<Track | null>(null);
@@ -127,16 +147,22 @@ export default function Studio() {
   const [clock, setClock] = useState<Date | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const knownModel = useRef<string | null>(null);
+  const knownProvider = useRef<string | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const nextView = params.get("view");
-    if (nextView === "dashboard" || nextView === "talk" || nextView === "compose" || nextView === "account") setView(nextView);
+    if (nextView === "dashboard" || nextView === "talk" || nextView === "room" || nextView === "eye" || nextView === "compose" || nextView === "account") {
+      setView(nextView);
+      if (nextView === "room") setRoomOpen(true);
+      if (nextView === "eye") setEyeOpen(true);
+    }
     const code = params.get("error");
     const detail = params.get("m");
     if (code) setNotice({ tone: "bad", text: detail || ERRORS[code] || "Something went wrong." });
-    if (params.get("connected") === "1") setNotice({ tone: "good", text: "X is connected. Grok can publish from Compose." });
-    if (params.get("spotify") === "1") setNotice({ tone: "good", text: "Spotify is linked. Kodai will follow what you play." });
+    if (params.get("connected") === "1") setNotice({ tone: "good", text: "X is connected. Compose can publish." });
+    if (params.get("spotify") === "1") setNotice({ tone: "good", text: "Spotify is with you. The studio will follow the song." });
     if (params.toString()) window.history.replaceState({}, "", "/");
 
     const storedTalk = sessionStorage.getItem("kodai-chat");
@@ -177,13 +203,54 @@ export default function Studio() {
     sessionStorage.setItem("kodai-draft", draft);
   }, [draft]);
 
+  useEffect(() => {
+    if (!guideOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setGuideOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [guideOpen]);
+
   async function loadStatus() {
-    const response = await fetch("/api/session");
+    const response = await fetch("/api/session", { cache: "no-store" });
     if (!response.ok) return;
     const next = (await response.json()) as Status;
     setStatus(next);
-    setModel(next.model || "grok-4.7");
+    const incoming = next.model || "grok-4.7";
+    const incomingProvider = (PROVIDERS.some((item) => item.id === next.provider) ? next.provider : "xai") as ProviderId;
+    setProvider((current) => {
+      if (knownProvider.current === null || current === knownProvider.current) {
+        knownProvider.current = incomingProvider;
+        return incomingProvider;
+      }
+      knownProvider.current = incomingProvider;
+      return current;
+    });
+    setModel((current) => {
+      if (knownModel.current === null || current === knownModel.current) {
+        knownModel.current = incoming;
+        return incoming;
+      }
+      knownModel.current = incoming;
+      return current;
+    });
   }
+
+  useEffect(() => {
+    const pull = () => {
+      if (document.visibilityState === "hidden") return;
+      void loadStatus();
+    };
+    const timer = window.setInterval(pull, 3000);
+    window.addEventListener("focus", pull);
+    document.addEventListener("visibilitychange", pull);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", pull);
+      document.removeEventListener("visibilitychange", pull);
+    };
+  }, []);
 
   useEffect(() => {
     if (!status?.spotifyConnected) {
@@ -193,7 +260,7 @@ export default function Studio() {
     }
     let stop = false;
     async function pull() {
-      const response = await fetch("/api/spotify/now");
+      const response = await fetch("/api/spotify/now", { cache: "no-store" });
       if (!response.ok || stop) return;
       const payload = await response.json();
       if (stop) return;
@@ -205,10 +272,15 @@ export default function Studio() {
       }
     }
     void pull();
-    const timer = window.setInterval(pull, 8000);
+    const timer = window.setInterval(pull, 4000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void pull();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       stop = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [status?.spotifyConnected]);
 
@@ -236,8 +308,8 @@ export default function Studio() {
         body: JSON.stringify({ mode: "chat", messages: history }),
       });
       if (!response.ok || !response.body) {
-        const payload = await response.json().catch(() => ({ error: "Grok could not reply." }));
-        throw new Error(payload.error || "Grok could not reply.");
+        const payload = await response.json().catch(() => ({ error: "The model could not reply." }));
+        throw new Error(payload.error || "The model could not reply.");
       }
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -267,7 +339,7 @@ export default function Studio() {
       }
     } catch (error) {
       const aborted = error instanceof DOMException && error.name === "AbortError";
-      if (!aborted) setNotice({ tone: "bad", text: error instanceof Error ? error.message : "Grok stopped." });
+      if (!aborted) setNotice({ tone: "bad", text: error instanceof Error ? error.message : "The model stopped." });
       setMessages((current) => {
         const next = [...current];
         const last = next[next.length - 1];
@@ -277,6 +349,7 @@ export default function Studio() {
     } finally {
       setStreaming(false);
       abortRef.current = null;
+      void loadStatus();
     }
   }
 
@@ -298,7 +371,7 @@ export default function Studio() {
         }),
       });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "Grok could not write that.");
+      if (!response.ok) throw new Error(payload.error || "The model could not write that.");
       setDraft(payload.text || "");
       if (payload.post) {
         setLive(payload.post);
@@ -307,9 +380,10 @@ export default function Studio() {
         setNotice({ tone: "bad", text: payload.postError });
       }
     } catch (error) {
-      setNotice({ tone: "bad", text: error instanceof Error ? error.message : "Grok could not write that." });
+      setNotice({ tone: "bad", text: error instanceof Error ? error.message : "The model could not write that." });
     } finally {
       setWriting(false);
+      void loadStatus();
     }
   }
 
@@ -342,6 +416,7 @@ export default function Studio() {
       setNotice({ tone: "bad", text: message });
     } finally {
       setPosting(false);
+      void loadStatus();
     }
   }
 
@@ -354,18 +429,19 @@ export default function Studio() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          xaiApiKey: xaiKey || undefined,
+          provider,
+          model,
+          providerKey: providerKey || undefined,
           xClientId: clientId || undefined,
           xClientSecret: clientSecret || undefined,
           spotifyClientId: spotifyId || undefined,
           spotifyClientSecret: spotifySecret || undefined,
-          model,
         }),
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "Could not save.");
       setStatus(payload);
-      setXaiKey("");
+      setProviderKey("");
       setClientId("");
       setClientSecret("");
       setSpotifyId("");
@@ -380,19 +456,23 @@ export default function Studio() {
     }
   }
 
-  async function clearKey(field: "xaiApiKey" | "xClientId" | "xClientSecret" | "spotifyClientId") {
+  async function clearKey(field: "provider" | "xClientId" | "xClientSecret" | "spotifyClientId") {
     const response = await fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(
-        field === "spotifyClientId" ? { spotifyClientId: null, spotifyClientSecret: null } : { [field]: null },
+        field === "spotifyClientId"
+          ? { spotifyClientId: null, spotifyClientSecret: null }
+          : field === "provider"
+            ? { provider, providerKey: null }
+            : { [field]: null },
       ),
     });
     if (response.ok) setStatus(await response.json());
   }
 
   async function connectSpotify() {
-    if (xaiKey || clientId || clientSecret || spotifyId || spotifySecret || model !== (status?.model || "grok-4.7")) {
+    if (providerKey || clientId || clientSecret || spotifyId || spotifySecret || model !== (status?.model || "grok-4.7") || provider !== (status?.provider || "xai")) {
       const saved = await saveSettings();
       if (!saved) return;
     }
@@ -410,7 +490,7 @@ export default function Studio() {
   }
 
   async function connectX() {
-    if (xaiKey || clientId || clientSecret || spotifyId || spotifySecret || model !== (status?.model || "grok-4.7")) {
+    if (providerKey || clientId || clientSecret || spotifyId || spotifySecret || model !== (status?.model || "grok-4.7") || provider !== (status?.provider || "xai")) {
       const saved = await saveSettings();
       if (!saved) return;
     }
@@ -421,37 +501,55 @@ export default function Studio() {
     const response = await fetch("/api/x/logout", { method: "POST" });
     if (response.ok) {
       setStatus(await response.json());
-      setNotice({ tone: "good", text: "Disconnected from X. Grok still works." });
+      setNotice({ tone: "good", text: "Disconnected from X. Chat still works." });
     }
   }
 
   const count = [...draft].length;
+  const voice = status?.modelLabel || "the model";
   const titles: Record<View, { kicker: string; title: string; lede: string }> = {
     dashboard: {
       kicker: "Studio",
       title: "Dashboard",
-      lede: "Your activity, connections, and what Spotify is playing.",
+      lede: "The week so far, the people connected, and the song in the room.",
     },
     talk: {
-      kicker: "Grok",
+      kicker: voice,
       title: "Talk",
-      lede: "Ask Grok here. X only needs to be connected when you want to post.",
+      lede: `A quiet thread with ${voice}. It stays in this browser until you decide to publish.`,
+    },
+    room: {
+      kicker: "Community",
+      title: "Room",
+      lede: "A room that opens between the people here. What you write is sealed before it travels.",
+    },
+    eye: {
+      kicker: "Earth",
+      title: "Skim Earth Tracker",
+      lede: "Flights, military ADS-B, satellites, storms, launches, and the moving earth. The same public signals as God's Eye View.",
     },
     compose: {
       kicker: "X",
       title: "Compose",
-      lede: "Write a post, let Grok refine it, then publish when you are ready.",
+      lede: `Find the line, let ${voice} sharpen it, and send it when it feels ready.`,
     },
     account: {
-      kicker: "Keys",
+      kicker: "Account",
       title: "Account",
-      lede: "Connect Grok, X, and Spotify separately. Each one is optional.",
+      lede: "The voice you write with, the account you publish from, and the music you are in.",
     },
   };
   const heading = titles[view];
   const name = displayName(status);
   const hello = clock ? `${greetingFor(clock)}${name ? `, ${name}` : ""}` : "Welcome";
   const year = clock?.getFullYear();
+
+  function copyUri(kind: "x" | "spotify", value: string) {
+    void navigator.clipboard.writeText(value).then(
+      () => setCopied(kind),
+      () => setCopied(null),
+    );
+  }
 
   return (
     <div className="app">
@@ -460,24 +558,32 @@ export default function Studio() {
           <div className="seal" aria-hidden="true">古</div>
           <div>
             <strong>Kodai</strong>
-            <em>Grok and X</em>
+            <em>Studio</em>
           </div>
         </div>
         <nav className="nav">
           {NAV.map((item) => (
-            <button key={item.id} type="button" data-active={view === item.id} onClick={() => setView(item.id)}>
+            <button
+              key={item.id}
+              type="button"
+              data-active={view === item.id}
+              onClick={() => {
+                setView(item.id);
+                if (item.id === "room") setRoomOpen(true);
+                if (item.id === "eye") setEyeOpen(true);
+              }}
+            >
               <span className="nav-label">
                 <item.icon size={18} strokeWidth={1.75} />
                 {item.label}
               </span>
-              {item.id === "compose" && status?.xConnected ? <small>Live</small> : null}
             </button>
           ))}
         </nav>
         <div className="rail-foot">
           <div className="status">
-            <Sparkles size={16} strokeWidth={1.75} className={status?.grok ? "status-icon on" : "status-icon"} />
-            {status?.grok ? "Grok ready" : "Grok needs a key"}
+            <Sparkles size={16} strokeWidth={1.75} className={status?.llm ? "status-icon on" : "status-icon"} />
+            {status?.llm ? `${voice} on` : "Model off"}
           </div>
           <div className="status">
             <Link2 size={16} strokeWidth={1.75} className={status?.xConnected ? "status-icon on" : "status-icon"} />
@@ -491,7 +597,7 @@ export default function Studio() {
                 <span>@{status.user.username}</span>
               </span>
             ) : (
-              "X not connected"
+              "X off"
             )}
           </div>
           {now ? (
@@ -514,12 +620,18 @@ export default function Studio() {
             <h1>{heading.title}</h1>
             <p>{heading.lede}</p>
           </div>
-          {view !== "account" && status?.xConnected ? (
-            <button className="ghost" type="button" onClick={() => setView("compose")}>
-              <PenLine size={16} strokeWidth={1.75} />
-              New post
+          <div className="stage-actions">
+            <button className="ghost" type="button" onClick={() => setGuideOpen(true)} aria-expanded={guideOpen}>
+              <CircleHelp size={16} strokeWidth={1.75} />
+              How to connect
             </button>
-          ) : null}
+            {view !== "account" && status?.xConnected ? (
+              <button className="ghost" type="button" onClick={() => setView("compose")}>
+                <PenLine size={16} strokeWidth={1.75} />
+                New post
+              </button>
+            ) : null}
+          </div>
         </header>
 
         {notice ? (
@@ -544,13 +656,25 @@ export default function Studio() {
           />
         ) : null}
 
+        {roomOpen ? (
+          <div className="room-slot" hidden={view !== "room"}>
+            <Room />
+          </div>
+        ) : null}
+
+        {eyeOpen ? (
+          <div className="room-slot" hidden={view !== "eye"}>
+            <EyeView />
+          </div>
+        ) : null}
+
         {view === "talk" ? (
           <section className="talk">
             <div className="thread" ref={threadRef}>
               {messages.length === 0 ? (
                 <div className="empty">
-                  <h2>Ask Grok anything.</h2>
-                  <p>Start a conversation here. Connect X later if you want to publish a reply.</p>
+                  <h2>The thread is open.</h2>
+                  <p>Begin with a thought. Publishing can wait until you are signed in to X.</p>
                   <div className="chips">
                     {STARTERS.map((prompt) => (
                       <button key={prompt} type="button" onClick={() => setTalk(prompt)}>
@@ -565,7 +689,7 @@ export default function Studio() {
                     {message.role === "assistant" ? (
                       <div className="kicker">
                         <Sparkles size={14} strokeWidth={1.75} />
-                        Grok
+                        {voice}
                       </div>
                     ) : (
                       <div className="kicker">You</div>
@@ -607,7 +731,7 @@ export default function Studio() {
             >
               <textarea
                 value={talk}
-                placeholder={status?.grok ? "Ask Grok" : "Add a Grok key in Account, then ask here"}
+                placeholder={status?.llm ? `Ask ${voice}` : "Add an API key in Account, then ask here"}
                 rows={2}
                 onChange={(event) => setTalk(event.target.value)}
                 onKeyDown={(event) => {
@@ -675,9 +799,9 @@ export default function Studio() {
             <aside className="panel">
               <h2>
                 <Sparkles size={22} strokeWidth={1.75} />
-                Write with Grok
+                Write
               </h2>
-              <p>Grok can draft this without X. Turn on automatic posting only after X is connected.</p>
+              <p>Write it here first. When X is connected, the finished line can go out on its own.</p>
               <div className="tones">
                 {TONES.map((item) => (
                   <button key={item.id} type="button" data-active={tone === item.id} onClick={() => setTone(item.id)}>
@@ -705,7 +829,7 @@ export default function Studio() {
                   }}
                 />
                 <span>
-                  Post automatically when Grok finishes
+                  Post automatically when the draft is ready
                   <br />
                   <span className="note">{status?.xConnected ? "X is connected." : "Connect X in Account first."}</span>
                 </span>
@@ -725,7 +849,7 @@ export default function Studio() {
                 ) : (
                   <Sparkles size={16} strokeWidth={1.75} />
                 )}
-                {writing ? "Writing" : publish && status?.xConnected ? "Write and post" : draft.trim() ? "Refine with Grok" : "Write with Grok"}
+                {writing ? "Writing" : publish && status?.xConnected ? "Write and post" : draft.trim() ? "Refine" : "Write"}
               </button>
             </aside>
           </section>
@@ -736,29 +860,96 @@ export default function Studio() {
             <form className="card" onSubmit={saveSettings}>
               <h2>
                 <Sparkles size={22} strokeWidth={1.75} />
-                Grok
+                Model
               </h2>
-              <p>This key is separate from X. Chat and drafts work as soon as it is saved.</p>
-              {status?.grok ? <div className="pill">{status.grokSource === "environment" ? "From environment" : "Key saved"}</div> : null}
-              <label htmlFor="xai">xAI API key</label>
+              <p>Choose the voice that answers. The key stays sealed on this machine, apart from X.</p>
+              {status?.llm && status.provider === provider ? (
+                <div className="pill">{status.llmSource === "environment" ? "From environment" : "Key saved"} · {status.tier === "free" ? "Free" : "Paid"}</div>
+              ) : null}
+              <label htmlFor="provider">Provider</label>
+              <select
+                id="provider"
+                className="field"
+                value={provider}
+                onChange={(event) => {
+                  const next = PROVIDERS.find((item) => item.id === event.target.value) ?? PROVIDERS[0];
+                  setProvider(next.id);
+                  if (!next.models.some((item) => item.id === model)) setModel(next.models[0].id);
+                }}
+              >
+                {PROVIDERS.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+              <label htmlFor="model">Model</label>
+              <select
+                id="model"
+                className="field"
+                value={(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).models.some((item) => item.id === model) ? model : "custom"}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value === "custom") {
+                    const known = (PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).models.some((item) => item.id === model);
+                    if (known) setModel("");
+                    return;
+                  }
+                  setModel(value);
+                }}
+              >
+                {(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).models.some((item) => item.tier === "free") ? (
+                  <optgroup label="Free">
+                    {(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).models
+                      .filter((item) => item.tier === "free")
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.label}
+                        </option>
+                      ))}
+                  </optgroup>
+                ) : null}
+                {(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).models.some((item) => item.tier === "paid") ? (
+                  <optgroup label="Paid">
+                    {(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).models
+                      .filter((item) => item.tier === "paid")
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.label}
+                        </option>
+                      ))}
+                  </optgroup>
+                ) : null}
+                <option value="custom">Custom model id</option>
+              </select>
+              {(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).models.some((item) => item.id === model) ? null : (
+                <input
+                  id="custom-model"
+                  className="field"
+                  value={model}
+                  placeholder="Model id from the provider"
+                  onChange={(event) => setModel(event.target.value)}
+                  style={{ marginTop: 8 }}
+                />
+              )}
+              <p className="note">{(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).hint}</p>
+              <label htmlFor="provider-key">{(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).keyLabel}</label>
               <input
-                id="xai"
+                id="provider-key"
                 className="field"
                 type="password"
                 autoComplete="off"
-                placeholder={status?.grok ? "Leave blank to keep the current key" : "xai-..."}
-                value={xaiKey}
-                onChange={(event) => setXaiKey(event.target.value)}
+                placeholder={status?.keys?.[provider] ? "Leave blank to keep the current key" : (PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).placeholder}
+                value={providerKey}
+                onChange={(event) => setProviderKey(event.target.value)}
               />
-              <label htmlFor="model">Model</label>
-              <input id="model" className="field" value={model} onChange={(event) => setModel(event.target.value)} />
               <div className="row" style={{ marginTop: 16 }}>
                 <button className="primary" type="submit" disabled={saving}>
                   {saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} strokeWidth={1.75} />}
                   {saving ? "Saving" : "Save"}
                 </button>
-                {status?.grokSource === "saved" ? (
-                  <button className="texty" type="button" onClick={() => clearKey("xaiApiKey")}>
+                {status?.savedKeys?.[provider] ? (
+                  <button className="texty" type="button" onClick={() => clearKey("provider")}>
                     Remove saved key
                   </button>
                 ) : null}
@@ -789,7 +980,7 @@ export default function Studio() {
                   </button>
                 </>
               ) : (
-                <p>Sign in with X when you want Kodai to publish. Reading and chatting with Grok stays available either way.</p>
+                <p>Sign in when a line is ready to leave the studio. Until then, the conversation stays here.</p>
               )}
               {status?.xConfigured ? (
                 <div className="pill">{status.xSource === "environment" ? "Client from environment" : "Client saved"}</div>
@@ -860,7 +1051,7 @@ export default function Studio() {
                   </button>
                 </>
               ) : (
-                <p>Link Spotify the way Discord does. Kodai then follows the track, artist, art, and progress while you listen.</p>
+                <p>Bring the song you are playing into the studio. The card follows the title, the artist, the art, and where you are in the track.</p>
               )}
               {status?.spotifyConfigured ? (
                 <div className="pill">{status.spotifySource === "environment" ? "App from environment" : "App saved"}</div>
@@ -899,54 +1090,7 @@ export default function Studio() {
                   Remove saved app
                 </button>
               ) : null}
-              <p className="note">Redirect URI: {status?.spotifyCallbackUrl || "http://127.0.0.1:3000/api/spotify/callback"}</p>
-            </div>
-
-            <div className="card">
-              <h2>
-                <Link2 size={22} strokeWidth={1.75} />
-                Redirect URIs
-              </h2>
-              <p>
-                Register the address in your browser bar, including the host and port. <code>127.0.0.1</code> and <code>localhost</code> are different URIs. Copy the values below into each developer portal before you press Connect or Link.
-              </p>
-              <p className="uri-label">X callback URI</p>
-              <div className="code">
-                <code>{status?.callbackUrl || "http://127.0.0.1:3000/api/x/callback"}</code>
-                <button
-                  className="ghost"
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(status?.callbackUrl || "");
-                    setCopied("x");
-                  }}
-                >
-                  {copied === "x" ? <Check size={16} strokeWidth={1.75} /> : <Copy size={16} strokeWidth={1.75} />}
-                  {copied === "x" ? "Copied" : "Copy"}
-                </button>
-              </div>
-              <p className="uri-label">Spotify redirect URI</p>
-              <div className="code">
-                <code>{status?.spotifyCallbackUrl || "http://127.0.0.1:3000/api/spotify/callback"}</code>
-                <button
-                  className="ghost"
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(status?.spotifyCallbackUrl || "");
-                    setCopied("spotify");
-                  }}
-                >
-                  {copied === "spotify" ? <Check size={16} strokeWidth={1.75} /> : <Copy size={16} strokeWidth={1.75} />}
-                  {copied === "spotify" ? "Copied" : "Copy"}
-                </button>
-              </div>
-              <ol className="steps">
-                <li>Open Kodai and look at the address bar. If it says 127.0.0.1:3001, every URI you add must use 127.0.0.1 and port 3001.</li>
-                <li>On developer.x.com, open your app, then User authentication settings. Set the type to a confidential web app with Read and Write.</li>
-                <li>Under Callback URI / Redirect URL, paste the X callback. You can set the website URL to the same host with no path, such as http://127.0.0.1:3001.</li>
-                <li>On developer.spotify.com, open the app, then Settings. Under Redirect URIs, add the Spotify URI and save.</li>
-                <li>Paste each client ID and secret into the cards above, save, then press Connect X or Link Spotify.</li>
-              </ol>
+              <p className="note">The redirect URI to register is in How to connect.</p>
             </div>
 
             <div className="card">
@@ -967,9 +1111,8 @@ export default function Studio() {
                   ))}
                 </ul>
               ) : (
-                <p>Nothing published from Kodai yet.</p>
+                <p>Nothing has left the studio yet.</p>
               )}
-              <p className="note">Keys stay in a local session file for this browser. Run Kodai on your own machine.</p>
             </div>
           </section>
         ) : null}
@@ -978,6 +1121,69 @@ export default function Studio() {
           <span>All rights reserved</span>
         </footer>
       </main>
+      {guideOpen ? (
+        <button className="guide-backdrop" type="button" aria-label="Close connect guide" onClick={() => setGuideOpen(false)} />
+      ) : null}
+      <aside className={`guide${guideOpen ? " open" : ""}`} hidden={!guideOpen} aria-hidden={!guideOpen}>
+        <div className="guide-head">
+          <div>
+            <p className="eyebrow">Setup</p>
+            <h2>How to connect</h2>
+          </div>
+          <button className="ghost icon" type="button" onClick={() => setGuideOpen(false)} aria-label="Close">
+            <X size={16} strokeWidth={1.75} />
+          </button>
+        </div>
+        <ol className="steps">
+          <li>
+            <strong>Model</strong>
+            In Account, choose xAI, OpenRouter, Groq, Gemini, OpenAI, or Anthropic. Free models are marked Free. Paste that provider&apos;s key and save. Kodai stores it encrypted.
+          </li>
+          <li>
+            <strong>X</strong>
+            On developer.x.com, open User authentication settings. Choose a confidential web app with Read and Write, then paste this callback URI.
+            <p className="uri-label">X callback URI</p>
+            <div className="code">
+              <code>{status?.callbackUrl || "Loading the address from this browser"}</code>
+              <button
+                className="ghost"
+                type="button"
+                disabled={!status?.callbackUrl}
+                onClick={() => {
+                  if (status?.callbackUrl) copyUri("x", status.callbackUrl);
+                }}
+              >
+                {copied === "x" ? <Check size={16} strokeWidth={1.75} /> : <Copy size={16} strokeWidth={1.75} />}
+                {copied === "x" ? "Copied" : "Copy"}
+              </button>
+            </div>
+          </li>
+          <li>
+            <strong>Spotify</strong>
+            On developer.spotify.com, open the app Settings and add this redirect URI. Set the website URL to the same host and port as the address bar.
+            <p className="uri-label">Spotify redirect URI</p>
+            <div className="code">
+              <code>{status?.spotifyCallbackUrl || "Loading the address from this browser"}</code>
+              <button
+                className="ghost"
+                type="button"
+                disabled={!status?.spotifyCallbackUrl}
+                onClick={() => {
+                  if (status?.spotifyCallbackUrl) copyUri("spotify", status.spotifyCallbackUrl);
+                }}
+              >
+                {copied === "spotify" ? <Check size={16} strokeWidth={1.75} /> : <Copy size={16} strokeWidth={1.75} />}
+                {copied === "spotify" ? "Copied" : "Copy"}
+              </button>
+            </div>
+          </li>
+          <li>
+            <strong>Room</strong>
+            Messages in the room are sealed in this browser before they go out. Anything left in the clear is ignored.
+          </li>
+        </ol>
+        <p className="note">Use the host and port in the address bar. 127.0.0.1 and localhost are different URIs.</p>
+      </aside>
     </div>
   );
 }
@@ -1027,7 +1233,7 @@ function Dashboard({
         <div>
           <p className="listening-label">
             <Music2 size={14} strokeWidth={1.75} />
-            {now ? (now.isPlaying ? "Listening to Spotify" : "Paused on Spotify") : "Spotify"}
+            {now ? (now.isPlaying ? "Now playing" : "Paused") : "Listening"}
           </p>
           {now ? (
             <>
@@ -1050,13 +1256,13 @@ function Dashboard({
             </>
           ) : status?.spotifyConnected ? (
             <>
-              <h2>Nothing playing</h2>
-              <p>Start a song in Spotify and this card will follow it.</p>
+              <h2>Waiting on a song.</h2>
+              <p>Press play, and this card will stay with it.</p>
             </>
           ) : (
             <>
-              <h2>Link Spotify</h2>
-              <p>Connect once. Kodai keeps the track, artist, artwork, and progress in sync, the same way Discord shows what you are listening to.</p>
+              <h2>Let the music in</h2>
+              <p>Connect once. The track, the artist, the artwork, and your place in the song stay with you while you listen.</p>
               <button className="primary" type="button" onClick={onConnect}>
                 <Music2 size={16} strokeWidth={1.75} />
                 Link Spotify
@@ -1070,7 +1276,7 @@ function Dashboard({
         <div className="metric">
           <Sparkles size={16} />
           <strong>{stats.replies}</strong>
-          <span>Grok replies</span>
+          <span>Replies</span>
         </div>
         <div className="metric">
           <PenLine size={16} />
@@ -1091,7 +1297,7 @@ function Dashboard({
 
       <article className="card">
         <h2>Last 7 days</h2>
-        <p>Replies, drafts, and posts from this browser.</p>
+        <p>What this week has held: replies, drafts, and posts.</p>
         <div className="bars">
           {days.map((day) => (
             <div className="bar" key={day.key} title={`${day.replies} replies, ${day.drafts} drafts, ${day.posts} posts`}>
@@ -1118,7 +1324,7 @@ function Dashboard({
               ))}
             </ul>
           ) : (
-            <p>No posts from Kodai yet.</p>
+            <p>No posts have gone out yet.</p>
           )}
         </article>
         <article className="card">
@@ -1136,7 +1342,7 @@ function Dashboard({
               ))}
             </ul>
           ) : (
-            <p>{status?.spotifyConnected ? "Spotify has not reported recent tracks yet." : "Link Spotify to see them here."}</p>
+            <p>{status?.spotifyConnected ? "The last songs have not arrived yet." : "Link Spotify, and the songs you just heard will gather here."}</p>
           )}
         </article>
       </div>
