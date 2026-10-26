@@ -1,45 +1,33 @@
 # Kodai
 
-A local studio for talking with Grok and posting on X.
-
-Grok works from an xAI API key on its own. Connecting X is only needed when you want to publish.
+A private studio for thinking, listening, posting, and watching the earth.
 
 ## Run
 
 ```bash
+cp .env.example .env.local
 npm install
-npm run dev
+npm run dev -- --hostname 127.0.0.1 --port 3001
 ```
 
-Open http://localhost:3000.
+Open http://127.0.0.1:3001. `127.0.0.1` and `localhost` are different callback addresses.
 
-## Keys
+## Layout
 
-You can paste keys in Account, or put them in `.env.local`:
-
-- `XAI_API_KEY` from [console.x.ai](https://console.x.ai)
-- `X_CLIENT_ID` and `X_CLIENT_SECRET` from [developer.x.com](https://developer.x.com)
-- `APP_URL` is the public site address. On your own machine, Kodai uses the host and port in the address bar instead.
-
-## Redirect URIs
-
-`127.0.0.1` and `localhost` are different addresses. Copy the URI from Account while Kodai is open, and paste that exact value.
-
-If the address bar is `http://127.0.0.1:3001`:
-
-- X callback URI: `http://127.0.0.1:3001/api/x/callback`
-- Spotify redirect URI: `http://127.0.0.1:3001/api/spotify/callback`
-- X website URL can be `http://127.0.0.1:3001`
-
-On [developer.x.com](https://developer.x.com), open the app, then User authentication settings. Choose a confidential web app with Read and Write, and paste the X callback under Callback URI / Redirect URL.
-
-On [developer.spotify.com](https://developer.spotify.com), open the app, then Settings, and add the Spotify URI under Redirect URIs.
-
-The X app needs OAuth 2.0 user authentication and permission to read and write posts. Scopes requested: `tweet.read`, `tweet.write`, `users.read`, `offline.access`. Spotify scopes: `user-read-currently-playing`, `user-read-playback-state`, `user-read-recently-played`.
+- `app/` pages and API routes
+- `components/` the studio, room, and Skim Earth Tracker
+- `lib/` sessions, models, feeds, and encryption
+- `data/` the local database. It stays on this machine.
+- `.env.local` keys and `SESSION_SECRET`. Copy the names from `.env.example`.
 
 ## What it does
 
-- Talk with Grok while signed out of X
-- Draft a post with Grok, then edit it
-- Post the draft to X after you connect
-- Optionally publish as soon as Grok finishes writing
+- Talk with xAI, OpenRouter, Groq, Gemini, OpenAI, or Anthropic. Keys are encrypted in the local database.
+- Draft a post, then publish it to X after you connect.
+- Follow the current Spotify track.
+- Open a sealed peer-to-peer room.
+- Use Skim Earth Tracker for public flights, military ADS-B, satellites, storms, launches, earth events, and shipping lanes.
+
+## Updates
+
+Branch from `main`. Keep secrets, `data/`, and `.env.local` out of commits. `.env.example` lists the variable names with empty values.
