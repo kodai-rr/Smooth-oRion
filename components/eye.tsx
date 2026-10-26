@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { EYE_BOXES, EYE_LAYERS, type EyeLayer, type EyePicture, type Marker } from "@/lib/eye";
+import { EYE_BOXES, EYE_LAYERS, type EyePicture, type Marker, type SignalLayer } from "@/lib/eye";
+import { SEA_LANES, laneMarkers } from "@/lib/lanes";
 import EyeMap, { formatFix, type MapMode } from "./eye-map";
 
-const LAYER_LABEL: Record<EyeLayer, string> = {
+const LAYER_LABEL: Record<SignalLayer, string> = {
   flight: "Flights",
   military: "Military",
   satellite: "Satellites",
@@ -12,7 +13,10 @@ const LAYER_LABEL: Record<EyeLayer, string> = {
   storm: "Storms",
   launch: "Launches",
   event: "Earth",
+  lane: "Ships",
 };
+
+const ALL_LAYERS: SignalLayer[] = [...EYE_LAYERS, "lane"];
 
 const MODES: { id: MapMode; label: string }[] = [
   { id: "satellite", label: "Satellite" },
@@ -23,7 +27,7 @@ const MODES: { id: MapMode; label: string }[] = [
 export default function Eye() {
   const [box, setBox] = useState(EYE_BOXES[0].id);
   const [picture, setPicture] = useState<EyePicture | null>(null);
-  const [layers, setLayers] = useState<Set<EyeLayer>>(() => new Set(EYE_LAYERS));
+  const [layers, setLayers] = useState<Set<SignalLayer>>(() => new Set(ALL_LAYERS));
   const [picked, setPicked] = useState<Marker | null>(null);
   const [fix, setFix] = useState<{ lat: number; lon: number } | null>(null);
   const [mode, setMode] = useState<MapMode>("satellite");
@@ -66,12 +70,16 @@ export default function Eye() {
   }, [box]);
 
   const frame = picture?.box === box ? picture : null;
-  const visible = useMemo(() => (frame?.markers ?? []).filter((marker) => layers.has(marker.layer)), [frame, layers]);
-  const highlights = visible.filter((marker) => marker.layer !== "flight" && marker.layer !== "satellite").slice(0, 6);
+  const ships = useMemo(() => laneMarkers(), []);
+  const visible = useMemo(() => {
+    const signals = (frame?.markers ?? []).filter((marker) => layers.has(marker.layer));
+    return layers.has("lane") ? [...signals, ...ships] : signals;
+  }, [frame, layers, ships]);
+  const highlights = visible.filter((marker) => marker.layer !== "flight" && marker.layer !== "satellite" && marker.layer !== "lane").slice(0, 6);
   const focus = picked ?? (fix ? { id: "fix", layer: "event" as const, title: "Map fix", detail: "A point on the earth", lat: fix.lat, lon: fix.lon } : null);
   const focusText = focus ? formatFix(focus.lat, focus.lon) : null;
 
-  function toggle(layer: EyeLayer) {
+  function toggle(layer: SignalLayer) {
     setLayers((current) => {
       const next = new Set(current);
       if (next.has(layer)) next.delete(layer);
@@ -106,10 +114,10 @@ export default function Eye() {
         <span className="note">{frame ? `${visible.length} signals · ${wait ? `${wait} ms` : "live"}` : "Opening Skim Earth Tracker"}</span>
       </div>
       <div className="eye-bar layers">
-        {EYE_LAYERS.map((layer) => (
-          <button key={layer} type="button" className="ghost" data-active={layers.has(layer)} onClick={() => toggle(layer)}>
+        {ALL_LAYERS.map((layer) => (
+          <button key={layer} type="button" className="ghost layer-chip" data-layer={layer} data-active={layers.has(layer)} onClick={() => toggle(layer)}>
             {LAYER_LABEL[layer]}
-            {frame ? ` ${frame.counts[layer]}` : ""}
+            {layer === "lane" ? ` ${SEA_LANES.length}` : frame ? ` ${frame.counts[layer]}` : ""}
           </button>
         ))}
       </div>
@@ -118,6 +126,7 @@ export default function Eye() {
           mode={mode}
           center={aim}
           markers={visible}
+          routes={layers.has("lane") ? SEA_LANES : []}
           selectedId={picked?.id ?? null}
           onSelect={(marker) => {
             setPicked(marker);

@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Marker } from "@/lib/eye";
+import { COUNTRY_LABELS, LAND_RINGS } from "@/lib/land";
+import { LEGEND, LegendMark, SignalIcon, drawFa, iconFor, iconTurn, inkFor } from "./eye-icons";
 
 const TILE = 256;
 const IMAGERY = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile";
@@ -64,10 +66,41 @@ function screenPoint(lat: number, lon: number, view: View, width: number, height
   return { x: width / 2 + dx, y: height / 2 + (point.y - origin.y) };
 }
 
+const PRETTY: Record<string, string> = {
+  "United States of America": "United States",
+  "Dem. Rep. Congo": "DR Congo",
+};
+
+function showCountry(area: number, zoom: number) {
+  if (zoom < 3) return area >= 800;
+  if (zoom < 5) return area >= 280;
+  if (zoom < 7) return area >= 70;
+  return area >= 18;
+}
+
+function ringPath(ring: number[][], view: View, width: number, height: number) {
+  let path = "";
+  let drawing = false;
+  let previous: number | null = null;
+  for (const [lon, lat] of ring) {
+    if (previous != null && Math.abs(lon - previous) > 180) drawing = false;
+    const point = screenPoint(lat, lon, view, width, height);
+    const outside = point.x < -40 || point.y < -40 || point.x > width + 40 || point.y > height + 40;
+    if (outside) drawing = false;
+    else {
+      path += `${drawing ? "L" : "M"}${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
+      drawing = true;
+    }
+    previous = lon;
+  }
+  return path;
+}
+
 export default function EyeMap({
   mode,
   center,
   markers,
+  routes = [],
   selectedId,
   onSelect,
   onFix,
@@ -75,6 +108,7 @@ export default function EyeMap({
   mode: MapMode;
   center: { lat: number; lon: number };
   markers: Marker[];
+  routes?: { id: string; points: { lat: number; lon: number }[] }[];
   selectedId: string | null;
   onSelect: (marker: Marker) => void;
   onFix: (lat: number, lon: number) => void;
@@ -113,6 +147,7 @@ export default function EyeMap({
       <Globe
         center={center}
         markers={markers}
+        routes={routes}
         selectedId={selectedId}
         onSelect={onSelect}
         onFix={onFix}
@@ -207,6 +242,25 @@ export default function EyeMap({
       {tiles.map((tile) => (
         <img key={tile.key} src={tile.href} alt="" draggable={false} style={{ left: tile.left, top: tile.top }} />
       ))}
+      <svg className="eye-borders" viewBox={`0 0 ${size.width} ${size.height}`}>
+        {LAND_RINGS.map((ring, index) => {
+          const path = ringPath(ring, view, size.width, size.height);
+          return path ? <path key={index} d={path} /> : null;
+        })}
+        {routes.map((lane) => {
+          const path = ringPath(lane.points.map((point) => [point.lon, point.lat]), view, size.width, size.height);
+          return path ? <path key={lane.id} className="lane" d={path} /> : null;
+        })}
+      </svg>
+      {COUNTRY_LABELS.filter((place) => showCountry(place.area, view.zoom)).map((place) => {
+        const point = screenPoint(place.lat, place.lon, view, size.width, size.height);
+        if (point.x < 8 || point.y < 8 || point.x > size.width - 8 || point.y > size.height - 8) return null;
+        return (
+          <span key={place.name} className="place-label country" style={{ left: point.x, top: point.y }}>
+            {PRETTY[place.name] ?? place.name}
+          </span>
+        );
+      })}
       {mode === "scan" ? (
         <svg className="eye-grid" viewBox={`0 0 ${size.width} ${size.height}`}>
           {grid.map((line) => (
@@ -233,15 +287,27 @@ export default function EyeMap({
             type="button"
             className={`pin ${marker.layer}${selectedId === marker.id ? " on" : ""}`}
             style={{ left: point.x, top: point.y }}
-            title={marker.title}
+            title={`${marker.title} · ${marker.detail}`}
+            aria-label={`${marker.title}, ${marker.layer}`}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation();
               onSelect(marker);
             }}
-          />
+          >
+            <SignalIcon marker={marker} />
+            <span>{marker.title}</span>
+          </button>
         );
       })}
+      <ul className="eye-legend">
+        {LEGEND.map((item) => (
+          <li key={item.label} style={{ color: item.color }}>
+            <LegendMark icon={item.icon} />
+            {item.label}
+          </li>
+        ))}
+      </ul>
       <div className="eye-zoom">
         <button type="button" onClick={() => setView((current) => ({ ...current, zoom: Math.min(8, current.zoom + 1) }))}>+</button>
         <button type="button" onClick={() => setView((current) => ({ ...current, zoom: Math.max(2, current.zoom - 1) }))}>−</button>
@@ -258,6 +324,7 @@ export default function EyeMap({
 function Globe({
   center,
   markers,
+  routes,
   selectedId,
   onSelect,
   onFix,
@@ -266,6 +333,7 @@ function Globe({
 }: {
   center: { lat: number; lon: number };
   markers: Marker[];
+  routes: { id: string; points: { lat: number; lon: number }[] }[];
   selectedId: string | null;
   onSelect: (marker: Marker) => void;
   onFix: (lat: number, lon: number) => void;
@@ -321,6 +389,8 @@ function Globe({
       context.beginPath();
       context.arc(cx, cy, radius, 0, Math.PI * 2);
       context.clip();
+      context.fillStyle = "#0b4e70";
+      context.fillRect(0, 0, width, height);
       const place = (lat: number, lon: number) => {
         const latR = (lat * Math.PI) / 180;
         const lonR = (lon * Math.PI) / 180 + spin.current.yaw;
@@ -334,6 +404,46 @@ function Globe({
         z = nextZ;
         return { x: cx + x * radius, y: cy - y * radius, front: z > 0 };
       };
+      context.strokeStyle = "rgba(244, 236, 214, 0.9)";
+      context.lineWidth = 1.15;
+      for (const ring of LAND_RINGS) {
+        context.beginPath();
+        let drawing = false;
+        let previous: number | null = null;
+        for (const [lon, lat] of ring) {
+          if (previous != null && Math.abs(lon - previous) > 180) drawing = false;
+          const point = place(lat, lon);
+          if (!point.front) drawing = false;
+          else if (!drawing) context.moveTo(point.x, point.y);
+          else context.lineTo(point.x, point.y);
+          drawing = point.front;
+          previous = lon;
+        }
+        context.stroke();
+      }
+      context.strokeStyle = "rgba(243, 197, 107, 0.85)";
+      context.lineWidth = 1.4;
+      for (const lane of routes) {
+        context.beginPath();
+        let drawing = false;
+        for (const point of lane.points) {
+          const placed = place(point.lat, point.lon);
+          if (!placed.front) drawing = false;
+          else if (!drawing) context.moveTo(placed.x, placed.y);
+          else context.lineTo(placed.x, placed.y);
+          drawing = placed.front;
+        }
+        context.stroke();
+      }
+      context.fillStyle = "rgba(255, 255, 255, 0.9)";
+      context.font = "600 11px sans-serif";
+      context.textAlign = "center";
+      for (const placeName of COUNTRY_LABELS) {
+        if (placeName.area < 400) continue;
+        const point = place(placeName.lat, placeName.lon);
+        if (!point.front) continue;
+        context.fillText(PRETTY[placeName.name] ?? placeName.name, point.x, point.y);
+      }
       context.strokeStyle = "rgba(92, 225, 255, 0.28)";
       context.lineWidth = 1;
       for (let lat = -60; lat <= 60; lat += 30) {
@@ -360,19 +470,12 @@ function Globe({
         const point = place(marker.lat, marker.lon);
         if (!point.front) continue;
         const selected = selectedId === marker.id;
-        context.beginPath();
-        context.fillStyle = selected ? "#ffffff" : "rgba(92, 225, 255, 0.95)";
-        context.arc(point.x, point.y, selected ? 4.5 : 2.2, 0, Math.PI * 2);
-        context.fill();
+        drawFa(context, iconFor(marker), point.x, point.y, selected ? 18 : 13, selected ? "#ffffff" : inkFor(marker), iconTurn(marker));
         if (!selected) continue;
         context.strokeStyle = "rgba(255, 255, 255, 0.95)";
         context.lineWidth = 1.2;
         context.beginPath();
-        context.arc(point.x, point.y, 12, 0, Math.PI * 2);
-        context.moveTo(point.x - 20, point.y);
-        context.lineTo(point.x + 20, point.y);
-        context.moveTo(point.x, point.y - 20);
-        context.lineTo(point.x, point.y + 20);
+        context.arc(point.x, point.y, 14, 0, Math.PI * 2);
         context.stroke();
       }
       context.restore();
@@ -380,7 +483,7 @@ function Globe({
     };
     frame = window.requestAnimationFrame(draw);
     return () => window.cancelAnimationFrame(frame);
-  }, [markers, selectedId]);
+  }, [markers, routes, selectedId]);
 
   function locate(event: React.PointerEvent<HTMLCanvasElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -427,6 +530,14 @@ function Globe({
           else onFix(hit.lat, hit.lon);
         }}
       />
+      <ul className="eye-legend">
+        {LEGEND.map((item) => (
+          <li key={item.label} style={{ color: item.color }}>
+            <LegendMark icon={item.icon} />
+            {item.label}
+          </li>
+        ))}
+      </ul>
       <div className="eye-hud">
         <span>Holographic earth</span>
         <strong>{(cursor ? formatFix(cursor.lat, cursor.lon) : formatFix(center.lat, center.lon)).decimal}</strong>
