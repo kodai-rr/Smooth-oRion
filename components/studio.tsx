@@ -117,6 +117,8 @@ export default function Studio() {
   const [view, setView] = useState<View>("dashboard");
   const [roomOpen, setRoomOpen] = useState(false);
   const [eyeOpen, setEyeOpen] = useState(false);
+  const [aside, setAside] = useState(false);
+  const [planet, setPlanet] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
   const [notice, setNotice] = useState<{ tone: "bad" | "good"; text: string } | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -542,6 +544,24 @@ export default function Studio() {
   const heading = titles[view];
   const name = displayName(status);
   const hello = clock ? `${greetingFor(clock)}${name ? `, ${name}` : ""}` : "Welcome";
+
+  useEffect(() => {
+    const sync = () => {
+      if (!document.fullscreenElement) setPlanet(false);
+    };
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+
+  function watchPlanet(next: boolean) {
+    setPlanet(next);
+    if (next) {
+      setAside(true);
+      void document.documentElement.requestFullscreen().catch(() => undefined);
+    } else if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
+    }
+  }
   const year = clock?.getFullYear();
 
   function copyUri(kind: "x" | "spotify", value: string) {
@@ -552,11 +572,11 @@ export default function Studio() {
   }
 
   return (
-    <div className="app">
+    <div className={`app${aside ? " rail-aside" : ""}${planet ? " observing" : ""}`}>
       <aside className="rail">
         <div className="brand">
           <div className="seal" aria-hidden="true">古</div>
-          <div>
+          <div className="brand-name">
             <strong>Kodai</strong>
             <em>Studio</em>
           </div>
@@ -575,7 +595,7 @@ export default function Studio() {
             >
               <span className="nav-label">
                 <item.icon size={18} strokeWidth={1.75} />
-                {item.label}
+                <span>{item.label}</span>
               </span>
             </button>
           ))}
@@ -664,7 +684,7 @@ export default function Studio() {
 
         {eyeOpen ? (
           <div className="room-slot" hidden={view !== "eye"}>
-            <EyeView />
+            <EyeView aside={aside} planet={planet} onAside={setAside} onPlanet={watchPlanet} />
           </div>
         ) : null}
 

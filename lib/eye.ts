@@ -28,6 +28,9 @@ export type Marker = {
   lat: number;
   lon: number;
   heading?: number;
+  orbit?: [number, number][];
+  period?: number;
+  epoch?: number;
 };
 
 export type EyePicture = {
@@ -173,30 +176,61 @@ function tleRecords(text: string) {
 
 function placeSatellites(text: string, cap: number, group: string) {
   const now = new Date();
-  const gmst = gstime(now);
   const placed: Marker[] = [];
+  const steps = group === "starlink" ? 12 : group === "visual" ? 20 : 32;
   for (const record of sample(tleRecords(text), cap)) {
     try {
       const satrec = twoline2satrec(record.one, record.two);
-      const propagated = propagate(satrec, now);
-      if (!propagated || typeof propagated.position === "boolean" || !propagated.position) continue;
-      const geo = eciToGeodetic(propagated.position, gmst);
-      const lat = degreesLat(geo.latitude);
-      const lon = degreesLong(geo.longitude);
-      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      if (!satrec.no) continue;
+      const periodMin = (2 * Math.PI) / satrec.no;
+      if (!Number.isFinite(periodMin) || periodMin < 10 || periodMin > 24 * 60) continue;
+      const orbit: [number, number][] = [];
+      for (let step = 0; step < steps; step += 1) {
+        const when = new Date(now.getTime() + (step / steps) * periodMin * 60_000);
+        const propagated = propagate(satrec, when);
+        if (!propagated || typeof propagated.position === "boolean" || !propagated.position) continue;
+        const geo = eciToGeodetic(propagated.position, gstime(when));
+        const lat = degreesLat(geo.latitude);
+        const lon = degreesLong(geo.longitude);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        orbit.push([Math.round(lat * 100) / 100, Math.round(lon * 100) / 100]);
+      }
+      if (!orbit.length) continue;
+      const [lat, lon] = orbit[0];
       placed.push({
         id: `sat:${group}:${record.two.slice(2, 7).trim()}`,
         layer: "satellite",
         title: record.name,
-        detail: group,
+        detail: `${group} · ${Math.round(periodMin)} min orbit`,
         lat,
         lon,
+        orbit,
+        period: periodMin,
+        epoch: now.getTime(),
       });
     } catch {
       // A bad element line is skipped. The rest of the group still plots.
     }
   }
   return placed;
+}
+
+export function satelliteFix(marker: Marker, now = Date.now()) {
+  const orbit = marker.orbit;
+  if (!orbit || orbit.length < 2 || !marker.period || !marker.epoch) return { lat: marker.lat, lon: marker.lon };
+  const span = marker.period * 60_000;
+  const elapsed = ((now - marker.epoch) % span + span) % span;
+  const scaled = (elapsed / span) * orbit.length;
+  const index = Math.floor(scaled) % orbit.length;
+  const next = (index + 1) % orbit.length;
+  const blend = scaled - Math.floor(scaled);
+  const start = orbit[index];
+  const end = orbit[next];
+  let dlon = end[1] - start[1];
+  if (dlon > 180) dlon -= 360;
+  if (dlon < -180) dlon += 360;
+  const lon = ((((start[1] + dlon * blend + 180) % 360) + 360) % 360) - 180;
+  return { lat: start[0] + (end[0] - start[0]) * blend, lon };
 }
 
 async function loadSatellites() {

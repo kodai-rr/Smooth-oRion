@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { EYE_BOXES, EYE_LAYERS, type EyePicture, type Marker, type SignalLayer } from "@/lib/eye";
 import { SEA_LANES, laneMarkers } from "@/lib/lanes";
+import Broadcast from "./broadcast";
 import EyeMap, { formatFix, type MapMode } from "./eye-map";
 
 const LAYER_LABEL: Record<SignalLayer, string> = {
@@ -24,13 +25,24 @@ const MODES: { id: MapMode; label: string }[] = [
   { id: "globe", label: "Hologram" },
 ];
 
-export default function Eye() {
+export default function Eye({
+  aside = false,
+  planet = false,
+  onAside,
+  onPlanet,
+}: {
+  aside?: boolean;
+  planet?: boolean;
+  onAside?: (next: boolean) => void;
+  onPlanet?: (next: boolean) => void;
+}) {
   const [box, setBox] = useState(EYE_BOXES[0].id);
   const [picture, setPicture] = useState<EyePicture | null>(null);
   const [layers, setLayers] = useState<Set<SignalLayer>>(() => new Set(ALL_LAYERS));
   const [picked, setPicked] = useState<Marker | null>(null);
   const [fix, setFix] = useState<{ lat: number; lon: number } | null>(null);
   const [mode, setMode] = useState<MapMode>("satellite");
+  const [sphere, setSphere] = useState(false);
   const [wait, setWait] = useState(0);
   const region = EYE_BOXES.find((item) => item.id === box) ?? EYE_BOXES[0];
   const aim = picked
@@ -68,6 +80,12 @@ export default function Eye() {
       document.removeEventListener("visibilitychange", loop);
     };
   }, [box]);
+
+  useEffect(() => {
+    if (!planet) return;
+    setMode("globe");
+    setSphere(true);
+  }, [planet]);
 
   const frame = picture?.box === box ? picture : null;
   const ships = useMemo(() => laneMarkers(), []);
@@ -111,6 +129,12 @@ export default function Eye() {
             {item.label}
           </button>
         ))}
+        <button type="button" className="ghost" data-active={aside} onClick={() => onAside?.(!aside)}>
+          {aside ? "Menu" : "Menu aside"}
+        </button>
+        <button type="button" className="ghost" data-active={planet} onClick={() => onPlanet?.(!planet)}>
+          {planet ? "Leave planet" : "Whole planet"}
+        </button>
         <span className="note">{frame ? `${visible.length} signals · ${wait ? `${wait} ms` : "live"}` : "Opening Skim Earth Tracker"}</span>
       </div>
       <div className="eye-bar layers">
@@ -121,13 +145,23 @@ export default function Eye() {
           </button>
         ))}
       </div>
+      {planet && frame ? (
+        <p className="planet-read">
+          {frame.counts.satellite} satellites on orbit · {frame.counts.flight} flights · {frame.counts.military} military · {frame.counts.quake} quakes · {frame.counts.storm} storms · {frame.counts.event} earth events
+        </p>
+      ) : null}
       <div className="eye-stage">
         <EyeMap
           mode={mode}
           center={aim}
           markers={visible}
           routes={layers.has("lane") ? SEA_LANES : []}
+          wide={sphere || planet}
           selectedId={picked?.id ?? null}
+          onMode={(next, nextSphere) => {
+            setMode(next);
+            setSphere(Boolean(nextSphere));
+          }}
           onSelect={(marker) => {
             setPicked(marker);
             setFix(null);
@@ -166,7 +200,7 @@ export default function Eye() {
             <>
               <p className="eyebrow">{frame?.label ?? "Skim Earth Tracker"}</p>
               <h2>Pin a place.</h2>
-              <p>Satellite shows the ground. Earth scan lays a coordinate grid over it. The hologram is the same earth, turned in your hands.</p>
+              <p>Zoom in until the ground is under your hands, or roll back until the earth is a sphere. Satellites travel their orbits. Television, radio, and earth cameras sit below.</p>
             </>
           )}
           {frame?.notes.map((note) => (
@@ -182,6 +216,7 @@ export default function Eye() {
               </li>
             ))}
           </ul>
+          <Broadcast />
         </aside>
       </div>
     </section>

@@ -1,16 +1,98 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { Marker } from "@/lib/eye";
+import { satelliteFix, type Marker } from "@/lib/eye";
 import { COUNTRY_LABELS, LAND_RINGS } from "@/lib/land";
 import { LEGEND, LegendMark, SignalIcon, drawFa, iconFor, iconTurn, inkFor } from "./eye-icons";
 
 const TILE = 256;
 const IMAGERY = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile";
+const OSM = "https://tile.openstreetmap.org";
 
 export type MapMode = "satellite" | "scan" | "globe";
 
+const MIN_ZOOM = 2;
+const MAX_ZOOM = 18;
+
 type View = { lat: number; lon: number; zoom: number };
+
+function groundPixel(zoom: number) {
+  const meters = 156543.03 / 2 ** zoom;
+  if (meters >= 1000) return `${(meters / 1000).toFixed(meters >= 10000 ? 0 : 1)} km`;
+  if (meters >= 10) return `${Math.round(meters)} m`;
+  return `${meters.toFixed(1)} m`;
+}
+
+function zoomAt(view: View, zoom: number, clientX: number, clientY: number, rect: DOMRect) {
+  const origin = project(view.lat, view.lon, view.zoom);
+  const worldX = origin.x + (clientX - rect.left - rect.width / 2);
+  const worldY = origin.y + (clientY - rect.top - rect.height / 2);
+  const under = unproject(worldX, worldY, view.zoom);
+  const next = project(under.lat, under.lon, zoom);
+  const center = unproject(
+    next.x - (clientX - rect.left - rect.width / 2) + rect.width / 2,
+    next.y - (clientY - rect.top - rect.height / 2) + rect.height / 2,
+    zoom,
+  );
+  return { lat: center.lat, lon: center.lon, zoom };
+}
+
+function useEarthWheel(ref: React.RefObject<HTMLElement | null>, onZoom: (delta: number, x: number, y: number) => void, live: boolean) {
+  const zoomRef = useRef(onZoom);
+  zoomRef.current = onZoom;
+  useEffect(() => {
+    const node = ref.current;
+    if (!live || !node) return;
+    let pinch: number | null = null;
+    const wheel = (event: WheelEvent) => {
+      if (!node.contains(event.target as Node)) return;
+      event.preventDefault();
+      let dy = event.deltaY;
+      if (event.deltaMode === 1) dy *= 16;
+      else if (event.deltaMode === 2) dy *= node.clientHeight || 800;
+      const trackpad = event.deltaMode === 0 && Math.abs(event.deltaY) < 50;
+      const gain = event.ctrlKey ? 0.014 : trackpad ? 0.0075 : 0.0024;
+      zoomRef.current(-dy * gain, event.clientX, event.clientY);
+    };
+    const blockGesture = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && node.contains(target)) event.preventDefault();
+    };
+    const touchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 2) return;
+      event.preventDefault();
+      pinch = Math.hypot(event.touches[0].clientX - event.touches[1].clientX, event.touches[0].clientY - event.touches[1].clientY);
+    };
+    const touchMove = (event: TouchEvent) => {
+      if (event.touches.length !== 2 || pinch == null || pinch === 0) return;
+      event.preventDefault();
+      const dist = Math.hypot(event.touches[0].clientX - event.touches[1].clientX, event.touches[0].clientY - event.touches[1].clientY);
+      const midX = (event.touches[0].clientX + event.touches[1].clientX) / 2;
+      const midY = (event.touches[0].clientY + event.touches[1].clientY) / 2;
+      zoomRef.current(Math.log2(dist / pinch), midX, midY);
+      pinch = dist;
+    };
+    const touchEnd = () => {
+      pinch = null;
+    };
+    node.addEventListener("wheel", wheel, { passive: false, capture: true });
+    node.addEventListener("gesturestart", blockGesture, { passive: false });
+    node.addEventListener("gesturechange", blockGesture, { passive: false });
+    node.addEventListener("touchstart", touchStart, { passive: false });
+    node.addEventListener("touchmove", touchMove, { passive: false });
+    node.addEventListener("touchend", touchEnd);
+    node.addEventListener("touchcancel", touchEnd);
+    return () => {
+      node.removeEventListener("wheel", wheel, true);
+      node.removeEventListener("gesturestart", blockGesture);
+      node.removeEventListener("gesturechange", blockGesture);
+      node.removeEventListener("touchstart", touchStart);
+      node.removeEventListener("touchmove", touchMove);
+      node.removeEventListener("touchend", touchEnd);
+      node.removeEventListener("touchcancel", touchEnd);
+    };
+  }, [ref, live]);
+}
 
 function wrapLon(lon: number) {
   return ((((lon + 180) % 360) + 360) % 360) - 180;
@@ -66,33 +148,61 @@ function screenPoint(lat: number, lon: number, view: View, width: number, height
   return { x: width / 2 + dx, y: height / 2 + (point.y - origin.y) };
 }
 
+const CONTINENTS: { name: string; lat: number; lon: number; km: number }[] = [
+  { name: "Asia", lat: 34, lon: 90, km: 44.58 },
+  { name: "Africa", lat: 6, lon: 14, km: 30.37 },
+  { name: "North America", lat: 48, lon: -102, km: 24.71 },
+  { name: "South America", lat: -15, lon: -60, km: 17.84 },
+  { name: "Antarctica", lat: -80, lon: 0, km: 14.2 },
+  { name: "Europe", lat: 50, lon: 15, km: 10.18 },
+  { name: "Australia", lat: -25, lon: 134, km: 7.69 },
+];
+
 const PRETTY: Record<string, string> = {
   "United States of America": "United States",
   "Dem. Rep. Congo": "DR Congo",
+  "Central African Rep.": "Central African Republic",
+  "S. Sudan": "South Sudan",
+  "Eq. Guinea": "Equatorial Guinea",
+  "W. Sahara": "Western Sahara",
 };
 
-function showCountry(area: number, zoom: number) {
-  if (zoom < 3) return area >= 800;
-  if (zoom < 5) return area >= 280;
-  if (zoom < 7) return area >= 70;
-  return area >= 18;
+function trueRank(place: { area: number; lat: number }) {
+  const cosine = Math.cos((place.lat * Math.PI) / 180);
+  return place.area * cosine * cosine;
+}
+
+function showCountry(place: { area: number; lat: number }, zoom: number) {
+  const rank = trueRank(place);
+  if (zoom < 3) return rank >= 500;
+  if (zoom < 5) return rank >= 180;
+  if (zoom < 7) return rank >= 40;
+  return rank >= 12;
+}
+
+function continentSize(km: number) {
+  return Math.round(13 + 9 * Math.sqrt(km / 44.58));
 }
 
 function ringPath(ring: number[][], view: View, width: number, height: number) {
   let path = "";
   let drawing = false;
   let previous: number | null = null;
+  const close = () => {
+    drawing = false;
+  };
   for (const [lon, lat] of ring) {
-    if (previous != null && Math.abs(lon - previous) > 180) drawing = false;
+    if (previous != null && Math.abs(lon - previous) > 180) close();
     const point = screenPoint(lat, lon, view, width, height);
-    const outside = point.x < -40 || point.y < -40 || point.x > width + 40 || point.y > height + 40;
-    if (outside) drawing = false;
+    const outside = point.x < -80 || point.y < -80 || point.x > width + 80 || point.y > height + 80;
+    if (outside) close();
     else {
       path += `${drawing ? "L" : "M"}${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
       drawing = true;
     }
     previous = lon;
   }
+  close();
   return path;
 }
 
@@ -102,23 +212,34 @@ export default function EyeMap({
   markers,
   routes = [],
   selectedId,
+  wide = false,
   onSelect,
   onFix,
+  onMode,
 }: {
   mode: MapMode;
   center: { lat: number; lon: number };
   markers: Marker[];
   routes?: { id: string; points: { lat: number; lon: number }[] }[];
   selectedId: string | null;
+  wide?: boolean;
   onSelect: (marker: Marker) => void;
   onFix: (lat: number, lon: number) => void;
+  onMode?: (mode: MapMode, sphere?: boolean) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 640, height: 420 });
   const [view, setView] = useState<View>({ lat: center.lat, lon: center.lon, zoom: 4 });
   const [cursor, setCursor] = useState<{ lat: number; lon: number } | null>(null);
-  const drag = useRef<{ x: number; y: number; lat: number; lon: number } | null>(null);
+  const drag = useRef<{ x: number; y: number; lat: number; lon: number; lx: number; ly: number; vx: number; vy: number; t: number } | null>(null);
   const zoomed = useRef<string | null>(null);
+  const viewRef = useRef(view);
+  const coast = useRef(0);
+  const paint = useRef(0);
+  const cursorFrame = useRef(0);
+  const cursorPending = useRef<{ lat: number; lon: number } | null>(null);
+  const [motion, setMotion] = useState(0);
+  viewRef.current = view;
 
   useEffect(() => {
     setView((current) => {
@@ -142,6 +263,43 @@ export default function EyeMap({
     return () => watch.disconnect();
   }, [mode]);
 
+  useEffect(() => {
+    const timer = window.setInterval(() => setMotion(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  function queueCursor(fix: { lat: number; lon: number }) {
+    cursorPending.current = fix;
+    if (cursorFrame.current) return;
+    cursorFrame.current = window.requestAnimationFrame(() => {
+      cursorFrame.current = 0;
+      if (cursorPending.current) setCursor(cursorPending.current);
+    });
+  }
+
+  function commit(next: View) {
+    viewRef.current = next;
+    if (paint.current) return;
+    paint.current = window.requestAnimationFrame(() => {
+      paint.current = 0;
+      setView(viewRef.current);
+    });
+  }
+
+  function applyZoom(delta: number, clientX: number, clientY: number) {
+    const rect = host.current?.getBoundingClientRect();
+    if (!rect) return;
+    const current = viewRef.current;
+    const zoom = current.zoom + delta;
+    if (zoom < MIN_ZOOM - 0.15) {
+      onMode?.("globe", true);
+      return;
+    }
+    commit(zoomAt(current, Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom)), clientX, clientY, rect));
+  }
+
+  useEarthWheel(host, applyZoom, mode !== "globe");
+
   if (mode === "globe") {
     return (
       <Globe
@@ -149,31 +307,40 @@ export default function EyeMap({
         markers={markers}
         routes={routes}
         selectedId={selectedId}
+        wide={wide}
         onSelect={onSelect}
         onFix={onFix}
+        onClose={() => {
+          commit({ ...viewRef.current, zoom: 3 });
+          onMode?.("satellite");
+        }}
         cursor={cursor}
         setCursor={setCursor}
       />
     );
   }
 
+  const tileZ = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(view.zoom)));
+  const scale = 2 ** (view.zoom - tileZ);
+  const span = TILE * scale;
   const origin = project(view.lat, view.lon, view.zoom);
   const left = origin.x - size.width / 2;
   const top = origin.y - size.height / 2;
-  const count = 2 ** view.zoom;
-  const xStart = Math.floor(left / TILE);
-  const xEnd = Math.floor((left + size.width) / TILE);
-  const yStart = Math.max(0, Math.floor(top / TILE));
-  const yEnd = Math.min(count - 1, Math.floor((top + size.height) / TILE));
-  const tiles: { key: string; href: string; left: number; top: number }[] = [];
+  const count = 2 ** tileZ;
+  const xStart = Math.floor(left / span);
+  const xEnd = Math.floor((left + size.width) / span);
+  const yStart = Math.max(0, Math.floor(top / span));
+  const yEnd = Math.min(count - 1, Math.floor((top + size.height) / span));
+  const tiles: { key: string; href: string; fallback: string; left: number; top: number }[] = [];
   for (let y = yStart; y <= yEnd; y += 1) {
     for (let x = xStart; x <= xEnd; x += 1) {
       const wrapped = ((x % count) + count) % count;
       tiles.push({
-        key: `${view.zoom}-${wrapped}-${y}-${x}`,
-        href: `${IMAGERY}/${view.zoom}/${y}/${wrapped}`,
-        left: x * TILE - left,
-        top: y * TILE - top,
+        key: `${tileZ}-${wrapped}-${y}-${x}`,
+        href: `${IMAGERY}/${tileZ}/${y}/${wrapped}`,
+        fallback: `${OSM}/${tileZ}/${wrapped}/${y}.png`,
+        left: x * span - left,
+        top: y * span - top,
       });
     }
   }
@@ -202,7 +369,11 @@ export default function EyeMap({
     return unproject(left + (event.clientX - rect.left), top + (event.clientY - rect.top), view.zoom);
   }
 
-  const locked = markers.find((marker) => marker.id === selectedId) ?? null;
+  const live = markers.map((marker) => {
+    const fix = satelliteFix(marker, motion || undefined);
+    return fix.lat === marker.lat && fix.lon === marker.lon ? marker : { ...marker, lat: fix.lat, lon: fix.lon };
+  });
+  const locked = live.find((marker) => marker.id === selectedId) ?? null;
   const lockedPoint = locked ? screenPoint(locked.lat, locked.lon, view, size.width, size.height) : null;
   const lockedText = locked ? formatFix(locked.lat, locked.lon) : null;
   const readout = cursor ? formatFix(cursor.lat, cursor.lon) : lockedText;
@@ -211,36 +382,80 @@ export default function EyeMap({
     <div
       ref={host}
       className={`eye-map${mode === "scan" ? " scan" : ""}`}
+      data-zoom={view.zoom.toFixed(2)}
       onPointerDown={(event) => {
-        drag.current = { x: event.clientX, y: event.clientY, lat: view.lat, lon: view.lon };
+        if (coast.current) cancelAnimationFrame(coast.current);
+        drag.current = {
+          x: event.clientX,
+          y: event.clientY,
+          lat: viewRef.current.lat,
+          lon: viewRef.current.lon,
+          lx: event.clientX,
+          ly: event.clientY,
+          vx: 0,
+          vy: 0,
+          t: event.timeStamp,
+        };
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
       onPointerMove={(event) => {
-        setCursor(pointerLatLon(event));
-        if (!drag.current) return;
-        const moved = Math.hypot(event.clientX - drag.current.x, event.clientY - drag.current.y);
-        if (moved < 4) return;
-        const scale = (TILE * 2 ** view.zoom) / 360;
-        const lon = wrapLon(drag.current.lon - (event.clientX - drag.current.x) / scale);
-        const start = project(drag.current.lat, drag.current.lon, view.zoom);
-        const next = unproject(start.x, start.y + (event.clientY - drag.current.y), view.zoom);
-        setView((current) => ({ ...current, lat: next.lat, lon }));
+        queueCursor(pointerLatLon(event));
+        const active = drag.current;
+        if (!active) return;
+        const moved = Math.hypot(event.clientX - active.x, event.clientY - active.y);
+        const dt = Math.max(8, event.timeStamp - active.t);
+        active.vx = ((event.clientX - active.lx) / dt) * 16;
+        active.vy = ((event.clientY - active.ly) / dt) * 16;
+        active.lx = event.clientX;
+        active.ly = event.clientY;
+        active.t = event.timeStamp;
+        if (moved < 3) return;
+        const current = viewRef.current;
+        const start = project(active.lat, active.lon, current.zoom);
+        const next = unproject(start.x - (event.clientX - active.x), start.y - (event.clientY - active.y), current.zoom);
+        commit({ ...current, lat: next.lat, lon: next.lon });
       }}
       onPointerUp={(event) => {
-        const moved = drag.current ? Math.hypot(event.clientX - drag.current.x, event.clientY - drag.current.y) : 0;
+        const active = drag.current;
+        const moved = active ? Math.hypot(event.clientX - active.x, event.clientY - active.y) : 0;
+        const vx = active?.vx ?? 0;
+        const vy = active?.vy ?? 0;
         drag.current = null;
         if (moved < 4) {
           const fix = pointerLatLon(event);
           onFix(fix.lat, fix.lon);
+          return;
         }
-      }}
-      onWheel={(event) => {
-        event.preventDefault();
-        setView((current) => ({ ...current, zoom: Math.min(8, Math.max(2, current.zoom + (event.deltaY < 0 ? 1 : -1))) }));
+        if (Math.hypot(vx, vy) < 0.4) return;
+        let glideX = vx;
+        let glideY = vy;
+        const glide = () => {
+          glideX *= 0.86;
+          glideY *= 0.86;
+          if (Math.hypot(glideX, glideY) < 0.05) return;
+          const current = viewRef.current;
+          const start = project(current.lat, current.lon, current.zoom);
+          const next = unproject(start.x - glideX, start.y - glideY, current.zoom);
+          commit({ ...current, lat: next.lat, lon: next.lon });
+          coast.current = window.requestAnimationFrame(glide);
+        };
+        coast.current = window.requestAnimationFrame(glide);
       }}
     >
       {tiles.map((tile) => (
-        <img key={tile.key} src={tile.href} alt="" draggable={false} style={{ left: tile.left, top: tile.top }} />
+        <img
+          key={tile.key}
+          src={tile.href}
+          alt=""
+          draggable={false}
+          style={{ left: tile.left, top: tile.top, width: span, height: span }}
+          onError={(event) => {
+            const image = event.currentTarget;
+            if (image.dataset.fallback === "1") return;
+            image.dataset.fallback = "1";
+            image.src = tile.fallback;
+          }}
+        />
       ))}
       <svg className="eye-borders" viewBox={`0 0 ${size.width} ${size.height}`}>
         {LAND_RINGS.map((ring, index) => {
@@ -252,7 +467,18 @@ export default function EyeMap({
           return path ? <path key={lane.id} className="lane" d={path} /> : null;
         })}
       </svg>
-      {COUNTRY_LABELS.filter((place) => showCountry(place.area, view.zoom)).map((place) => {
+      {view.zoom < 6
+        ? CONTINENTS.map((continent) => {
+            const point = screenPoint(continent.lat, continent.lon, view, size.width, size.height);
+            if (point.x < 8 || point.y < 8 || point.x > size.width - 8 || point.y > size.height - 8) return null;
+            return (
+              <span key={continent.name} className="place-label continent" style={{ left: point.x, top: point.y, fontSize: continentSize(continent.km) }}>
+                {continent.name}
+              </span>
+            );
+          })
+        : null}
+      {COUNTRY_LABELS.filter((place) => showCountry(place, view.zoom)).map((place) => {
         const point = screenPoint(place.lat, place.lon, view, size.width, size.height);
         if (point.x < 8 || point.y < 8 || point.x > size.width - 8 || point.y > size.height - 8) return null;
         return (
@@ -278,7 +504,7 @@ export default function EyeMap({
           </b>
         </div>
       ) : null}
-      {markers.map((marker) => {
+      {live.map((marker) => {
         const point = screenPoint(marker.lat, marker.lon, view, size.width, size.height);
         if (point.x < -20 || point.y < -20 || point.x > size.width + 20 || point.y > size.height + 20) return null;
         return (
@@ -309,13 +535,20 @@ export default function EyeMap({
         ))}
       </ul>
       <div className="eye-zoom">
-        <button type="button" onClick={() => setView((current) => ({ ...current, zoom: Math.min(8, current.zoom + 1) }))}>+</button>
-        <button type="button" onClick={() => setView((current) => ({ ...current, zoom: Math.max(2, current.zoom - 1) }))}>−</button>
+        <button type="button" aria-label="Zoom in" onPointerDown={(event) => event.stopPropagation()} onClick={() => {
+          const rect = host.current?.getBoundingClientRect();
+          if (rect) applyZoom(1, rect.left + rect.width / 2, rect.top + rect.height / 2);
+        }}>+</button>
+        <button type="button" aria-label="Zoom out" onPointerDown={(event) => event.stopPropagation()} onClick={() => {
+          const rect = host.current?.getBoundingClientRect();
+          if (rect) applyZoom(-1, rect.left + rect.width / 2, rect.top + rect.height / 2);
+        }}>−</button>
       </div>
       <div className="eye-hud">
-        <span>{mode === "scan" ? "Earth scan" : "Satellite"}</span>
+        <span>{mode === "scan" ? "Earth scan" : "Satellite"} · {view.zoom.toFixed(1)} · {groundPixel(view.zoom)}</span>
         <strong>{readout ? readout.decimal : "Move across the map"}</strong>
         <em>{readout ? readout.dms : "The crosshair is the locked coordinate"}</em>
+        <small>Esri, Maxar, Earthstar Geographics</small>
       </div>
     </div>
   );
@@ -326,8 +559,10 @@ function Globe({
   markers,
   routes,
   selectedId,
+  wide,
   onSelect,
   onFix,
+  onClose,
   cursor,
   setCursor,
 }: {
@@ -335,12 +570,18 @@ function Globe({
   markers: Marker[];
   routes: { id: string; points: { lat: number; lon: number }[] }[];
   selectedId: string | null;
+  wide: boolean;
   onSelect: (marker: Marker) => void;
   onFix: (lat: number, lon: number) => void;
+  onClose: () => void;
   cursor: { lat: number; lon: number } | null;
   setCursor: (fix: { lat: number; lon: number } | null) => void;
 }) {
+  const shell = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const reachRef = useRef(wide ? 0.34 : 0.38);
+  const [reach, setReach] = useState(reachRef.current);
+  const reachFrame = useRef(0);
   const spin = useRef({ yaw: (-center.lon * Math.PI) / 180, pitch: Math.max(-1.45, Math.min(1.45, (center.lat * Math.PI) / 180)) });
   const drag = useRef<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
   const aimed = useRef("");
@@ -371,7 +612,7 @@ function Globe({
       const height = rect.height;
       const cx = width / 2;
       const cy = height / 2;
-      const radius = Math.min(width, height) * 0.38;
+      const radius = Math.min(width, height) * reachRef.current;
       context.clearRect(0, 0, width, height);
       const sky = context.createRadialGradient(cx, cy, radius * 0.2, cx, cy, radius * 1.35);
       sky.addColorStop(0, "rgba(40, 120, 150, 0.35)");
@@ -402,7 +643,7 @@ function Globe({
         const nextZ = y * Math.sin(pitch) + z * Math.cos(pitch);
         y = nextY;
         z = nextZ;
-        return { x: cx + x * radius, y: cy - y * radius, front: z > 0 };
+        return { x: cx + x * radius, y: cy - y * radius, z, front: z > 0.08 };
       };
       context.strokeStyle = "rgba(244, 236, 214, 0.9)";
       context.lineWidth = 1.15;
@@ -435,14 +676,21 @@ function Globe({
         }
         context.stroke();
       }
-      context.fillStyle = "rgba(255, 255, 255, 0.9)";
-      context.font = "600 11px sans-serif";
       context.textAlign = "center";
+      context.fillStyle = "rgba(255, 248, 230, 0.95)";
+      for (const continent of CONTINENTS) {
+        const point = place(continent.lat, continent.lon);
+        if (point.z < 0.45) continue;
+        context.font = `650 ${continentSize(continent.km)}px sans-serif`;
+        context.fillText(continent.name, point.x, point.y);
+      }
+      context.fillStyle = "rgba(255, 255, 255, 0.82)";
+      context.font = "600 11px sans-serif";
       for (const placeName of COUNTRY_LABELS) {
-        if (placeName.area < 400) continue;
+        if (trueRank(placeName) < 180) continue;
         const point = place(placeName.lat, placeName.lon);
         if (!point.front) continue;
-        context.fillText(PRETTY[placeName.name] ?? placeName.name, point.x, point.y);
+        context.fillText(PRETTY[placeName.name] ?? placeName.name, point.x, point.y + 14);
       }
       context.strokeStyle = "rgba(92, 225, 255, 0.28)";
       context.lineWidth = 1;
@@ -466,8 +714,27 @@ function Globe({
         }
         context.stroke();
       }
+      context.strokeStyle = "rgba(215, 180, 255, 0.55)";
+      context.lineWidth = 1.1;
       for (const marker of markers) {
-        const point = place(marker.lat, marker.lon);
+        if (!marker.orbit || marker.orbit.length < 2 || marker.detail.startsWith("starlink")) continue;
+        context.beginPath();
+        let drawing = false;
+        let previous: number | null = null;
+        for (const [lat, lon] of marker.orbit) {
+          if (previous != null && Math.abs(lon - previous) > 180) drawing = false;
+          const point = place(lat, lon);
+          if (!point.front) drawing = false;
+          else if (!drawing) context.moveTo(point.x, point.y);
+          else context.lineTo(point.x, point.y);
+          drawing = point.front;
+          previous = lon;
+        }
+        context.stroke();
+      }
+      for (const marker of markers) {
+        const fix = satelliteFix(marker);
+        const point = place(fix.lat, fix.lon);
         if (!point.front) continue;
         const selected = selectedId === marker.id;
         drawFa(context, iconFor(marker), point.x, point.y, selected ? 18 : 13, selected ? "#ffffff" : inkFor(marker), iconTurn(marker));
@@ -489,7 +756,7 @@ function Globe({
     const rect = event.currentTarget.getBoundingClientRect();
     const x = event.clientX - rect.left - rect.width / 2;
     const y = event.clientY - rect.top - rect.height / 2;
-    const radius = Math.min(rect.width, rect.height) * 0.38;
+    const radius = Math.min(rect.width, rect.height) * reachRef.current;
     const nx = x / radius;
     const ny = -y / radius;
     if (nx * nx + ny * ny > 1) return null;
@@ -502,8 +769,24 @@ function Globe({
     return { lat, lon, x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
+  function nudge(delta: number) {
+    const next = reachRef.current * 2 ** delta;
+    if (next > 0.8) {
+      onClose();
+      return;
+    }
+    reachRef.current = Math.max(0.18, next);
+    if (reachFrame.current) return;
+    reachFrame.current = window.requestAnimationFrame(() => {
+      reachFrame.current = 0;
+      setReach(reachRef.current);
+    });
+  }
+
+  useEarthWheel(shell, (delta) => nudge(delta), true);
+
   return (
-    <div className="eye-map globe">
+    <div ref={shell} className="eye-map globe" data-reach={reach.toFixed(2)}>
       <canvas
         ref={canvas}
         aria-label="Holographic earth"
@@ -524,7 +807,10 @@ function Globe({
           const hit = locate(event);
           if (!hit || moved > 5) return;
           const near = markers
-            .map((marker) => ({ marker, score: Math.hypot(marker.lon - hit.lon, marker.lat - hit.lat) }))
+            .map((marker) => {
+              const fix = satelliteFix(marker);
+              return { marker, score: Math.hypot(fix.lon - hit.lon, fix.lat - hit.lat) };
+            })
             .sort((left, right) => left.score - right.score)[0];
           if (near && near.score < 4) onSelect(near.marker);
           else onFix(hit.lat, hit.lon);
@@ -538,8 +824,12 @@ function Globe({
           </li>
         ))}
       </ul>
+      <div className="eye-zoom">
+        <button type="button" aria-label="Zoom in" onPointerDown={(event) => event.stopPropagation()} onClick={() => nudge(0.35)}>+</button>
+        <button type="button" aria-label="Zoom out" onPointerDown={(event) => event.stopPropagation()} onClick={() => nudge(-0.35)}>−</button>
+      </div>
       <div className="eye-hud">
-        <span>Holographic earth</span>
+        <span>{reach < 0.3 ? "Whole earth" : "Holographic earth"}</span>
         <strong>{(cursor ? formatFix(cursor.lat, cursor.lon) : formatFix(center.lat, center.lon)).decimal}</strong>
         <em>{(cursor ? formatFix(cursor.lat, cursor.lon) : formatFix(center.lat, center.lon)).dms}</em>
       </div>
