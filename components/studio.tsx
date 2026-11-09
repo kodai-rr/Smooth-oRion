@@ -24,7 +24,9 @@ import {
   MessageCircle,
   Music2,
   PenLine,
-  Radar,
+  Orbit,
+  PanelLeft,
+  PanelLeftClose,
   RefreshCw,
   Smile,
   Sparkles,
@@ -83,7 +85,7 @@ const NAV: { id: View; label: string; icon: LucideIcon }[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { id: "talk", label: "Talk", icon: MessageCircle },
   { id: "room", label: "Room", icon: Users },
-  { id: "eye", label: "Skim Earth Tracker", icon: Radar },
+  { id: "eye", label: "Sola Skimer", icon: Orbit },
   { id: "compose", label: "Compose", icon: PenLine },
   { id: "account", label: "Account", icon: KeyRound },
 ];
@@ -180,6 +182,9 @@ export default function Studio() {
     if (storedDraft) setDraft(storedDraft);
     setPublish(localStorage.getItem("kodai-autopost") === "1");
     void loadStatus();
+    if ("serviceWorker" in navigator) {
+      void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    }
   }, []);
 
   useEffect(() => {
@@ -526,9 +531,9 @@ export default function Studio() {
       lede: "A room that opens between the people here. What you write is sealed before it travels.",
     },
     eye: {
-      kicker: "Earth",
-      title: "Skim Earth Tracker",
-      lede: "Flights, military ADS-B, satellites, storms, launches, and the moving earth. The same public signals as God's Eye View.",
+      kicker: "System",
+      title: "Sola Skimer",
+      lede: "The solar system, kept live. Open a world, follow its trajectory, and skim the ground when you want Earth itself.",
     },
     compose: {
       kicker: "X",
@@ -630,6 +635,15 @@ export default function Studio() {
             </div>
           ) : null}
         </div>
+        <button
+          type="button"
+          className="rail-toggle"
+          aria-pressed={aside}
+          aria-label={aside ? "Show the menu" : "Hide the menu"}
+          onClick={() => setAside((open) => !open)}
+        >
+          {aside ? <PanelLeft size={16} strokeWidth={1.75} /> : <PanelLeftClose size={16} strokeWidth={1.75} />}
+        </button>
       </aside>
 
       <main className="stage">
@@ -684,7 +698,7 @@ export default function Studio() {
 
         {eyeOpen ? (
           <div className="room-slot" hidden={view !== "eye"}>
-            <EyeView aside={aside} planet={planet} onAside={setAside} onPlanet={watchPlanet} />
+            <EyeView planet={planet} onPlanet={watchPlanet} />
           </div>
         ) : null}
 

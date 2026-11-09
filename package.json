@@ -2,15 +2,18 @@
   "name": "kodai-x-grok",
   "version": "1.0.0",
   "private": true,
+  "main": "desktop/main.cjs",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "package:desktop": "next build && node scripts/stage-desktop.mjs && electron-builder --mac dmg zip --win zip --publish never"
   },
   "dependencies": {
     "@fortawesome/fontawesome-svg-core": "^7.3.1",
     "@fortawesome/free-solid-svg-icons": "^7.3.1",
     "@fortawesome/react-fontawesome": "^3.5.0",
+    "astronomy-engine": "^2.1.19",
     "hls.js": "^1.6.13",
     "lucide-react": "^1.57.0",
     "next": "15.5.28",
@@ -23,6 +26,40 @@
     "@types/node": "^22.18.0",
     "@types/react": "^19.1.13",
     "@types/react-dom": "^19.1.9",
+    "electron": "^37.3.1",
+    "electron-builder": "^26.0.12",
     "typescript": "^5.9.2"
+  },
+  "build": {
+    "appId": "studio.kodai.app",
+    "productName": "Kodai",
+    "asar": true,
+    "directories": {
+      "output": "dist-installers"
+    },
+    "files": [
+      "desktop/main.cjs"
+    ],
+    "extraResources": [
+      {
+        "from": "desktop/bundle",
+        "to": "kodai"
+      }
+    ],
+    "mac": {
+      "icon": "build/icon.icns",
+      "category": "public.app-category.productivity",
+      "identity": null,
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "zip"
+      ]
+    }
   }
 }

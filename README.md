@@ -15,7 +15,7 @@ Open http://127.0.0.1:3001. `127.0.0.1` and `localhost` are different callback a
 ## Layout
 
 - `app/` pages and API routes
-- `components/` the studio, room, and Skim Earth Tracker
+- `components/` the studio, room, and Sola Skimer
 - `lib/` sessions, models, feeds, and encryption
 - `data/` the local database. It stays on this machine.
 - `.env.local` keys and `SESSION_SECRET`. Copy the names from `.env.example`.
@@ -26,7 +26,19 @@ Open http://127.0.0.1:3001. `127.0.0.1` and `localhost` are different callback a
 - Draft a post, then publish it to X after you connect.
 - Follow the current Spotify track.
 - Open a sealed peer-to-peer room.
-- Use Skim Earth Tracker for public flights, military ADS-B, satellites, storms, launches, earth events, and shipping lanes.
+- Use Sola Skimer for the live solar system, each world's trajectory, and the Earth's public signals.
+
+## Install
+
+The running studio can be installed from the browser: Add to Home Screen on iPhone, Install app on Android, and Install on Mac or Windows. The seal is the icon.
+
+Desktop installers bundle the server:
+
+```bash
+npm run package:desktop
+```
+
+That writes a Mac disk image and zip under `dist-installers/`. On Windows, run the same command there for a Windows zip. Secrets stay in the app's own data folder and are not copied into the installer.
 
 ## Updates
 

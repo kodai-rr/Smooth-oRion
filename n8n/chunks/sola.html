@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sola Skimer</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  html, body { height: 100%; margin: 0; background: #000; color: #fff; font-family: system-ui, sans-serif; }
+  #stage { position: relative; flex: 1; min-height: 0; }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  .ctl { width: 40px; height: 40px; border: 0; border-radius: 8px; background: #fff; color: #202124; box-shadow: 0 1px 4px rgba(0,0,0,.45); font-weight: 700; cursor: pointer; }
+  .icon { width: 46px; height: 46px; border-radius: 999px; border: 2px solid transparent; background: #000; padding: 0; cursor: pointer; }
+  .icon.on { border-color: #8ab4f8; }
+  .icon canvas { width: 42px; height: 42px; }
+</style>
+</head>
+<body class="h-screen flex flex-col">
+<header class="flex items-center gap-2 px-3 py-2 overflow-x-auto">
+  <strong class="shrink-0 tracking-[0.18em] text-xs text-sky-200">SOLA</strong>
+  <div id="icons" class="flex gap-1"></div>
+</header>
+<div class="flex flex-1 min-h-0">
+  <div id="stage" class="flex-1 min-w-0">
+    <canvas id="view" aria-label="Planet view"></canvas>
+    <button id="compass" class="ctl absolute top-3 right-3" type="button" aria-label="Reset north">N</button>
+    <div class="absolute right-3 top-1/2 -translate-y-1/2 flex flex-col gap-2">
+      <button id="zin" class="ctl" type="button" aria-label="Fly closer">+</button>
+      <button id="zout" class="ctl" type="button" aria-label="Fly farther">−</button>
+    </div>
+    <div id="soon" class="hidden absolute top-3 left-3 max-w-sm rounded-lg bg-[#202124]/90 px-3 py-2 text-sm"></div>
+    <img id="street" class="hidden absolute top-16 left-3 w-[min(340px,70%)] max-h-56 rounded-lg object-cover" alt="Street-level photo">
+    <div id="bar" class="absolute left-3 right-16 bottom-3 rounded-lg bg-[#202124]/90 px-3 py-2 text-sm flex gap-4 flex-wrap"></div>
+  </div>
+  <aside id="card" class="w-80 max-w-[42vw] shrink-0 overflow-auto bg-[#16181d] p-4 text-sm"></aside>
+</div>
+<script>
+const WORLDS = [
+  { id:"Sun", name:"Sun", km:695700, days:0, au:0, limb:[255,186,72], reach:2.15, air:"Photosphere, chromosphere, and a hot corona.", moons:"None", surface:"Coming soon" },
+  { id:"Mercury", name:"Mercury", km:2439.4, days:87.969, au:0.387, limb:null, reach:1, air:"A thin exosphere of oxygen, sodium, hydrogen, helium, and potassium.", moons:"None", surface:"Coming soon" },
+  { id:"Venus", name:"Venus", km:6051.8, days:224.701, au:0.723, limb:[255,226,164], reach:1.55, air:"A thick carbon-dioxide atmosphere with sulfuric-acid clouds.", moons:"None", surface:"Coming soon" },
+  { id:"Earth", name:"Earth", km:6371, days:365.256, au:1, limb:[126,198,255], reach:1.32, air:"Nitrogen and oxygen, with water clouds.", moons:"The Moon", surface:"Esri World Imagery, the same keyless basemap used by God's Eye, plus KartaView street-level photos where a frame has been published." },
+  { id:"Moon", name:"Moon", km:1737.4, days:27.322, au:1.002, limb:null, reach:1, air:"No substantial atmosphere.", moons:"None", surface:"Coming soon" },
+  { id:"Mars", name:"Mars", km:3389.5, days:686.98, au:1.524, limb:[232,146,104], reach:1.2, air:"A thin carbon-dioxide atmosphere.", moons:"Phobos and Deimos. Live moon tracks are coming soon.", surface:"Coming soon" },
+  { id:"Jupiter", name:"Jupiter", km:69911, days:4332.59, au:5.2, limb:[236,196,146], reach:1.22, air:"Hydrogen and helium, with cloud bands.", moons:"Io, Europa, Ganymede, and Callisto are shown enlarged beside the planet. The smaller moons are coming soon.", surface:"Coming soon" },
+  { id:"Saturn", name:"Saturn", km:58232, days:10759, au:9.58, limb:[236,214,160], reach:1.2, air:"Hydrogen and helium, wrapped by a bright ring system.", moons:"Coming soon", surface:"Coming soon" },
+  { id:"Uranus", name:"Uranus", km:25362, days:30688, au:19.2, limb:[176,245,236], reach:1.24, air:"Hydrogen, helium, and methane.", moons:"Coming soon", surface:"Coming soon" },
+  { id:"Neptune", name:"Neptune", km:24622, days:60195, au:30.05, limb:[120,156,255], reach:1.24, air:"Hydrogen, helium, and methane.", moons:"Coming soon", surface:"Coming soon" },
+  { id:"Pluto", name:"Pluto", km:1188.3, days:90560, au:39.5, limb:[226,196,166], reach:1.16, air:"A thin nitrogen atmosphere when Pluto is nearer the Sun.", moons:"Coming soon", surface:"Coming soon" }
+];
+const byId = (id) => WORLDS.find((item) => item.id === id);
+const tex = new Map();
+function noise(x, y) { const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return n - Math.floor(n); }
+function mix(a, b, t) { return a.map((c, i) => Math.round(c + (b[i] - c) * t)); }
+function inside(lon, lat, cx, cy, rx, ry) { const dx = (lon - cx) / rx, dy = (lat - cy) / ry; return dx * dx + dy * dy < 1; }
+function tone(id, lon, lat) {
+  const n = noise(lon * 0.15, lat * 0.15), fine = noise(lon * 1.7, lat * 1.7);
+  if (id === "Sun") return mix([255,214,92], [232,92,24], fine * 0.85);
+  if (id === "Mercury") { const crater = fine > 0.86 ? 0.45 : fine > 0.8 ? 0.75 : 1; return [168 * crater + n * 18, 160 * crater + n * 14, 150 * crater + n * 10].map(Math.round); }
+  if (id === "Venus") return mix([236,214,150], [255,244,214], 0.35 + n * 0.4);
+  if (id === "Earth") {
+    if (Math.abs(lat) > 72) return [236,244,248];
+    const land = inside(lon,lat,-100,42,32,20) || inside(lon,lat,-62,-15,16,30) || inside(lon,lat,18,6,22,30) || inside(lon,lat,12,50,18,14) || inside(lon,lat,78,42,42,22) || inside(lon,lat,134,-24,18,12);
+    const base = land ? [46,128,72] : [18,86,158];
+    return fine > 0.78 ? mix(base, [255,255,255], 0.72) : base;
+  }
+  if (id === "Moon") { const mare = inside(lon,lat,-20,18,28,16); const shade = mare ? 92 : fine > 0.88 ? 120 : 176; return [shade, shade - 2, shade - 6]; }
+  if (id === "Mars") { if (Math.abs(lat) > 78) return [236,228,220]; return inside(lon,lat,70,10,30,16) ? [92,42,28] : mix([176,78,42], [214,126,78], n); }
+  if (id === "Jupiter" || id === "Saturn") {
+    const band = Math.sin(lat * 0.22) * 0.5 + 0.5;
+    const color = mix(id === "Saturn" ? [168,122,72] : [154,86,48], id === "Saturn" ? [236,214,168] : [242,210,164], band);
+    if (id === "Jupiter" && inside(lon, lat, 48, -18, 16, 9)) return [176,64,42];
+    return color;
+  }
+  if (id === "Uranus") return mix([150,230,224], [214,255,250], 0.4 + n * 0.35);
+  if (id === "Neptune") return inside(lon, lat, 20, -30, 12, 7) ? [220,230,255] : mix([28,52,150], [70,104,210], n);
+  return inside(lon, lat, 170, -10, 28, 18) ? [236,214,196] : mix([150,114,90], [196,164,132], n);
+}
+function texture(id) {
+  if (tex.has(id)) return tex.get(id);
+  const w = 180, h = 90, data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const [r,g,b] = tone(id, (x / w) * 360 - 180, 90 - (y / h) * 180);
+    const i = (y * w + x) * 4; data[i] = r; data[i+1] = g; data[i+2] = b; data[i+3] = 255;
+  }
+  const next = { w, h, data }; tex.set(id, next); return next;
+}
+function rings(ctx, x, y, radius, front) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(-0.4); ctx.scale(1, 0.34);
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 1.9, front ? 0.15 : Math.PI + 0.15, front ? Math.PI - 0.15 : Math.PI * 2 - 0.15);
+  ctx.strokeStyle = front ? "rgba(236,220,186,.95)" : "rgba(176,154,112,.7)";
+  ctx.lineWidth = Math.max(1.4, radius * 0.28); ctx.stroke(); ctx.restore();
+}
+function paint(ctx, x, y, radius, id, yaw, pitch) {
+  const world = byId(id);
+  if (id === "Saturn") rings(ctx, x, y, radius, false);
+  if (world.limb) {
+    const glow = ctx.createRadialGradient(x, y, radius * 0.82, x, y, radius * world.reach);
+    glow.addColorStop(0, "rgba(0,0,0,0)");
+    glow.addColorStop(id === "Sun" ? 0.35 : 0.58, "rgba(" + world.limb.join(",") + ",.75)");
+    glow.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(x, y, radius * world.reach, 0, Math.PI * 2); ctx.fill();
+  }
+  const map = texture(id), span = Math.ceil(radius * 2), off = document.createElement("canvas");
+  off.width = span; off.height = span;
+  const target = off.getContext("2d"), image = target.createImageData(span, span), pixels = image.data;
+  const step = radius > 90 ? 2 : 1, cosP = Math.cos(pitch), sinP = Math.sin(pitch), cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+  for (let py = -radius; py <= radius; py += step) {
+    const half = Math.sqrt(Math.max(0, radius * radius - py * py));
+    for (let px = -half; px <= half; px += step) {
+      let nx = px / radius, ny = -py / radius, nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
+      const y1 = ny * cosP - nz * sinP, z1 = ny * sinP + nz * cosP; ny = y1; nz = z1;
+      const x2 = nx * cosY + nz * sinY, z2 = -nx * sinY + nz * cosY; nx = x2; nz = z2;
+      const lat = Math.asin(Math.max(-1, Math.min(1, ny))), lon = Math.atan2(nx, nz);
+      let u = ((lon / (Math.PI * 2) + 0.5) * map.w) % map.w; if (u < 0) u += map.w;
+      const v = Math.max(0, Math.min(map.h - 1, (0.5 - lat / Math.PI) * map.h));
+      const index = (Math.floor(v) * map.w + Math.floor(u)) * 4;
+      const light = id === "Sun" ? 1 : Math.max(0.16, 0.28 + nz * 0.85);
+      const red = map.data[index] * light | 0, green = map.data[index+1] * light | 0, blue = map.data[index+2] * light | 0;
+      const ox = Math.round(px + radius), oy = Math.round(py + radius);
+      for (let dy = 0; dy < step; dy++) for (let dx = 0; dx < step; dx++) {
+        const sx = ox + dx, sy = oy + dy;
+        if (sx < 0 || sy < 0 || sx >= span || sy >= span) continue;
+        const at = (sy * span + sx) * 4;
+        pixels[at] = red; pixels[at+1] = green; pixels[at+2] = blue; pixels[at+3] = 255;
+      }
+    }
+  }
+  target.putImageData(image, 0, 0);
+  ctx.drawImage(off, x - radius, y - radius);
+  if (id === "Saturn") rings(ctx, x, y, radius, true);
+}
+let mode = "orbits", world = "Sun", yaw = 0.4, pitch = 0.35, dist = 2.7, drag = null;
+let mapView = { lat: 6, lon: 14, zoom: 3 };
+const canvas = document.getElementById("view");
+const stage = document.getElementById("stage");
+const soon = document.getElementById("soon");
+const street = document.getElementById("street");
+const bar = document.getElementById("bar");
+const card = document.getElementById("card");
+const tiles = new Map();
+function place(days, au) {
+  const turn = ((Date.now() / 86400000) / days) * Math.PI * 2;
+  return { x: Math.cos(turn) * au, y: Math.sin(turn) * au * 0.96 };
+}
+function project(x, y, width, height, zoom) {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const sx = x * c - y * s, sy = x * s + y * c;
+  const radius = Math.hypot(sx, sy);
+  const scaled = Math.sqrt(radius);
+  const reach = Math.min(width, height) * 0.42 * zoom;
+  const factor = radius === 0 ? 0 : (scaled / Math.sqrt(40)) * reach;
+  return { x: width / 2 + (radius ? sx / radius * factor : 0), y: height / 2 - (radius ? sy / radius * factor : 0), radius };
+}
+function drawOrbits(ctx, w, h) {
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, w, h);
+  WORLDS.filter((item) => item.au).forEach((item) => {
+    ctx.beginPath();
+    for (let step = 0; step <= 90; step++) {
+      const turn = (step / 90) * Math.PI * 2;
+      const p = project(Math.cos(turn) * item.au, Math.sin(turn) * item.au * 0.96, w, h, 1);
+      if (step === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+    }
+    ctx.strokeStyle = "rgba(255,255,255,.28)"; ctx.stroke();
+    const here = place(item.days, item.au);
+    const at = project(here.x, here.y, w, h, 1);
+    const body = Math.min(15, 3 + Math.log10(item.km));
+    paint(ctx, at.x, at.y, body, item.id, 0.8, 0.3);
+  });
+  const sun = project(0, 0, w, h, 1);
+  paint(ctx, sun.x, sun.y, 22, "Sun", 0.2, 0.1);
+}
+function drawGlobe(ctx, w, h) {
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, w, h);
+  const radius = Math.min(w, h) * 0.46 / Math.max(0.72, dist * 0.62);
+  paint(ctx, w / 2, h / 2, radius, world, yaw, pitch);
+  if (world === "Earth" || world === "Jupiter") {
+    const moons = world === "Earth" ? ["Moon"] : ["Io", "Europa", "Ganymede", "Callisto"];
+    moons.forEach((name, index) => {
+      const angle = Date.now() / (8000 * (index + 1)) + yaw;
+      const reach = radius * (1.25 + index * 0.16);
+      ctx.fillStyle = "#f4f0e8";
+      ctx.beginPath();
+      ctx.arc(w / 2 + Math.cos(angle) * reach, h / 2 + Math.sin(angle) * reach * 0.4, Math.max(2.4, radius * 0.04), 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+}
+function worldPoint(lat, lon, zoom) {
+  const scale = 256 * 2 ** zoom;
+  const x = ((lon + 180) / 360) * scale;
+  const s = Math.sin((lat * Math.PI) / 180);
+  const y = (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * scale;
+  return { x, y };
+}
+function drawMap(ctx, w, h) {
+  const z = Math.max(2, Math.min(18, Math.round(mapView.zoom)));
+  const origin = worldPoint(mapView.lat, mapView.lon, z);
+  const left = origin.x - w / 2, top = origin.y - h / 2, count = 2 ** z;
+  ctx.fillStyle = "#071018"; ctx.fillRect(0, 0, w, h);
+  for (let ty = Math.max(0, Math.floor(top / 256)); ty <= Math.min(count - 1, Math.floor((top + h) / 256)); ty++) {
+    for (let tx = Math.floor(left / 256); tx <= Math.floor((left + w) / 256); tx++) {
+      const wrapped = ((tx % count) + count) % count;
+      const key = z + "/" + ty + "/" + wrapped;
+      let image = tiles.get(key);
+      if (!image) {
+        image = new Image();
+        image.crossOrigin = "anonymous";
+        image.src = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/" + key;
+        image.onload = () => render();
+        tiles.set(key, image);
+      }
+      if (image.complete && image.naturalWidth) ctx.drawImage(image, tx * 256 - left, ty * 256 - top, 256, 256);
+    }
+  }
+}
+function render() {
+  const rect = stage.getBoundingClientRect();
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, rect.width * ratio);
+  canvas.height = Math.max(1, rect.height * ratio);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  if (mode === "orbits") drawOrbits(ctx, rect.width, rect.height);
+  else if (mode === "map" || mode === "street") drawMap(ctx, rect.width, rect.height);
+  else drawGlobe(ctx, rect.width, rect.height);
+  const item = byId(world);
+  const lat = (pitch * 180) / Math.PI;
+  const lon = ((-yaw * 180) / Math.PI + 540) % 360 - 180;
+  const altitude = Math.max(0, (dist - 1) * item.km);
+  if (mode === "map" || mode === "street") {
+    bar.innerHTML = "<span>Earth imagery</span><span>" + mapView.zoom.toFixed(1) + "</span><span>Drag to move. Scroll to fly closer.</span>";
+  } else if (mode === "orbits") {
+    bar.innerHTML = "<span>The Sun stays at the center</span><span>Drag turns the chart. Scroll flies closer. Click a world.</span>";
+  } else {
+    bar.innerHTML = "<span>" + item.name + "</span><strong>" + (altitude < 1 ? "At the surface" : Math.round(altitude).toLocaleString() + " km") + "</strong><span>" + Math.abs(lat).toFixed(1) + "° " + (lat >= 0 ? "N" : "S") + " · " + Math.abs(lon).toFixed(1) + "° " + (lon >= 0 ? "E" : "W") + "</span>";
+  }
+  const close = mode === "globe" && dist < 1.45;
+  soon.classList.toggle("hidden", !(close || mode === "street"));
+  if (mode === "street") soon.innerHTML = street.hidden ? "Coming soon" : "KartaView contributors, CC BY-SA";
+  else if (close && world === "Earth") soon.innerHTML = '<button id="imagery" class="ctl" style="width:auto;padding:0 10px;margin-right:8px">Imagery</button><button id="streetbtn" class="ctl" style="width:auto;padding:0 10px">Street level</button>';
+  else if (close) soon.textContent = "Surface scan coming soon";
+  const imagery = document.getElementById("imagery");
+  const streetBtn = document.getElementById("streetbtn");
+  if (imagery) imagery.onclick = () => { mapView.lat = Math.max(-80, Math.min(80, lat)); mapView.lon = lon; mapView.zoom = 4; mode = "map"; street.classList.add("hidden"); render(); };
+  if (streetBtn) streetBtn.onclick = () => { mapView.lat = Math.max(-80, Math.min(80, lat)); mapView.lon = lon; mapView.zoom = 16; openStreet(); };
+  card.innerHTML = "<p class='text-sky-200 text-xs tracking-[0.16em]'>" + (item.id === "Sun" ? "STAR" : "WORLD") + "</p><h1 class='text-2xl mt-1 mb-3'>" + item.name + "</h1>"
+    + row("Radius", item.km.toLocaleString() + " km")
+    + row("Atmosphere", item.air)
+    + row("Moons", item.moons)
+    + row("Surface", item.surface)
+    + "<p class='mt-4 text-white/60'>Drag to turn the world. Scroll to fly from space down toward the surface.</p>";
+}
+function row(label, value) { return "<div class='mb-3'><div class='text-white/50 text-xs'>" + label + "</div><div>" + value + "</div></div>"; }
+function select(id) {
+  world = id;
+  street.classList.add("hidden");
+  if (id === "Sun") { mode = "orbits"; yaw = 0.4; }
+  else { mode = "globe"; dist = 2.7; yaw = 0.4; pitch = 0.35; }
+  document.querySelectorAll(".icon").forEach((button) => button.classList.toggle("on", button.dataset.id === id));
+  render();
+}
+async function openStreet() {
+  mode = "street";
+  street.classList.add("hidden");
+  render();
+  const body = new URLSearchParams({ lat: String(mapView.lat), lng: String(mapView.lon), radius: "400", page: "1", ipp: "1" });
+  try {
+    const response = await fetch("https://api.kartaview.org/1.0/list/nearby-photos/", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body });
+    const payload = await response.json();
+    const item = payload.currentPageItems && payload.currentPageItems[0];
+    const name = item && (item.lth_name || item.th_name || item.name);
+    if (!name) { render(); return; }
+    const slash = name.indexOf("/");
+    street.src = "https://" + name.slice(0, slash) + ".openstreetcam.org/" + name.slice(slash + 1);
+    street.classList.remove("hidden");
+  } catch (error) {}
+  render();
+}
+document.getElementById("icons").innerHTML = WORLDS.map((item) => '<button class="icon' + (item.id === "Sun" ? " on" : "") + '" data-id="' + item.id + '" type="button" aria-label="' + item.name + '"><canvas width="84" height="84"></canvas></button>').join("");
+document.querySelectorAll(".icon").forEach((button) => {
+  const face = button.querySelector("canvas").getContext("2d");
+  paint(face, 42, 42, button.dataset.id === "Saturn" ? 16 : 18, button.dataset.id, button.dataset.id === "Saturn" ? 0.2 : 0.8, 0.34);
+  button.onclick = () => select(button.dataset.id);
+});
+stage.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  if (mode === "map" || mode === "street") mapView.zoom = Math.max(2, Math.min(18, mapView.zoom + (event.deltaY < 0 ? 0.35 : -0.35)));
+  else if (mode === "globe") dist = Math.min(6, Math.max(1.04, dist * Math.exp(event.deltaY * 0.0012)));
+  render();
+}, { passive: false });
+canvas.addEventListener("pointerdown", (event) => { drag = { x: event.clientX, y: event.clientY, yaw, pitch, lat: mapView.lat, lon: mapView.lon, moved: 0 }; canvas.setPointerCapture(event.pointerId); });
+canvas.addEventListener("pointermove", (event) => {
+  if (!drag) return;
+  drag.moved = Math.hypot(event.clientX - drag.x, event.clientY - drag.y);
+  if (mode === "orbits") yaw = drag.yaw + (event.clientX - drag.x) * 0.005;
+  else if (mode === "globe") {
+    yaw = drag.yaw - (event.clientX - drag.x) * 0.008;
+    pitch = Math.max(-1.15, Math.min(1.15, drag.pitch + (event.clientY - drag.y) * 0.008));
+  } else {
+    const scale = 156543.03 * Math.cos((mapView.lat * Math.PI) / 180) / 2 ** mapView.zoom;
+    mapView.lon = drag.lon - ((event.clientX - drag.x) * scale) / 111320;
+    mapView.lat = Math.max(-80, Math.min(80, drag.lat + ((event.clientY - drag.y) * scale) / 110540));
+  }
+  render();
+});
+canvas.addEventListener("pointerup", (event) => {
+  if (drag && drag.moved < 5 && mode === "orbits") {
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left, y = event.clientY - rect.top;
+    const hit = WORLDS.filter((item) => item.au).find((item) => {
+      const at = project(place(item.days, item.au).x, place(item.days, item.au).y, rect.width, rect.height, 1);
+      return Math.hypot(at.x - x, at.y - y) < 18;
+    });
+    if (hit) select(hit.id);
+  }
+  drag = null;
+});
+document.getElementById("zin").onclick = () => { if (mode === "map" || mode === "street") mapView.zoom = Math.min(18, mapView.zoom + 1); else dist = Math.max(1.04, dist * 0.82); render(); };
+document.getElementById("zout").onclick = () => { if (mode === "map" || mode === "street") mapView.zoom = Math.max(2, mapView.zoom - 1); else if (mode === "globe") dist = Math.min(6, dist * 1.18); render(); };
+document.getElementById("compass").onclick = () => { yaw = 0.4; pitch = 0.35; render(); };
+window.addEventListener("resize", render);
+render();
+</script>
+</body>
+</html>

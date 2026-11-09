@@ -1,10 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { Globe, Orbit } from "lucide-react";
 import { EYE_BOXES, EYE_LAYERS, type EyePicture, type Marker, type SignalLayer } from "@/lib/eye";
 import { SEA_LANES, laneMarkers } from "@/lib/lanes";
+import { DOSSIER, WORLDS, solarReading, type WorldId } from "@/lib/solar";
 import Broadcast from "./broadcast";
 import EyeMap, { formatFix, type MapMode } from "./eye-map";
+import PlanetGlobe from "./planet-globe";
+import { PlanetIcon } from "./planet-icon";
+import SolarMap from "./solar-map";
 
 const LAYER_LABEL: Record<SignalLayer, string> = {
   flight: "Flights",
@@ -23,17 +28,14 @@ const MODES: { id: MapMode; label: string }[] = [
   { id: "satellite", label: "Satellite" },
   { id: "scan", label: "Earth scan" },
   { id: "globe", label: "Hologram" },
+  { id: "street", label: "Street level" },
 ];
 
 export default function Eye({
-  aside = false,
   planet = false,
-  onAside,
   onPlanet,
 }: {
-  aside?: boolean;
   planet?: boolean;
-  onAside?: (next: boolean) => void;
   onPlanet?: (next: boolean) => void;
 }) {
   const [box, setBox] = useState(EYE_BOXES[0].id);
@@ -43,6 +45,13 @@ export default function Eye({
   const [fix, setFix] = useState<{ lat: number; lon: number } | null>(null);
   const [mode, setMode] = useState<MapMode>("satellite");
   const [sphere, setSphere] = useState(false);
+  const [scope, setScope] = useState<"system" | "ground">("system");
+  const [world, setWorld] = useState<WorldId>("Sun");
+  const [when, setWhen] = useState(0);
+  const [tick, setTick] = useState(() => Date.now());
+  const [trails, setTrails] = useState(true);
+  const [nameLabels, setNameLabels] = useState(true);
+  const [trueScale, setTrueScale] = useState(false);
   const [wait, setWait] = useState(0);
   const region = EYE_BOXES.find((item) => item.id === box) ?? EYE_BOXES[0];
   const aim = picked
@@ -87,6 +96,12 @@ export default function Eye({
     setSphere(true);
   }, [planet]);
 
+  useEffect(() => {
+    if (when !== 0) return;
+    const timer = window.setInterval(() => setTick(Date.now()), 4000);
+    return () => window.clearInterval(timer);
+  }, [when]);
+
   const frame = picture?.box === box ? picture : null;
   const ships = useMemo(() => laneMarkers(), []);
   const visible = useMemo(() => {
@@ -96,6 +111,9 @@ export default function Eye({
   const highlights = visible.filter((marker) => marker.layer !== "flight" && marker.layer !== "satellite" && marker.layer !== "lane").slice(0, 6);
   const focus = picked ?? (fix ? { id: "fix", layer: "event" as const, title: "Map fix", detail: "A point on the earth", lat: fix.lat, lon: fix.lon } : null);
   const focusText = focus ? formatFix(focus.lat, focus.lon) : null;
+  const skyDate = useMemo(() => new Date(tick + when * 86_400_000), [tick, when]);
+  const reading = useMemo(() => solarReading(world, skyDate), [world, skyDate]);
+  const span = Math.max(30, Math.round(reading.periodDays || 365));
 
   function toggle(layer: SignalLayer) {
     setLayers((current) => {
@@ -108,6 +126,48 @@ export default function Eye({
 
   return (
     <section className="talk eye">
+      <div className="eye-bar sola-bar">
+        <div className="segment" role="group" aria-label="View">
+          <button type="button" data-active={scope === "system"} onClick={() => setScope("system")}>
+            <Orbit size={15} strokeWidth={1.75} />
+            System
+          </button>
+          <button type="button" data-active={scope === "ground"} onClick={() => { setScope("ground"); setWorld("Earth"); }}>
+            <Globe size={15} strokeWidth={1.75} />
+            Ground
+          </button>
+        </div>
+        <div className="worlds" role="group" aria-label="Worlds">
+          {WORLDS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              style={{ "--swatch": item.color } as React.CSSProperties}
+              data-active={world === item.id && (item.id === "Earth" || scope === "system")}
+              title={item.label}
+              aria-label={item.label}
+              onClick={() => {
+                setScope("system");
+                setWorld(item.id);
+                setWhen(0);
+              }}
+            >
+              <PlanetIcon id={item.id} />
+            </button>
+          ))}
+        </div>
+        <button type="button" className="ghost" data-active={planet} onClick={() => onPlanet?.(!planet)}>
+          {planet ? "Leave view" : "Full view"}
+        </button>
+        <span className="note">
+          {scope === "system"
+            ? `${reading.label} · ${when === 0 ? "live" : `${when > 0 ? "+" : ""}${when} d`}`
+            : frame
+              ? `${visible.length} signals · ${wait ? `${wait} ms` : "live"}`
+              : "Opening Sola Skimer"}
+        </span>
+      </div>
+      {scope === "ground" ? (
       <div className="eye-bar">
         {EYE_BOXES.map((item) => (
           <button
@@ -129,14 +189,25 @@ export default function Eye({
             {item.label}
           </button>
         ))}
-        <button type="button" className="ghost" data-active={aside} onClick={() => onAside?.(!aside)}>
-          {aside ? "Menu" : "Menu aside"}
-        </button>
-        <button type="button" className="ghost" data-active={planet} onClick={() => onPlanet?.(!planet)}>
-          {planet ? "Leave planet" : "Whole planet"}
-        </button>
-        <span className="note">{frame ? `${visible.length} signals · ${wait ? `${wait} ms` : "live"}` : "Opening Skim Earth Tracker"}</span>
       </div>
+      ) : world === "Sun" ? (
+      <div className="eye-bar layers">
+        <button type="button" className="ghost layer-chip" data-active={trails} onClick={() => setTrails((value) => !value)}>Trajectories</button>
+        <button type="button" className="ghost layer-chip" data-active={nameLabels} onClick={() => setNameLabels((value) => !value)}>Names</button>
+        <button type="button" className="ghost layer-chip" data-active={trueScale} onClick={() => setTrueScale((value) => !value)}>True scale</button>
+      </div>
+      ) : (
+      <div className="eye-bar layers">
+        <button type="button" className="ghost layer-chip" onClick={() => setWorld("Sun")}>Orbit chart</button>
+        {world === "Earth" ? (
+          <>
+            <button type="button" className="ghost layer-chip" onClick={() => { setScope("ground"); setMode("satellite"); }}>Imagery</button>
+            <button type="button" className="ghost layer-chip" onClick={() => { setScope("ground"); setMode("street"); }}>Street level</button>
+          </>
+        ) : null}
+      </div>
+      )}
+      {scope === "ground" ? (
       <div className="eye-bar layers">
         {ALL_LAYERS.map((layer) => (
           <button key={layer} type="button" className="ghost layer-chip" data-layer={layer} data-active={layers.has(layer)} onClick={() => toggle(layer)}>
@@ -145,12 +216,35 @@ export default function Eye({
           </button>
         ))}
       </div>
-      {planet && frame ? (
+      ) : null}
+      {planet && scope === "ground" && frame ? (
         <p className="planet-read">
           {frame.counts.satellite} satellites on orbit · {frame.counts.flight} flights · {frame.counts.military} military · {frame.counts.quake} quakes · {frame.counts.storm} storms · {frame.counts.event} earth events
         </p>
       ) : null}
       <div className="eye-stage">
+        {scope === "system" ? (
+          world === "Sun" ? (
+          <SolarMap
+            world={world}
+            date={skyDate}
+            trails={trails}
+            labels={nameLabels}
+            trueScale={trueScale}
+            onSelect={(id) => {
+              setWorld(id);
+              setWhen(0);
+            }}
+          />
+          ) : (
+          <PlanetGlobe
+            world={world}
+            date={skyDate}
+            onImagery={world === "Earth" ? () => { setScope("ground"); setMode("satellite"); } : undefined}
+            onStreet={world === "Earth" ? () => { setScope("ground"); setMode("street"); } : undefined}
+          />
+          )
+        ) : (
         <EyeMap
           mode={mode}
           center={aim}
@@ -171,8 +265,77 @@ export default function Eye({
             setPicked(null);
           }}
         />
+        )}
         <aside className="eye-card">
-          {focus && focusText ? (
+          {scope === "system" ? (
+            <>
+              <p className="eyebrow">{reading.kind}</p>
+              <h2>{reading.label}</h2>
+              <p>{reading.at.toUTCString()}</p>
+              <dl className="fix">
+                <div>
+                  <dt>Radius</dt>
+                  <dd>{DOSSIER[world].radiusKm.toLocaleString()} km</dd>
+                </div>
+                <div>
+                  <dt>Atmosphere</dt>
+                  <dd>{DOSSIER[world].atmosphere}</dd>
+                </div>
+                <div>
+                  <dt>Moons</dt>
+                  <dd>{DOSSIER[world].moons}</dd>
+                </div>
+                <div>
+                  <dt>Surface</dt>
+                  <dd>{DOSSIER[world].surface}</dd>
+                </div>
+                <div>
+                  <dt>From the Sun</dt>
+                  <dd>{reading.id === "Sun" ? "Held at the center" : `${reading.sunAu.toFixed(4)} AU`}</dd>
+                </div>
+                <div>
+                  <dt>From Earth</dt>
+                  <dd>{reading.id === "Earth" ? "Here" : `${reading.earthAu.toFixed(4)} AU`}</dd>
+                </div>
+                <div>
+                  <dt>Ecliptic longitude</dt>
+                  <dd>{reading.id === "Sun" ? "Held at the center" : `${reading.longitude.toFixed(2)}°`}</dd>
+                </div>
+                <div>
+                  <dt>Speed</dt>
+                  <dd>{reading.id === "Sun" ? "Held at the center" : `${reading.speed.toFixed(2)} km/s`}</dd>
+                </div>
+                <div>
+                  <dt>Orbit</dt>
+                  <dd>{reading.periodDays ? `${reading.periodDays.toFixed(1)} days` : "The reference"}</dd>
+                </div>
+                <div>
+                  <dt>Light time</dt>
+                  <dd>{reading.id === "Earth" ? "0" : `${reading.lightMinutes.toFixed(1)} min`}</dd>
+                </div>
+              </dl>
+              <label className="when">
+                <span>{when === 0 ? "Live" : `${when > 0 ? "+" : ""}${when} days`}</span>
+                <input
+                  type="range"
+                  min={-span}
+                  max={span}
+                  value={Math.max(-span, Math.min(span, when))}
+                  onChange={(event) => setWhen(Number(event.target.value))}
+                />
+              </label>
+              <button type="button" className="ghost" data-active={when === 0} onClick={() => { setWhen(0); setTick(Date.now()); }}>
+                Return to now
+              </button>
+              {world === "Earth" ? (
+                <>
+                  <button type="button" className="ghost" onClick={() => { setScope("ground"); setMode("satellite"); }}>Open the imagery</button>
+                  <button type="button" className="ghost" onClick={() => { setScope("ground"); setMode("street"); }}>Street level</button>
+                </>
+              ) : null}
+              <p className="note">Trajectories from Astronomy Engine, an open VSOP87 and lunar model. Positions refresh while the view is live.</p>
+            </>
+          ) : focus && focusText ? (
             <>
               <p className="eyebrow">{picked ? LAYER_LABEL[picked.layer] : "Fix"}</p>
               <h2>{focus.title}</h2>
@@ -198,25 +361,29 @@ export default function Eye({
             </>
           ) : (
             <>
-              <p className="eyebrow">{frame?.label ?? "Skim Earth Tracker"}</p>
+              <p className="eyebrow">{frame?.label ?? "Sola Skimer"}</p>
               <h2>Pin a place.</h2>
               <p>Zoom in until the ground is under your hands, or roll back until the earth is a sphere. Satellites travel their orbits. Television, radio, and earth cameras sit below.</p>
             </>
           )}
-          {frame?.notes.map((note) => (
-            <p key={note} className="note">{note}</p>
-          ))}
-          <ul>
-            {highlights.map((marker) => (
-              <li key={marker.id}>
-                <button type="button" onClick={() => { setPicked(marker); setFix(null); }}>
-                  <strong>{marker.title}</strong>
-                  <span>{formatFix(marker.lat, marker.lon).decimal}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-          <Broadcast />
+          {scope === "ground" ? (
+            <>
+              {frame?.notes.map((note) => (
+                <p key={note} className="note">{note}</p>
+              ))}
+              <ul>
+                {highlights.map((marker) => (
+                  <li key={marker.id}>
+                    <button type="button" onClick={() => { setPicked(marker); setFix(null); }}>
+                      <strong>{marker.title}</strong>
+                      <span>{formatFix(marker.lat, marker.lon).decimal}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <Broadcast />
+            </>
+          ) : null}
         </aside>
       </div>
     </section>

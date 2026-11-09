@@ -57,8 +57,25 @@ button { cursor: pointer; }
   grid-template-columns: var(--rail) 1fr;
 }
 
+.rail-toggle {
+  position: absolute;
+  z-index: 4;
+  top: 34px;
+  right: -14px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(150, 210, 230, 0.35);
+  background: #0c1c28;
+  color: #f4fbff;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+}
 .rail {
   position: sticky;
+  z-index: 5;
   top: 0;
   height: 100dvh;
   padding: 28px 22px;
@@ -588,6 +605,33 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 }
 .setup .steps { margin-top: 10px; }
 .eye-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.segment { display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: rgba(6, 16, 24, 0.55); }
+.segment button { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; padding: 6px 12px; background: transparent; color: var(--text); }
+.segment button[data-active="true"] { background: rgba(92, 225, 255, 0.16); color: var(--accent); }
+.worlds { display: flex; gap: 6px; flex-wrap: wrap; }
+.worlds button { width: 44px; height: 44px; padding: 0; border-radius: 50%; border: 1px solid var(--line); background: #02060c; display: grid; place-items: center; overflow: hidden; }
+.worlds button[data-active="true"] { box-shadow: 0 0 0 2px var(--swatch); }
+.planet-icon { width: 34px; height: 34px; display: block; }
+.ge { position: relative; min-height: 420px; height: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: 18px; background: #02060c; touch-action: none; }
+.ge canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+.ge-compass, .ge-zoom button, .ge-soon button {
+  border: 0; background: #fff; color: #202124; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); cursor: pointer; font-weight: 650;
+}
+.ge-compass { position: absolute; top: 14px; right: 14px; z-index: 3; width: 36px; height: 36px; border-radius: 8px; }
+.ge-zoom { position: absolute; top: 50%; right: 14px; z-index: 3; display: flex; flex-direction: column; gap: 8px; transform: translateY(-50%); }
+.ge-zoom button { width: 36px; height: 36px; border-radius: 8px; font-size: 1.2rem; }
+.ge-soon { position: absolute; top: 14px; left: 14px; z-index: 3; display: flex; gap: 8px; margin: 0; padding: 8px 10px; border-radius: 8px; background: rgba(32, 33, 36, 0.88); color: #fff; }
+.ge-soon button { border-radius: 6px; padding: 6px 10px; }
+.ge-bar { position: absolute; left: 12px; right: 64px; bottom: 12px; z-index: 3; display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: baseline; padding: 10px 14px; border-radius: 8px; background: rgba(32, 33, 36, 0.86); color: #fff; }
+.ge-bar span { letter-spacing: 0.08em; text-transform: uppercase; font-size: 0.72rem; color: #9ad7ff; }
+.ge-bar em, .ge-bar small { font-style: normal; color: rgba(255, 255, 255, 0.78); }
+.street-view { position: absolute; z-index: 4; top: 16px; left: 16px; width: min(340px, 48%); overflow: hidden; border-radius: 12px; background: rgba(32, 33, 36, 0.92); color: #fff; }
+.street-view img { width: 100%; max-height: 220px; object-fit: cover; display: block; }
+.street-view p { margin: 0; padding: 10px 12px; }
+.when { display: grid; gap: 6px; margin-top: 14px; }
+.when span { color: var(--muted); font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; }
+.when input { width: 100%; accent-color: var(--accent); }
+.eye-card .ghost { margin-top: 10px; }
 .eye-bar .ghost[data-active="true"] { border-color: var(--accent); color: var(--accent); }
 .eye-stage { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.4fr 0.8fr; gap: 16px; margin-top: 14px; }
 .eye-map {
@@ -973,6 +1017,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
     padding: 16px;
     gap: 12px;
   }
+  .rail-toggle { position: static; margin-left: auto; }
   .stage { height: 100%; min-height: 0; overflow: auto; }
   .empty h2 { font-size: 2.15rem; }
   .nav { flex-direction: row; }

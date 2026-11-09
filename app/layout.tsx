@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 
@@ -10,8 +10,17 @@ const jakarta = Plus_Jakarta_Sans({
 
 export const metadata: Metadata = {
   title: "Kodai",
-  description: "A private studio for thinking, listening, and posting.",
+  description: "A private studio for thinking, listening, and skimming the solar system.",
+  applicationName: "Kodai",
   robots: { index: false, follow: false },
+  appleWebApp: { capable: true, title: "Kodai", statusBarStyle: "black-translucent" },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#07131c",
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover" as const,
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

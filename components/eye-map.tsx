@@ -9,7 +9,7 @@ const TILE = 256;
 const IMAGERY = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile";
 const OSM = "https://tile.openstreetmap.org";
 
-export type MapMode = "satellite" | "scan" | "globe";
+export type MapMode = "satellite" | "scan" | "globe" | "street";
 
 const MIN_ZOOM = 2;
 const MAX_ZOOM = 18;
@@ -545,12 +545,54 @@ export default function EyeMap({
         }}>−</button>
       </div>
       <div className="eye-hud">
-        <span>{mode === "scan" ? "Earth scan" : "Satellite"} · {view.zoom.toFixed(1)} · {groundPixel(view.zoom)}</span>
+        <span>{mode === "scan" ? "Earth scan" : mode === "street" ? "Street level" : "Satellite"} · {view.zoom.toFixed(1)} · {groundPixel(view.zoom)}</span>
         <strong>{readout ? readout.decimal : "Move across the map"}</strong>
         <em>{readout ? readout.dms : "The crosshair is the locked coordinate"}</em>
-        <small>Esri, Maxar, Earthstar Geographics</small>
+        <small>Powered by Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community</small>
       </div>
+      {mode === "street" ? <StreetLevel lat={view.lat} lon={view.lon} /> : null}
     </div>
+  );
+}
+
+function StreetLevel({ lat, lon }: { lat: number; lon: number }) {
+  const keyLat = lat.toFixed(3);
+  const keyLon = lon.toFixed(3);
+  const [state, setState] = useState<"load" | "ready" | "soon">("load");
+  const [shot, setShot] = useState<{ image: string; shot: string; credit: string } | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setState("load");
+      fetch(`/api/street?lat=${keyLat}&lon=${keyLon}`, { signal: controller.signal, cache: "no-store" })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((data: { status?: string; image?: string; shot?: string; credit?: string } | null) => {
+          if (!data || data.status !== "ready" || !data.image) {
+            setShot(null);
+            setState("soon");
+            return;
+          }
+          setShot({ image: data.image, shot: data.shot || "", credit: data.credit || "KartaView contributors, CC BY-SA" });
+          setState("ready");
+        })
+        .catch((error: { name?: string }) => {
+          if (error?.name === "AbortError") return;
+          setShot(null);
+          setState("soon");
+        });
+    }, 400);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [keyLat, keyLon]);
+
+  return (
+    <aside className="street-view">
+      {state === "ready" && shot ? <img src={shot.image} alt="Street-level photo nearest this point" /> : null}
+      <p>{state === "load" ? "Looking for a published street-level frame…" : state === "ready" && shot ? `${shot.shot} · ${shot.credit}` : "Coming soon"}</p>
+    </aside>
   );
 }
 
