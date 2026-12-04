@@ -582,7 +582,7 @@ export default function Studio() {
         <div className="brand">
           <div className="seal" aria-hidden="true">古</div>
           <div className="brand-name">
-            <strong>Kodai</strong>
+            <strong>Smooth Orion</strong>
             <em>Studio</em>
           </div>
         </div>
@@ -1151,7 +1151,7 @@ export default function Studio() {
           </section>
         ) : null}
         <footer className="rights">
-          <span>{year ? `© ${year} Kodai` : "© Kodai"}</span>
+          <span>{year ? `© ${year} Smooth Orion` : "© Smooth Orion"}</span>
           <span>All rights reserved</span>
         </footer>
       </main>
@@ -1171,7 +1171,7 @@ export default function Studio() {
         <ol className="steps">
           <li>
             <strong>Model</strong>
-            In Account, choose xAI, OpenRouter, Groq, Gemini, OpenAI, or Anthropic. Free models are marked Free. Paste that provider&apos;s key and save. Kodai stores it encrypted.
+            In Account, choose xAI, OpenRouter, Groq, Gemini, OpenAI, or Anthropic. Free models are marked Free. Paste that provider&apos;s key and save. Smooth Orion stores it encrypted.
           </li>
           <li>
             <strong>X</strong>

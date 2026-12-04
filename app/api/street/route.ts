@@ -30,7 +30,7 @@ export async function GET(request: Request) {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
-        "User-Agent": "Kodai/1.0",
+        "User-Agent": "SmoothOrion/1.0",
       },
       body,
       signal: AbortSignal.timeout(14000),

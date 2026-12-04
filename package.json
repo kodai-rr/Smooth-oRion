@@ -1,5 +1,5 @@
 {
-  "name": "kodai-x-grok",
+  "name": "smooth-orion",
   "version": "1.0.0",
   "private": true,
   "main": "desktop/main.cjs",
@@ -31,8 +31,8 @@
     "typescript": "^5.9.2"
   },
   "build": {
-    "appId": "studio.kodai.app",
-    "productName": "Kodai",
+    "appId": "studio.smoothorion.app",
+    "productName": "Smooth Orion",
     "asar": true,
     "directories": {
       "output": "dist-installers"
@@ -43,7 +43,7 @@
     "extraResources": [
       {
         "from": "desktop/bundle",
-        "to": "kodai"
+        "to": "orion"
       }
     ],
     "mac": {

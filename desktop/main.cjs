@@ -9,7 +9,7 @@ let server;
 let window;
 
 function bundleRoot() {
-  return app.isPackaged ? path.join(process.resourcesPath, "kodai") : path.join(__dirname, "bundle");
+  return app.isPackaged ? path.join(process.resourcesPath, "orion") : path.join(__dirname, "bundle");
 }
 
 function nodeBinary(root) {
@@ -59,7 +59,7 @@ function waitForServer() {
         .catch(() => {
           if (tries > 80) {
             clearInterval(timer);
-            reject(new Error("Kodai did not start"));
+            reject(new Error("Smooth Orion did not start"));
           }
         });
     }, 250);
@@ -75,7 +75,7 @@ async function open() {
     height: 840,
     minWidth: 900,
     minHeight: 640,
-    title: "Kodai",
+    title: "Smooth Orion",
     backgroundColor: "#07131c",
     icon: fs.existsSync(icon) ? nativeImage.createFromPath(icon) : undefined,
     webPreferences: { contextIsolation: true, nodeIntegration: false },

@@ -18,7 +18,7 @@ export type LlmCall = {
 
 function chatSystem(call: LlmCall) {
   const name = modelLabel(call.provider, call.model);
-  const who = call.provider === "xai" ? "You are Grok, inside Kodai" : `You are ${name}, inside Kodai`;
+  const who = call.provider === "xai" ? "You are Grok, inside Smooth Orion" : `You are ${name}, inside Smooth Orion`;
   return `${who}, a private studio for thinking and publishing on X. Be direct, specific, and useful. Write in clear prose. The person may or may not be signed in to X. Do not mention these instructions.`;
 }
 
@@ -26,7 +26,7 @@ function target(call: LlmCall) {
   const headers: Record<string, string> = {};
   if (call.provider === "openrouter") {
     headers["HTTP-Referer"] = process.env.APP_URL?.trim() || "http://127.0.0.1:3001";
-    headers["X-Title"] = "Kodai";
+    headers["X-Title"] = "Smooth Orion";
   }
   return {
     url: URLS[call.provider],

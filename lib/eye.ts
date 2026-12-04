@@ -70,7 +70,7 @@ function coordinatePair(value: unknown): number[] {
 async function readText(url: string, timeoutMs: number) {
   const response = await fetch(url, {
     signal: AbortSignal.timeout(timeoutMs),
-    headers: { Accept: "application/json, text/plain, */*", "User-Agent": "Kodai/1.0" },
+    headers: { Accept: "application/json, text/plain, */*", "User-Agent": "SmoothOrion/1.0" },
     cache: "no-store",
   });
   if (!response.ok) throw new Error(String(response.status));

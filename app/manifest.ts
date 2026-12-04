@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Kodai",
-    short_name: "Kodai",
+    name: "Smooth Orion",
+    short_name: "Orion",
     description: "A studio for thinking, listening, and skimming the solar system.",
     start_url: "/",
     scope: "/",

@@ -9,11 +9,11 @@ const jakarta = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "Kodai",
+  title: "Smooth Orion",
   description: "A private studio for thinking, listening, and skimming the solar system.",
-  applicationName: "Kodai",
+  applicationName: "Smooth Orion",
   robots: { index: false, follow: false },
-  appleWebApp: { capable: true, title: "Kodai", statusBarStyle: "black-translucent" },
+  appleWebApp: { capable: true, title: "Smooth Orion", statusBarStyle: "black-translucent" },
 };
 
 export const viewport: Viewport = {
