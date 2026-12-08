@@ -1,0 +1,392 @@
+import { eyePicture } from "@/lib/eye";
+import { isCatalogId, listChannels, resolveChannel, type CatalogSource } from "@/lib/iptv";
+import { completeChat } from "@/lib/llm";
+import { modelLabel, modelTier, PROVIDER_IDS, safeModel, safeProvider, type ProviderId } from "@/lib/models";
+import { headlinesFromRss } from "@/lib/news";
+import { allowedGifUrl, GIF_BYTES } from "@/lib/reaction";
+import { skyFeed } from "@/lib/sky";
+import { bump, emptyStats } from "@/lib/stats";
+import type { SessionData } from "@/lib/types";
+import { ADDRESS_SCHEME } from "@/lib/pqc-address";
+import { UPDATE_REPO, UPDATE_REPO_SLUG } from "@/lib/update-source";
+
+const STORE = "smooth-orion-android-session";
+
+type Bridge = {
+  version?: () => string;
+  openUrl?: (url: string) => void;
+  httpPost?: (url: string, body: string, contentType: string, authorization: string, apiKey: string) => string;
+};
+
+function bridge(): Bridge {
+  return (window as Window & { SmoothOrion?: Bridge }).SmoothOrion ?? {};
+}
+
+function loadSession(): SessionData {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(STORE) || "{}") as SessionData;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSession(data: SessionData) {
+  window.localStorage.setItem(STORE, JSON.stringify(data));
+}
+
+function savedKey(data: SessionData, provider: ProviderId) {
+  if (provider === "xai") return data.xaiApiKey?.trim() || "";
+  return data.providerKeys?.[provider]?.trim() || "";
+}
+
+function present(data: SessionData) {
+  const provider = safeProvider(data.provider);
+  const model = safeModel(data.model, provider);
+  const key = savedKey(data, provider);
+  const keys = Object.fromEntries(PROVIDER_IDS.map((id) => [id, Boolean(savedKey(data, id))]));
+  return {
+    grok: Boolean(data.xaiApiKey?.trim()),
+    grokSource: data.xaiApiKey?.trim() ? "saved" : null,
+    provider,
+    model,
+    modelLabel: modelLabel(provider, model),
+    tier: modelTier(provider, model),
+    llm: Boolean(key),
+    llmSource: key ? "saved" : null,
+    keys,
+    savedKeys: keys,
+    xConfigured: Boolean(data.xClientId?.trim()),
+    xSource: data.xClientId?.trim() ? "saved" : null,
+    xConnected: Boolean(data.x?.accessToken && data.x.user),
+    spotifyConfigured: Boolean(data.spotifyClientId?.trim() && data.spotifyClientSecret?.trim()),
+    spotifySource: data.spotifyClientId?.trim() ? "saved" : null,
+    spotifyConnected: Boolean(data.spotify?.accessToken && data.spotify.user),
+    spotifyUser: data.spotify?.user ?? null,
+    user: data.x?.user ?? null,
+    posts: data.posts ?? [],
+    stats: data.stats ?? emptyStats(),
+    callbackUrl: `${location.origin}/api/x/callback`,
+    spotifyCallbackUrl: `${location.origin}/api/spotify/callback`,
+  };
+}
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+  });
+}
+
+function secret(value: unknown, max: number) {
+  if (typeof value !== "string") return "";
+  const next = value.trim();
+  if (next.length < 6 || next.length > max) return "";
+  return next;
+}
+
+function sourceOf(value: string | null): CatalogSource {
+  if (value === "org" || value === "radio") return value;
+  return "free";
+}
+
+async function playlistOk(stream: string) {
+  try {
+    const response = await fetch(stream, { headers: { Range: "bytes=0-512" } });
+    if (!response.ok) return false;
+    return (await response.text()).slice(0, 512).includes("#EXTM3U");
+  } catch {
+    return false;
+  }
+}
+
+function newer(tag: string, current: string) {
+  const left = tag.replace(/^v/i, "").split("-")[0].split(".").map((part) => Number(part) || 0);
+  const right = current.replace(/^v/i, "").split("-")[0].split(".").map((part) => Number(part) || 0);
+  for (let index = 0; index < 3; index += 1) {
+    if ((left[index] ?? 0) !== (right[index] ?? 0)) return (left[index] ?? 0) > (right[index] ?? 0);
+  }
+  return false;
+}
+
+async function releases() {
+  const response = await fetch(`${UPDATE_REPO}/releases.atom`, { headers: { Accept: "application/atom+xml" } });
+  if (!response.ok) throw new Error(`GitHub returned ${response.status}`);
+  const xml = await response.text();
+  return xml.split("<entry>").slice(1).flatMap((entry) => {
+    const tag = entry.match(/\/releases\/tag\/([^"<]+)/)?.[1] || "";
+    if (!/^v?\d+\.\d+\.\d+/.test(tag)) return [];
+    const name = (entry.match(/<title>([\s\S]*?)<\/title>/)?.[1] || tag).replace(/<[^>]+>/g, " ").trim();
+    const notes = (entry.match(/<content[^>]*>([\s\S]*?)<\/content>/)?.[1] || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 280);
+    const publishedAt = entry.match(/<updated>([^<]*)<\/updated>/)?.[1] || "";
+    return [{ tag, name, notes, publishedAt, url: `${UPDATE_REPO}/releases/tag/${encodeURIComponent(tag)}` }];
+  });
+}
+
+async function handleApi(url: URL, init?: RequestInit) {
+  const path = url.pathname;
+  const method = (init?.method || "GET").toUpperCase();
+  const data = loadSession();
+
+  if (path === "/api/session" && method === "GET") return json(present(data));
+  if (path === "/api/spotify/now") return json({ connected: Boolean(data.spotify?.accessToken), playing: null, recent: [] });
+  if (path === "/api/x/logout" || path === "/api/spotify/logout") {
+    if (path.startsWith("/api/x")) delete data.x;
+    else delete data.spotify;
+    saveSession(data);
+    return json(present(data));
+  }
+  if (path === "/api/settings" && method === "POST") {
+    const body = await readJson(init);
+    applySettings(data, body);
+    saveSession(data);
+    return json(present(data));
+  }
+  if (path === "/api/news") {
+    try {
+      const response = await fetch("https://feeds.bbci.co.uk/news/world/rss.xml");
+      const headlines = response.ok ? headlinesFromRss(await response.text()) : [];
+      return json({ headlines });
+    } catch {
+      return json({ headlines: [] });
+    }
+  }
+  if (path === "/api/stations") {
+    const id = (url.searchParams.get("id") || "").trim();
+    if (id) {
+      if (!isCatalogId(id)) return json({ error: "Unknown channel." }, 404);
+      const channel = await resolveChannel(id);
+      if (!channel) return json({ error: "That channel is not in the public list." }, 404);
+      if (url.searchParams.get("check") === "1") return json({ ...channel, playable: await playlistOk(channel.stream) });
+      return json(channel);
+    }
+    const list = await listChannels(sourceOf(url.searchParams.get("source")), {
+      q: url.searchParams.get("q") || "",
+      group: url.searchParams.get("group") || "",
+      offset: Number(url.searchParams.get("offset") || "0"),
+      limit: Number(url.searchParams.get("limit") || "48"),
+    });
+    return json(list);
+  }
+  if (path === "/api/sky") {
+    try { return json(await skyFeed()); } catch (error) { return json({ error: error instanceof Error ? error.message : "Sky is unavailable." }, 502); }
+  }
+  if (path === "/api/eye") {
+    try { return json(await eyePicture(url.searchParams.get("box"))); } catch (error) { return json({ error: error instanceof Error ? error.message : "The eye is unavailable." }, 502); }
+  }
+  if (path === "/api/place") return json({ places: await places(url.searchParams.get("q") || "") });
+  if (path === "/api/street") return json(await street(url));
+  if (path === "/api/reactions") return json({ gifs: await gifs(url.searchParams.get("q") || "reaction") });
+  if (path === "/api/tile") return tile(url);
+  if (path === "/api/update" && method === "GET") return updateStatus();
+  if (path === "/api/update" && method === "POST") return installUpdate(init);
+  if (path === "/api/grok" && method === "POST") return grok(data, init);
+  if (path === "/api/x/connect" || path === "/api/spotify/connect") return signInPage();
+  return json({ error: "That action is not available on this phone." }, 404);
+}
+
+function signInPage() {
+  const html = `<!DOCTYPE html><html><body style="background:#07131c;color:#e7f4fb;font-family:sans-serif;padding:24px"><p>X and Spotify sign-in call back to a registered studio address. Save the keys in Account. Rooms, stations, sky, news, and the model work on this phone.</p></body></html>`;
+  return new Response(html, { headers: { "Content-Type": "text/html" } });
+}
+
+async function readJson(init?: RequestInit) {
+  try {
+    return JSON.parse(String(init?.body ?? "")) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+function applySettings(data: SessionData, body: Record<string, unknown>) {
+  const provider = safeProvider(typeof body.provider === "string" ? body.provider : data.provider) as ProviderId;
+  data.provider = provider;
+  if (typeof body.model === "string") data.model = safeModel(body.model, provider);
+  if (body.providerKey === null) {
+    if (provider === "xai") delete data.xaiApiKey;
+    else if (data.providerKeys) delete data.providerKeys[provider];
+  } else if (typeof body.providerKey === "string") {
+    const key = secret(body.providerKey, 400);
+    if (key) {
+      if (provider === "xai") data.xaiApiKey = key;
+      else data.providerKeys = { ...data.providerKeys, [provider]: key };
+    }
+  }
+  if (body.xClientId === null) delete data.xClientId;
+  else if (typeof body.xClientId === "string" && secret(body.xClientId, 200)) data.xClientId = secret(body.xClientId, 200);
+  if (body.xClientSecret === null) delete data.xClientSecret;
+  else if (typeof body.xClientSecret === "string" && secret(body.xClientSecret, 300)) data.xClientSecret = secret(body.xClientSecret, 300);
+  if (body.spotifyClientId === null) delete data.spotifyClientId;
+  else if (typeof body.spotifyClientId === "string" && secret(body.spotifyClientId, 200)) data.spotifyClientId = secret(body.spotifyClientId, 200);
+  if (body.spotifyClientSecret === null) delete data.spotifyClientSecret;
+  else if (typeof body.spotifyClientSecret === "string" && secret(body.spotifyClientSecret, 300)) data.spotifyClientSecret = secret(body.spotifyClientSecret, 300);
+}
+
+async function updateStatus() {
+  const current = bridge().version?.() || "1.0.5";
+  try {
+    const list = await releases();
+    const latest = list.find((item) => newer(item.tag, current)) ?? null;
+    return json({ current, latest, releases: list.slice(0, 5), updateAvailable: Boolean(latest), repo: UPDATE_REPO, scheme: ADDRESS_SCHEME });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not reach GitHub";
+    return json({ current, latest: null, releases: [], updateAvailable: false, error: message, repo: UPDATE_REPO, scheme: ADDRESS_SCHEME });
+  }
+}
+
+async function installUpdate(init?: RequestInit) {
+  const body = await readJson(init);
+  const tag = typeof body.tag === "string" ? body.tag : "";
+  const url = tag ? `${UPDATE_REPO}/releases/download/${encodeURIComponent(tag)}/Smooth-Orion-android-${tag.replace(/^v/, "")}.apk` : `${UPDATE_REPO}/releases`;
+  bridge().openUrl?.(url);
+  const lines = [
+    { progress: 40, log: tag ? `Opening the Android install for ${tag}` : "Opening releases" },
+    { progress: 100, log: "Install the downloaded app to finish the update.", done: true },
+  ];
+  return new Response(lines.map((line) => `${JSON.stringify(line)}\n`).join(""), {
+    headers: { "Content-Type": "application/x-ndjson", "X-Update-Repo": UPDATE_REPO_SLUG },
+  });
+}
+
+async function grok(data: SessionData, init?: RequestInit) {
+  const body = await readJson(init);
+  const provider = safeProvider(data.provider);
+  const call = { provider, apiKey: savedKey(data, provider), model: safeModel(data.model, provider) };
+  if (!call.apiKey) return json({ error: "Add an API key for this model in Account. X does not need to be connected." }, 400);
+  if (body.mode !== "standin") return json({ error: "That model action is not available on this phone." }, 400);
+  const name = typeof body.name === "string" ? body.name.trim().slice(0, 24) : "";
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  const turns = messages.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const role = (item as { role?: string }).role;
+    const content = (item as { content?: string }).content;
+    if ((role !== "user" && role !== "assistant") || typeof content !== "string") return [];
+    return [{ role, content: content.trim() }];
+  });
+  if (!name || !turns.length) return json({ error: "Send the chat so far before asking for a reply." }, 400);
+  try {
+    const text = (await completeChat(call, [
+      { role: "system", content: `You are ${name} in a live chat. Write the next message as ${name} only. First person, one short reply, plain text.` },
+      ...turns,
+    ])).replace(/\s+/g, " ").trim().slice(0, 500);
+    if (!text) return json({ error: "The model returned an empty reply." }, 502);
+    bump(data, "replies");
+    saveSession(data);
+    return json({ text });
+  } catch (error) {
+    return json({ error: error instanceof Error ? error.message : "The model failed." }, 502);
+  }
+}
+
+async function places(query: string) {
+  const q = query.trim().slice(0, 80);
+  if (q.length < 2) return [];
+  const response = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=5`);
+  if (!response.ok) return [];
+  const payload = await response.json() as { features?: { geometry?: { coordinates?: number[] }; properties?: { name?: string; city?: string; state?: string; country?: string } }[] };
+  return (payload.features ?? []).flatMap((feature) => {
+    const [lon, lat] = feature.geometry?.coordinates ?? [];
+    const props = feature.properties ?? {};
+    const detail = [props.city, props.state, props.country].filter((part) => part && part !== props.name).join(", ");
+    if (!props.name || !Number.isFinite(lat) || !Number.isFinite(lon)) return [];
+    return [{ name: props.name, detail: detail || props.name, lat, lon }];
+  });
+}
+
+async function street(url: URL) {
+  const lat = Number(url.searchParams.get("lat"));
+  const lon = Number(url.searchParams.get("lon"));
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return { status: "soon" };
+  const post = bridge().httpPost;
+  if (!post) return { status: "soon" };
+  const packed = post(
+    "https://api.kartaview.org/1.0/list/nearby-photos/",
+    `lat=${lat.toFixed(5)}&lng=${lon.toFixed(5)}&radius=400&page=1&ipp=3`,
+    "application/x-www-form-urlencoded",
+    "",
+    "",
+  );
+  const response = unpack(packed);
+  if (!response.ok) return { status: "soon" };
+  const payload = await response.json() as { currentPageItems?: { lth_name?: string; shot_date?: string; lat?: string; lng?: string }[] };
+  const item = payload.currentPageItems?.[0];
+  const name = item?.lth_name || "";
+  const slash = name.indexOf("/");
+  if (!item || slash < 1) return { status: "soon" };
+  return {
+    status: "ready",
+    image: `https://${name.slice(0, slash)}.openstreetcam.org/${name.slice(slash + 1)}`,
+    shot: item.shot_date || "",
+    lat: Number(item.lat),
+    lon: Number(item.lng),
+    credit: "KartaView contributors, CC BY-SA",
+  };
+}
+
+async function gifs(query: string) {
+  const q = query.trim().replace(/\s+/g, " ").slice(0, 40) || "reaction";
+  const endpoint = new URL("https://commons.wikimedia.org/w/api.php");
+  endpoint.searchParams.set("action", "query");
+  endpoint.searchParams.set("generator", "search");
+  endpoint.searchParams.set("gsrnamespace", "6");
+  endpoint.searchParams.set("gsrsearch", `${q} filemime:image/gif`);
+  endpoint.searchParams.set("gsrlimit", "12");
+  endpoint.searchParams.set("prop", "imageinfo");
+  endpoint.searchParams.set("iiprop", "url|mime|size");
+  endpoint.searchParams.set("format", "json");
+  const response = await fetch(endpoint);
+  if (!response.ok) return [];
+  const payload = await response.json() as { query?: { pages?: Record<string, { title?: string; imageinfo?: { url?: string; mime?: string; size?: number }[] }> } };
+  return Object.values(payload.query?.pages ?? {}).flatMap((page) => {
+    const info = page.imageinfo?.[0];
+    if (!info?.url || info.mime !== "image/gif" || (info.size || 0) > GIF_BYTES) return [];
+    const clean = allowedGifUrl(info.url.split("?")[0]);
+    return clean ? [{ url: clean, label: (page.title || "GIF").replace(/^File:/, "").slice(0, 60), source: "Wikimedia" }] : [];
+  }).slice(0, 18);
+}
+
+async function tile(url: URL) {
+  const kind = url.searchParams.get("kind");
+  const z = Number(url.searchParams.get("z"));
+  const x = Number(url.searchParams.get("x"));
+  const y = Number(url.searchParams.get("y"));
+  const span = 2 ** z;
+  if ((kind !== "street" && kind !== "satellite") || !Number.isInteger(z) || z < 0 || z > 18 || x < 0 || y < 0 || x >= span || y >= span) {
+    return new Response(null, { status: 400 });
+  }
+  const primary = kind === "street"
+    ? `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`
+    : `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+  const response = await fetch(primary);
+  if (response.ok) return response;
+  return fetch(`https://tile.openstreetmap.org/${z}/${x}/${y}.png`);
+}
+
+function unpack(packed: string) {
+  const first = packed.indexOf("\n");
+  const second = packed.indexOf("\n", first + 1);
+  const status = Number(packed.slice(0, first)) || 502;
+  const type = packed.slice(first + 1, second) || "application/octet-stream";
+  const binary = Uint8Array.from(atob(packed.slice(second + 1)), (char) => char.charCodeAt(0));
+  return new Response(binary, { status, headers: { "Content-Type": type } });
+}
+
+async function posted(url: string, init?: RequestInit) {
+  const post = bridge().httpPost;
+  if (!post) return fetch(url, init);
+  const headers = new Headers(init?.headers);
+  const body = typeof init?.body === "string" ? init.body : "";
+  return unpack(post(url, body, headers.get("content-type") || "application/json", headers.get("authorization") || "", headers.get("x-api-key") || ""));
+}
+
+export function installLocalApi() {
+  const native = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const url = new URL(raw, location.origin);
+    if (url.origin === location.origin && url.pathname.startsWith("/api/")) return handleApi(url, init);
+    const method = (init?.method || "GET").toUpperCase();
+    if (url.protocol === "https:" && method === "POST") return posted(url.href, init);
+    return native(input, init);
+  };
+}

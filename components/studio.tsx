@@ -80,13 +80,13 @@ type Status = {
   spotifyCallbackUrl: string;
 };
 
-const NAV: { id: View; label: string; icon: LucideIcon }[] = [
-  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { id: "room", label: "Room", icon: Users },
-  { id: "stations", label: "Stations", icon: Radio },
-  { id: "eye", label: "Sola Skimer", icon: Orbit },
-  { id: "account", label: "Account", icon: KeyRound },
-  { id: "updates", label: "Updates", icon: RefreshCw },
+const NAV: { id: View; label: string; short: string; icon: LucideIcon }[] = [
+  { id: "dashboard", label: "Dashboard", short: "Home", icon: LayoutDashboard },
+  { id: "room", label: "Room", short: "Chat", icon: Users },
+  { id: "stations", label: "Stations", short: "Live", icon: Radio },
+  { id: "eye", label: "Sola Skimer", short: "Sky", icon: Orbit },
+  { id: "account", label: "Account", short: "You", icon: KeyRound },
+  { id: "updates", label: "Updates", short: "Updates", icon: RefreshCw },
 ];
 
 const ERRORS: Record<string, string> = {
@@ -100,11 +100,11 @@ const ERRORS: Record<string, string> = {
   spotify_token: "Spotify did not finish signing you in.",
 };
 
-export default function Studio() {
+export default function Studio({ shell = "web" }: { shell?: "web" | "android" }) {
   const [view, setView] = useState<View>("dashboard");
   const [tvOn, setTvOn] = useState(false);
   const [floatTv, setFloatTv] = useState(false);
-  const [roomOpen, setRoomOpen] = useState(false);
+  const [roomOpen, setRoomOpen] = useState(shell === "android");
   const [syncNames, setSyncNames] = useState(false);
   const [roomOn, setRoomOn] = useState(false);
   const [network, setNetwork] = useState<{ on: boolean; peers: number; since: number | null }>({ on: false, peers: 0, since: null });
@@ -635,7 +635,7 @@ export default function Studio() {
   }
 
   return (
-    <div className={`app${aside ? " rail-aside" : ""}${planet ? " observing" : ""}${view === "eye" || view === "room" ? " fill" : ""}`}>
+    <div className={`app${shell === "android" ? " shell-android" : ""}${aside ? " rail-aside" : ""}${planet ? " observing" : ""}${view === "eye" || view === "room" ? " fill" : ""}`}>
       <aside className="rail">
         <div className="brand">
           <div className="seal" aria-hidden="true">古</div>
@@ -654,7 +654,8 @@ export default function Studio() {
             >
               <span className="nav-label">
                 <item.icon size={18} strokeWidth={1.75} />
-                <span>{item.label}</span>
+                <span className="nav-long">{item.label}</span>
+                <span className="nav-short">{item.short}</span>
               </span>
             </button>
           ))}
@@ -838,6 +839,7 @@ export default function Studio() {
         {roomOpen || view === "stations" ? (
           <div className="room-slot" hidden={view !== "room"}>
             <Room
+              autoPeer={shell === "android"}
               onLink={setRoomOn}
               onName={setSmon}
               onRooms={setShareRooms}

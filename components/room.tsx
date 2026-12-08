@@ -1533,7 +1533,11 @@ export default function Room({
     const apply = () => setNarrow(query.matches);
     apply();
     query.addEventListener("change", apply);
-    return () => query.removeEventListener("change", apply);
+    window.addEventListener("resize", apply);
+    return () => {
+      query.removeEventListener("change", apply);
+      window.removeEventListener("resize", apply);
+    };
   }, []);
 
   useEffect(() => {

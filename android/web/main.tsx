@@ -1,18 +1,10 @@
 import { createRoot } from "react-dom/client";
-import Room from "../../components/room";
+import Studio from "../../components/studio";
+import { installLocalApi } from "./local-api";
 import "../../app/globals.css";
 
 document.documentElement.style.setProperty("--font-jakarta", "Roboto, 'Segoe UI', sans-serif");
-
-function Shell() {
-  return (
-    <div className="app shell-android fill">
-      <main className="stage">
-        <Room autoPeer />
-      </main>
-    </div>
-  );
-}
+installLocalApi();
 
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<Shell />);
+if (root) createRoot(root).render(<Studio shell="android" />);

@@ -18,7 +18,12 @@ await build({
   jsx: "automatic",
   outfile: path.join(out, "app.js"),
   alias: { "@": root },
-  define: { "process.env.NODE_ENV": '"production"' },
+  define: {
+    "process.env.NODE_ENV": '"production"',
+    "process.env.APP_URL": '""',
+    "process.env.LLM_PROVIDER": '""',
+    "process.env.GROK_MODEL": '""',
+  },
   legalComments: "none",
   minify: true,
 });

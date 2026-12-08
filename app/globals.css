@@ -138,6 +138,7 @@ button { cursor: pointer; }
   align-items: center;
   gap: 10px;
 }
+.nav-short { display: none; }
 .nav button[data-active="true"] {
   background: rgba(92, 225, 255, 0.14);
   color: #ffffff;
@@ -2231,6 +2232,116 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 }
 .shell-android .stage { flex: 1; min-height: 0; display: flex; height: auto; }
 .shell-android .talk.room { flex: 1; min-height: 0; width: 100%; }
+
+.app.shell-android {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  grid-template-columns: 1fr;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.app.shell-android .rail {
+  position: relative;
+  order: 2;
+  height: auto;
+  padding: 4px 6px 6px;
+  gap: 0;
+  border-right: 0;
+  border-top: 1px solid var(--line);
+  background: rgba(5, 13, 20, 0.94);
+}
+.app.shell-android .brand,
+.app.shell-android .rail-foot,
+.app.shell-android .rail-toggle,
+.app.shell-android .float-help,
+.app.shell-android .nav-long { display: none; }
+.app.shell-android .nav-short { display: inline; }
+.app.shell-android .nav {
+  flex-direction: row;
+  width: 100%;
+  overflow: visible;
+  gap: 2px;
+}
+.app.shell-android .nav button {
+  flex: 1 1 0;
+  min-height: 52px;
+  justify-content: center;
+  padding: 6px 2px;
+}
+.app.shell-android .nav-label {
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.64rem;
+  letter-spacing: 0;
+}
+.app.shell-android .stage { height: 100%; min-height: 0; }
+.app.shell-android .stage-bar { padding: 12px 16px 0; align-items: center; }
+.app.shell-android .stage-bar h1 { font-size: 1.45rem; }
+.app.shell-android .stage-bar .greet,
+.app.shell-android .stage-bar .eyebrow,
+.app.shell-android .stage-bar p,
+.app.shell-android .update-check span { display: none; }
+.app.shell-android .talk.room {
+  padding: 0;
+  height: 100%;
+  background: #07131c;
+}
+.app.shell-android .chat-list,
+.app.shell-android .chat-main {
+  background: #0b1824;
+  border-color: transparent;
+}
+.app.shell-android .chat-list-head h2 { font-size: 1.6rem; }
+.app.shell-android .chat-row {
+  min-height: 68px;
+  padding: 10px 8px;
+  border-radius: 18px;
+}
+.app.shell-android .chat-avatar { width: 46px; height: 46px; font-size: 0.9rem; }
+.app.shell-android .chat-row strong { font-size: 1rem; }
+.app.shell-android .chat-head {
+  padding: 8px 8px 8px 4px;
+  background: #0b1824;
+}
+.app.shell-android .chat-head em { color: #8fbf9d; }
+.app.shell-android .chat-tools {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  max-width: 58%;
+}
+.app.shell-android .chat-stream .thread {
+  padding: 14px 12px 8px;
+  background:
+    radial-gradient(420px 180px at 100% 0%, rgba(92, 225, 255, 0.08), transparent 60%),
+    #07131c;
+}
+.app.shell-android .msg { max-width: min(320px, 82%); }
+.app.shell-android .msg p {
+  border: 0;
+  border-radius: 18px 18px 18px 6px;
+  background: #1a2c3c;
+}
+.app.shell-android .msg.self p {
+  border-radius: 18px 18px 6px 18px;
+  background: #5ce1ff;
+  color: #042028;
+}
+.app.shell-android .msg.self time,
+.app.shell-android .msg.self .msg-name { color: #042028; }
+.app.shell-android .chat-compose {
+  margin: 0;
+  padding: 8px 10px 12px;
+  background: #0b1824;
+}
+.app.shell-android .chat-entry {
+  border-radius: 28px;
+  padding: 6px 6px 6px 14px;
+  background: #122433;
+}
+.app.shell-android .chat-entry button { width: 40px; height: 40px; }
+.app.shell-android .dashboard,
+.app.shell-android .account,
+.app.shell-android .update-screen { padding-bottom: 18px; }
 .room-tabs { display: flex; gap: 8px; align-items: center; padding: 0 4px 10px; }
 .room-tabs button { border: 1px solid var(--line); background: transparent; color: inherit; border-radius: 999px; padding: 8px 14px; }
 .room-tabs button[data-active="true"] { border-color: var(--accent); color: var(--accent); }
@@ -2830,4 +2941,25 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 @media (prefers-reduced-motion: reduce) {
   .caret, .spin, .stations .air-bars i { animation: none; }
   .stations .air-screen-shade { transition: none; }
+}
+
+@media (max-width: 980px) {
+  .app.shell-android {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .app.shell-android .rail {
+    position: relative;
+    height: auto;
+    order: 2;
+    padding: 4px 6px 6px;
+  }
+  .app.shell-android .rail-foot,
+  .app.shell-android .brand,
+  .app.shell-android .rail-toggle { display: none; }
+  .app.shell-android .nav {
+    flex-direction: row;
+    overflow: visible;
+  }
+  .app.shell-android .nav button { flex: 1 1 0; }
 }

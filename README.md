@@ -40,7 +40,7 @@ npm run package:desktop
 
 That writes a Mac disk image and zip under `dist-installers/`. On Windows, run the same command there for a Windows zip. Secrets stay in the app's own data folder and are not copied into the installer.
 
-Each GitHub release also includes `Smooth-Orion-android-<version>.apk`. That app is its own peer. It opens on the phone and joins the public room by itself. It does not need a studio running on another computer.
+Each GitHub release also includes `Smooth-Orion-android-<version>.apk`. That app is its own peer. It opens on the phone, joins the public room by itself, and includes the studio: dashboard, chat, stations, sky, account, and updates. It does not need a studio running on another computer.
 
 ## Updates
 

@@ -20,6 +20,13 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import androidx.activity.OnBackPressedCallback;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -99,11 +106,20 @@ public class MainActivity extends AppCompatActivity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return assets.shouldInterceptRequest(request.getUrl());
+                Uri uri = request.getUrl();
+                if ("appassets.androidplatform.net".equals(uri.getHost())) {
+                    WebResourceResponse local = assets.shouldInterceptRequest(uri);
+                    if (local != null) return local;
+                    if (uri.getPath() != null && uri.getPath().startsWith("/api/")) return apiPage();
+                    return local;
+                }
+                if ("GET".equals(request.getMethod()) && "https".equals(uri.getScheme())) return proxyGet(request);
+                return null;
             }
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (!request.isForMainFrame()) return false;
                 String host = request.getUrl().getHost();
                 if ("appassets.androidplatform.net".equals(host)) return false;
                 try {
@@ -158,10 +174,126 @@ public class MainActivity extends AppCompatActivity {
         return scale;
     }
 
+    private WebResourceResponse apiPage() {
+        String html = "<!DOCTYPE html><html><body style=\"background:#07131c;color:#e7f4fb;font-family:sans-serif;padding:24px\"><p>X and Spotify sign-in call back to a registered studio address. Save the keys in Account. Rooms, stations, sky, news, and the model work on this phone.</p></body></html>";
+        return new WebResourceResponse(
+            "text/html",
+            "utf-8",
+            200,
+            "OK",
+            Collections.singletonMap("Cache-Control", "no-store"),
+            new java.io.ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8))
+        );
+    }
+
+    private static String header(WebResourceRequest request, String name) {
+        String value = request.getRequestHeaders().get(name);
+        if (value != null) return value;
+        return request.getRequestHeaders().get(name.toLowerCase());
+    }
+
+    private WebResourceResponse proxyGet(WebResourceRequest request) {
+        HttpURLConnection connection = null;
+        try {
+            URL target = new URL(request.getUrl().toString());
+            String range = header(request, "Range");
+            String accept = header(request, "Accept");
+            for (int hop = 0; hop < 4; hop += 1) {
+                connection = (HttpURLConnection) target.openConnection();
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(12000);
+                connection.setReadTimeout(20000);
+                connection.setRequestProperty("Accept", accept == null || accept.isEmpty() ? "*/*" : accept);
+                connection.setRequestProperty("User-Agent", "SmoothOrion/1.0");
+                if (range != null && !range.isEmpty()) connection.setRequestProperty("Range", range);
+                int status = connection.getResponseCode();
+                if (status >= 300 && status < 400 && connection.getHeaderField("Location") != null) {
+                    target = new URL(target, connection.getHeaderField("Location"));
+                    connection.disconnect();
+                    connection = null;
+                    continue;
+                }
+                String type = connection.getContentType() == null ? "application/octet-stream" : connection.getContentType();
+                String mime = type.split(";")[0].trim();
+                InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+                if (stream == null) stream = new java.io.ByteArrayInputStream(new byte[0]);
+                return new WebResourceResponse(mime, null, status, status >= 400 ? "Error" : "OK", Collections.emptyMap(), stream);
+            }
+        } catch (Exception error) {
+            if (connection != null) connection.disconnect();
+        }
+        return new WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", Collections.emptyMap(), new java.io.ByteArrayInputStream(new byte[0]));
+    }
+
     private final class ShellBridge {
         @android.webkit.JavascriptInterface
         public void setThreadOpen(boolean open) {
             runOnUiThread(() -> threadOpen = open);
         }
+
+        @android.webkit.JavascriptInterface
+        public String version() {
+            return BuildConfig.VERSION_NAME;
+        }
+
+        @android.webkit.JavascriptInterface
+        public void openUrl(String url) {
+            if (url == null || !url.startsWith("https://github.com/kodai-rr/Smooth-oRion/")) return;
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (ActivityNotFoundException ignored) {
+                    // The phone has no browser for this link.
+                }
+            });
+        }
+
+        @android.webkit.JavascriptInterface
+        public String httpPost(String url, String body, String contentType, String authorization, String apiKey) {
+            HttpURLConnection connection = null;
+            try {
+                URL target = new URL(url);
+                if (!"https".equals(target.getProtocol())) return "400\ntext/plain\n";
+                connection = (HttpURLConnection) target.openConnection();
+                connection.setRequestMethod("POST");
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(45000);
+                connection.setDoOutput(true);
+                if (contentType != null && !contentType.isEmpty()) connection.setRequestProperty("Content-Type", contentType);
+                if (authorization != null && !authorization.isEmpty()) connection.setRequestProperty("Authorization", authorization);
+                if (apiKey != null && !apiKey.isEmpty()) connection.setRequestProperty("x-api-key", apiKey);
+                byte[] bytes = body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8);
+                OutputStream out = connection.getOutputStream();
+                out.write(bytes);
+                out.close();
+                int status = connection.getResponseCode();
+                String type = connection.getContentType() == null ? "application/octet-stream" : connection.getContentType();
+                InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+                byte[] payload = readLimited(stream, 2_000_000);
+                String encoded = android.util.Base64.encodeToString(payload, android.util.Base64.NO_WRAP);
+                return status + "\n" + type + "\n" + encoded;
+            } catch (Exception error) {
+                String message = error.getMessage() == null ? "request failed" : error.getMessage();
+                String encoded = android.util.Base64.encodeToString(message.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                return "502\ntext/plain\n" + encoded;
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        }
+    }
+
+    private static byte[] readLimited(InputStream stream, int cap) throws java.io.IOException {
+        if (stream == null) return new byte[0];
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        byte[] chunk = new byte[8192];
+        int total = 0;
+        int read;
+        while ((read = stream.read(chunk)) != -1 && total < cap) {
+            int take = Math.min(read, cap - total);
+            buffer.write(chunk, 0, take);
+            total += take;
+        }
+        stream.close();
+        return buffer.toByteArray();
     }
 }
