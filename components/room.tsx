@@ -146,6 +146,7 @@ export default function Room({
   activity = "",
   invite = null,
   modelReady = false,
+  autoPeer = false,
 }: {
   onLink?: (linked: boolean) => void;
   onName?: (name: string) => void;
@@ -163,6 +164,8 @@ export default function Room({
   activity?: string;
   invite?: { name: string; key: string } | null;
   modelReady?: boolean;
+  /** Join the public room as this device's own peer as soon as it opens. */
+  autoPeer?: boolean;
 }) {
   const [smon, setSmon] = useState("");
   const [tab, setTab] = useState<"public" | "private">(invite ? "private" : "public");
@@ -171,6 +174,9 @@ export default function Room({
   const [publicPeers, setPublicPeers] = useState(0);
   const [publicReady, setPublicReady] = useState(false);
   const [publicOn, setPublicOn] = useState(false);
+  const [narrow, setNarrow] = useState(false);
+  const [threadOpen, setThreadOpen] = useState(false);
+  const peerBoot = useRef(false);
   const [streamOn, setStreamOn] = useState(false);
   const [streamStation, setStreamStation] = useState("");
   const [streamLines, setStreamLines] = useState<Line[]>([]);
@@ -1193,7 +1199,12 @@ export default function Room({
     if (!publicReady) return;
     let stopped = false;
     const pull = async () => {
-      const response = await fetch("/api/news");
+      let response: Response;
+      try {
+        response = await fetch("/api/news");
+      } catch {
+        return;
+      }
       const body = response.ok ? await response.json().catch(() => null) : null;
       const headlines = Array.isArray(body?.headlines) ? body.headlines as Headline[] : [];
       const now = Date.now();
@@ -1517,6 +1528,34 @@ export default function Room({
     setStreamOn(true);
   }
 
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 720px)");
+    const apply = () => setNarrow(query.matches);
+    apply();
+    query.addEventListener("change", apply);
+    return () => query.removeEventListener("change", apply);
+  }, []);
+
+  useEffect(() => {
+    if (!autoPeer || peerBoot.current) return;
+    peerBoot.current = true;
+    connectPublic();
+    setTab("public");
+    setThreadOpen(true);
+  }, [autoPeer]);
+
+  useEffect(() => {
+    const bridge = (window as Window & { SmoothOrion?: { setThreadOpen?: (open: boolean) => void } }).SmoothOrion;
+    bridge?.setThreadOpen?.(narrow && threadOpen);
+    (window as Window & { smoothOrionBack?: () => boolean }).smoothOrionBack = () => {
+      if (!(narrow && threadOpen)) return false;
+      setThreadOpen(false);
+      setPeopleOpen(false);
+      setAccountOpen(false);
+      return true;
+    };
+  }, [narrow, threadOpen]);
+
   function connectPublic() {
     scoreRef.current = 0;
     setPosture("safe");
@@ -1729,7 +1768,12 @@ export default function Room({
   const typingName = typers[tab];
 
   return (
-    <section className="talk room">
+    <section
+      className="talk room"
+      data-peer={publicOn ? (publicReady ? "ready" : "joining") : "off"}
+      data-narrow={narrow ? "true" : "false"}
+      data-thread={threadOpen ? "true" : "false"}
+    >
       <aside className="chat-list">
         <div className="chat-list-head">
           <h2>Chat</h2>
@@ -1752,7 +1796,7 @@ export default function Room({
           className="chat-row"
           data-active={tab === "public"}
           hidden={Boolean(needle) && !"public".includes(needle) && !(publicPreview?.text.toLowerCase().includes(needle))}
-          onClick={() => { setTab("public"); setMenu(null); }}
+          onClick={() => { setTab("public"); setMenu(null); setThreadOpen(true); }}
         >
           <span className="chat-avatar" aria-hidden="true">P</span>
           <span>
@@ -1767,7 +1811,7 @@ export default function Room({
           className="chat-row"
           data-active={tab === "private"}
           hidden={Boolean(needle) && !"private".includes(needle) && !chatTitle.toLowerCase().includes(needle) && !(privatePreview?.text.toLowerCase().includes(needle))}
-          onClick={() => { setTab("private"); setMenu(null); }}
+          onClick={() => { setTab("private"); setMenu(null); setThreadOpen(true); }}
         >
           <span className="chat-avatar" aria-hidden="true">Pr</span>
           <span>
@@ -1780,6 +1824,15 @@ export default function Room({
       </aside>
       <div className="chat-main">
         <header className="chat-head">
+          <button
+            className="chat-back"
+            type="button"
+            title="Back to chats"
+            aria-label="Back to chats"
+            onClick={() => { setThreadOpen(false); setPeopleOpen(false); setAccountOpen(false); }}
+          >
+            <X size={18} strokeWidth={1.75} />
+          </button>
           <span className="chat-avatar" aria-hidden="true">{initials(chatTitle)}</span>
           <div>
             <strong>{chatTitle}</strong>

@@ -7,7 +7,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "package:desktop": "next build && node scripts/stage-desktop.mjs && electron-builder --mac dmg zip --win zip --publish never"
+    "package:desktop": "next build && node scripts/stage-desktop.mjs && electron-builder --mac dmg zip --win zip --publish never",
+    "package:android": "node scripts/build-android-web.mjs"
   },
   "dependencies": {
     "@fortawesome/fontawesome-svg-core": "^7.3.1",
@@ -31,6 +32,7 @@
     "@types/react-dom": "^19.1.9",
     "electron": "^37.3.1",
     "electron-builder": "^26.0.12",
+    "esbuild": "^0.25.12",
     "typescript": "^5.9.2"
   },
   "build": {

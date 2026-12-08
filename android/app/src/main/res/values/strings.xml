@@ -1,8 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Smooth Orion</string>
-    <string name="address_hint">http://192.168.1.20:3001</string>
-    <string name="open">Open</string>
-    <string name="hint">This phone opens a Smooth Orion studio that is already running. Enter that computer’s address on this network.</string>
-    <string name="bad_address">Enter a full address, such as http://192.168.1.20:3001.</string>
 </resources>

@@ -4,34 +4,38 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.res.Configuration;
+import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
-import android.view.KeyEvent;
-import android.view.inputmethod.EditorInfo;
+import android.view.View;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Button;
-import android.widget.EditText;
-import android.widget.TextView;
-import android.widget.Toast;
-import androidx.activity.result.ActivityResultLauncher;
-import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.webkit.WebViewAssetLoader;
 
 public class MainActivity extends AppCompatActivity {
-    private static final String PREF = "studio-url";
+    private static final String HOME = "https://appassets.androidplatform.net/assets/www/index.html";
 
     private WebView web;
-    private EditText address;
-    private TextView hint;
     private ValueCallback<Uri[]> filePath;
+    private boolean threadOpen;
 
-    private final ActivityResultLauncher<Intent> pick = registerForActivityResult(
-        new ActivityResultContracts.StartActivityForResult(),
+    private final androidx.activity.result.ActivityResultLauncher<Intent> pick = registerForActivityResult(
+        new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
         result -> {
             if (filePath == null) return;
             Uri[] chosen = null;
@@ -56,25 +60,58 @@ public class MainActivity extends AppCompatActivity {
     @SuppressLint("SetJavaScriptEnabled")
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams params = getWindow().getAttributes();
+            params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(params);
+        }
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
         setContentView(R.layout.activity_main);
-        web = findViewById(R.id.web);
-        address = findViewById(R.id.address);
-        hint = findViewById(R.id.hint);
-        Button open = findViewById(R.id.open);
 
-        web.getSettings().setJavaScriptEnabled(true);
-        web.getSettings().setDomStorageEnabled(true);
-        web.getSettings().setMediaPlaybackRequiresUserGesture(false);
+        web = findViewById(R.id.web);
+        View root = findViewById(R.id.root);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
+            Insets bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime()
+            );
+            web.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+
+        WebViewAssetLoader assets = new WebViewAssetLoader.Builder()
+            .setDomain("appassets.androidplatform.net")
+            .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+            .build();
+
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(true);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setTextZoom(Math.round(100 * textScale()));
+        web.setBackgroundColor(Color.parseColor("#07131c"));
+        web.addJavascriptInterface(new ShellBridge(), "SmoothOrion");
         web.setWebViewClient(new WebViewClient() {
             @Override
-            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                String scheme = request.getUrl().getScheme();
-                return scheme == null || !(scheme.equals("http") || scheme.equals("https"));
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                return assets.shouldInterceptRequest(request.getUrl());
             }
 
             @Override
-            public void onPageFinished(WebView view, String url) {
-                hint.setVisibility(TextView.GONE);
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String host = request.getUrl().getHost();
+                if ("appassets.androidplatform.net".equals(host)) return false;
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, request.getUrl()));
+                } catch (ActivityNotFoundException error) {
+                    return false;
+                }
+                return true;
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -96,52 +133,35 @@ public class MainActivity extends AppCompatActivity {
                 return true;
             }
         });
-        CookieManager cookies = CookieManager.getInstance();
-        cookies.setAcceptCookie(true);
-        cookies.setAcceptThirdPartyCookies(web, true);
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
+        web.loadUrl(HOME);
 
-        String saved = getPreferences(MODE_PRIVATE).getString(PREF, "");
-        if (!saved.isEmpty()) {
-            address.setText(saved);
-            web.loadUrl(saved);
-        }
-        open.setOnClickListener(view -> connect());
-        address.setOnEditorActionListener((view, actionId, event) -> {
-            boolean go = actionId == EditorInfo.IME_ACTION_GO
-                || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN);
-            if (!go) return false;
-            connect();
-            return true;
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (threadOpen) {
+                    web.evaluateJavascript("window.smoothOrionBack && window.smoothOrionBack()", null);
+                    return;
+                }
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+            }
         });
     }
 
-    private void connect() {
-        String url = studioUrl(address.getText().toString());
-        if (url.isEmpty()) {
-            Toast.makeText(this, R.string.bad_address, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        address.setText(url);
-        getPreferences(MODE_PRIVATE).edit().putString(PREF, url).apply();
-        web.loadUrl(url);
+    private float textScale() {
+        Configuration configuration = getResources().getConfiguration();
+        float scale = configuration.fontScale;
+        if (scale < 0.85f) return 0.85f;
+        if (scale > 1.6f) return 1.6f;
+        return scale;
     }
 
-    private String studioUrl(String raw) {
-        String trimmed = raw.trim();
-        if (trimmed.isEmpty()) return "";
-        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) trimmed = "http://" + trimmed;
-        Uri uri = Uri.parse(trimmed);
-        String scheme = uri.getScheme();
-        if (uri.getHost() == null || scheme == null || !(scheme.equals("http") || scheme.equals("https"))) return "";
-        return trimmed;
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (web != null && web.canGoBack()) {
-            web.goBack();
-            return;
+    private final class ShellBridge {
+        @android.webkit.JavascriptInterface
+        public void setThreadOpen(boolean open) {
+            runOnUiThread(() -> threadOpen = open);
         }
-        super.onBackPressed();
     }
 }

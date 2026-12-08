@@ -1986,6 +1986,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   min-width: 0;
   min-height: 0;
 }
+.chat-back { display: none; }
 .chat-head {
   display: flex;
   align-items: center;
@@ -2178,10 +2179,58 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   cursor: pointer;
 }
 @media (max-width: 860px) {
-  .talk.room { grid-template-columns: 1fr; }
+  .talk.room { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(160px, 34dvh) minmax(0, 1fr); }
   .chat-list, .chat-main { border-radius: 16px; }
-  .chat-list { max-height: 220px; }
+  .chat-list { max-height: none; }
 }
+@media (max-width: 720px) {
+  .talk.room {
+    grid-template-rows: minmax(0, 1fr);
+    padding: 0;
+    height: 100%;
+  }
+  .talk.room .chat-list,
+  .talk.room .chat-main { border: 0; border-radius: 0; }
+  .talk.room[data-thread="false"] .chat-main { display: none; }
+  .talk.room[data-thread="true"] .chat-list { display: none; }
+  .talk.room[data-thread="true"] .chat-back {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    flex: none;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--text);
+  }
+  .talk.room .chat-head { padding: 4px 8px 4px 4px; flex-wrap: wrap; }
+  .talk.room .chat-tools { max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
+  .talk.room .chat-stream { position: relative; }
+  .talk.room .chat-people {
+    position: absolute;
+    z-index: 3;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(300px, 88%);
+    background: #0c1c28;
+  }
+}
+@media (hover: none) {
+  .msg-react-open { opacity: 1; }
+  .chat-tools button, .chat-list-head button, .chat-entry button, .chat-row { min-width: 44px; min-height: 44px; }
+  .chat-search input, .chat-entry textarea, .restore-flow input, .restore-flow textarea { font-size: 16px; }
+}
+.shell-android {
+  height: 100dvh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: #07131c;
+}
+.shell-android .stage { flex: 1; min-height: 0; display: flex; height: auto; }
+.shell-android .talk.room { flex: 1; min-height: 0; width: 100%; }
 .room-tabs { display: flex; gap: 8px; align-items: center; padding: 0 4px 10px; }
 .room-tabs button { border: 1px solid var(--line); background: transparent; color: inherit; border-radius: 999px; padding: 8px 14px; }
 .room-tabs button[data-active="true"] { border-color: var(--accent); color: var(--accent); }
