@@ -38,7 +38,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-type View = "dashboard" | "room" | "stations" | "eye" | "account";
+type View = "dashboard" | "room" | "stations" | "eye" | "account" | "updates";
 type XUser = { id: string; name: string; username: string; profileImageUrl?: string };
 type Post = { id: string; text: string; url: string; createdAt: string };
 type DayCount = { replies: number; drafts: number; posts: number };
@@ -86,6 +86,7 @@ const NAV: { id: View; label: string; icon: LucideIcon }[] = [
   { id: "stations", label: "Stations", icon: Radio },
   { id: "eye", label: "Sola Skimer", icon: Orbit },
   { id: "account", label: "Account", icon: KeyRound },
+  { id: "updates", label: "Updates", icon: RefreshCw },
 ];
 
 const ERRORS: Record<string, string> = {
@@ -126,7 +127,8 @@ export default function Studio() {
     updateAvailable: boolean;
     scheme?: string;
     error?: string;
-    latest: { tag: string; name: string; notes: string; url: string } | null;
+    latest: { tag: string; name: string; notes: string; url: string; publishedAt?: string } | null;
+    releases?: { tag: string; name: string; notes: string; url: string; publishedAt?: string }[];
   } | null>(null);
   const [applying, setApplying] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -167,7 +169,7 @@ export default function Studio() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const nextView = params.get("view");
-    if (nextView === "dashboard" || nextView === "room" || nextView === "stations" || nextView === "eye" || nextView === "account") {
+    if (nextView === "dashboard" || nextView === "room" || nextView === "stations" || nextView === "eye" || nextView === "account" || nextView === "updates") {
       setView(nextView);
       if (nextView === "room") setRoomOpen(true);
       if (nextView === "eye") setEyeOpen(true);
@@ -443,6 +445,9 @@ export default function Studio() {
       const body = (await response.json()) as NonNullable<typeof updateInfo>;
       if (seq !== checkSeq.current) return;
       setUpdateInfo(body);
+      if (body.error) setUpdateLogs((current) => [...current, body.error as string]);
+      else if (body.updateAvailable && body.latest) setUpdateLogs((current) => [...current, `${body.latest?.tag} is a newer release.`]);
+      else setUpdateLogs((current) => [...current, `Up to date on ${body.current}.`]);
       if (!body.error && !body.updateAvailable) showUpToDate();
     } catch {
       if (seq !== checkSeq.current) return;
@@ -452,22 +457,25 @@ export default function Studio() {
         latest: null,
         error: "Could not reach GitHub",
       }));
+      setUpdateLogs((current) => [...current, "Could not reach GitHub"]);
     } finally {
       if (seq === checkSeq.current) setChecking(false);
     }
   }
 
   async function applyStudioUpdate() {
-    if (!updateInfo?.latest || applying) return;
+    const release = updateInfo?.latest;
+    if (!release || applying) return;
     setApplying(true);
     setUpdating(true);
+    setView("updates");
     setUpdateProgress(0);
-    setUpdateLogs([]);
+    setUpdateLogs((current) => [...current, `Applying ${release.tag}`]);
     try {
       const response = await fetch("/api/update", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tag: updateInfo.latest.tag }),
+        body: JSON.stringify({ tag: release.tag }),
       });
       const reader = response.body?.getReader();
       if (!reader) throw new Error("The update did not apply.");
@@ -520,6 +528,11 @@ export default function Studio() {
       title: "Account",
       lede: "",
     },
+    updates: {
+      kicker: "Studio",
+      title: "Updates",
+      lede: "New releases from kodai-rr/Smooth-oRion.",
+    },
   };
   const heading = titles[view];
   const hello = clock ? `${greetingFor(clock)}, ${smon ? smonHandle(smon) : "guest"}` : "Welcome";
@@ -563,26 +576,21 @@ export default function Studio() {
     updateLogRef.current?.scrollTo({ top: updateLogRef.current.scrollHeight });
   }, [updateLogs]);
 
-  if (updating) {
-    return (
-      <section className="updating-page" aria-label="Updating">
-        <h1>Updating</h1>
-        <div
-          className="update-progress"
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={updateProgress}
-        >
-          <span style={{ width: `${updateProgress}%` }} />
-        </div>
-        <ol className="update-log" ref={updateLogRef}>
-          {updateLogs.map((line, index) => (
-            <li key={`${index}-${line}`}>{line}</li>
-          ))}
-        </ol>
-      </section>
-    );
+  const updateStatusText = checking
+    ? "Checking releases"
+    : updateInfo?.error
+      ? updateInfo.error
+      : updateInfo?.updateAvailable && updateInfo.latest
+        ? `${updateInfo.latest.tag} is ready to install`
+        : updateInfo
+          ? "Up to date"
+          : "Not checked yet";
+
+  function releaseWhen(iso?: string) {
+    if (!iso) return "";
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return "";
+    return `${date.toLocaleString("en-SG", { timeZone: "Asia/Singapore", dateStyle: "medium", timeStyle: "short" })} Asia/Singapore`;
   }
 
   return (
@@ -675,7 +683,7 @@ export default function Studio() {
           <div className="stage-actions">
             <div className="update-check" data-auto={autoOn ? "on" : "off"}>
               <span>Version <strong>{version}</strong></span>
-              <button className="ghost" type="button" aria-label="Check for updates" data-fresh={fresh ? "true" : "false"} disabled={checking} onClick={() => void checkForUpdates()}>
+              <button className="ghost" type="button" aria-label="Open updates" data-fresh={fresh ? "true" : "false"} disabled={checking} onClick={() => { go("updates"); void checkForUpdates(); }}>
                 <RefreshCw size={16} strokeWidth={1.75} className={checking ? "spin" : ""} />
                 {checkLabel}
               </button>
@@ -691,7 +699,7 @@ export default function Studio() {
           <div className="banner">
             <RefreshCw size={18} strokeWidth={1.75} />
             <span>
-              {updateInfo.latest.name || updateInfo.latest.tag.slice(0, 7)} is merged on Smooth Orion. You are on {updateInfo.current}.
+              {updateInfo.latest.name || updateInfo.latest.tag} is a new release. You are on {updateInfo.current}.
             </span>
             <button className="primary" type="button" disabled={applying} onClick={() => void applyStudioUpdate()}>
               {applying ? "Applying" : "Apply update"}
@@ -839,6 +847,61 @@ export default function Studio() {
           </div>
         ) : null}
 
+        {view === "updates" ? (
+          <section className="update-screen" aria-label="Updates">
+            <article className="card">
+              <h2>
+                <RefreshCw size={22} strokeWidth={1.75} className={checking ? "spin" : ""} />
+                {updateStatusText}
+              </h2>
+              <p>Installed {version}. Releases come from kodai-rr/Smooth-oRion.</p>
+              {updateInfo?.updateAvailable && updateInfo.latest ? <p>{updateInfo.latest.name}. {updateInfo.latest.notes}</p> : null}
+              <div className="row">
+                <button className="secondary" type="button" aria-label="Check for updates" data-fresh={fresh ? "true" : "false"} disabled={checking} onClick={() => void checkForUpdates()}>
+                  {checkLabel}
+                </button>
+                {updateInfo?.updateAvailable && updateInfo.latest ? (
+                  <button className="primary" type="button" disabled={applying} onClick={() => void applyStudioUpdate()}>
+                    {applying ? "Applying" : `Install ${updateInfo.latest.tag}`}
+                  </button>
+                ) : null}
+              </div>
+              {updateInfo?.latest?.url ? (
+                <a href={updateInfo.latest.url} target="_blank" rel="noreferrer">
+                  View the release
+                  <ExternalLink size={14} strokeWidth={1.75} />
+                </a>
+              ) : null}
+              {updating || updateProgress > 0 ? (
+                <div className="update-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={updateProgress}>
+                  <span style={{ width: `${updateProgress}%` }} />
+                </div>
+              ) : null}
+            </article>
+            {(updateInfo?.releases || []).length ? (
+              <article className="card">
+                <h2>Releases</h2>
+                <ul className="release-list">
+                  {(updateInfo?.releases || []).map((item) => (
+                    <li key={item.tag}>
+                      <a href={item.url} target="_blank" rel="noreferrer">{item.name || item.tag}</a>
+                      <span>{item.tag}{releaseWhen(item.publishedAt) ? ` · ${releaseWhen(item.publishedAt)}` : ""}</span>
+                    </li>
+                  ))}
+                </ul>
+              </article>
+            ) : null}
+            <article className="card">
+              <h2>Log</h2>
+              <ol className="update-log" ref={updateLogRef}>
+                {updateLogs.length ? updateLogs.map((line, index) => (
+                  <li key={`${index}-${line}`}>{line}</li>
+                )) : <li>No update activity yet.</li>}
+              </ol>
+            </article>
+          </section>
+        ) : null}
+
         {view === "account" ? (
           <section className="account">
             <Identity
@@ -853,27 +916,10 @@ export default function Studio() {
                 <RefreshCw size={22} strokeWidth={1.75} />
                 Updates
               </h2>
-              <p>Current version {version}. A merged pull request on kodai-rr/Smooth-oRion updates this app.</p>
-              {updateInfo?.error ? <p>{updateInfo.error}</p> : null}
-              {updateInfo?.updateAvailable && updateInfo.latest ? <p>{updateInfo.latest.name} is merged into main. {updateInfo.latest.notes}</p> : null}
+              <p>{updateStatusText}. You are on {version}.</p>
               <div className="row">
-                <button className="secondary" type="button" aria-label="Check for updates" data-fresh={fresh ? "true" : "false"} disabled={checking} onClick={() => void checkForUpdates()}>
-                  {checkLabel}
-                </button>
+                <button className="secondary" type="button" onClick={() => go("updates")}>Open update screen</button>
               </div>
-              {updateInfo?.latest?.url ? (
-                <a href={updateInfo.latest.url} target="_blank" rel="noreferrer">
-                  {updateInfo.latest.url.includes("/pull/") ? "View the pull request" : "View the commit"}
-                  <ExternalLink size={14} strokeWidth={1.75} />
-                </a>
-              ) : null}
-              {updateInfo?.updateAvailable && updateInfo.latest ? (
-                <div className="row" style={{ marginTop: 16 }}>
-                  <button className="primary" type="button" disabled={applying} onClick={() => void applyStudioUpdate()}>
-                    {applying ? "Applying" : "Apply update"}
-                  </button>
-                </div>
-              ) : null}
             </article>
             <form className="card" onSubmit={saveSettings}>
               <h2>

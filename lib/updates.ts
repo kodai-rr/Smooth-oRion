@@ -7,8 +7,8 @@ import { UPDATE_REPO, UPDATE_REPO_SLUG } from "./update-source";
 
 const exec = promisify(execFile);
 const REPO = UPDATE_REPO_SLUG;
-const SHA = /^[0-9a-f]{40}$/;
 const REVISION = "orion-revision.json";
+const TAG = /^v?\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?$/;
 
 export type UpdateEvent = { progress: number; log?: string };
 
@@ -25,85 +25,76 @@ function currentVersion() {
   return pkg.version || "0.0.0";
 }
 
-function readShaFile(file: string) {
+function numbers(tag: string) {
+  return tag.replace(/^v/i, "").split("-")[0].split(".").map((part) => Number(part) || 0);
+}
+
+export function isNewer(tag: string, current: string) {
+  const left = numbers(tag);
+  const right = numbers(current);
+  for (let index = 0; index < 3; index += 1) {
+    const a = left[index] ?? 0;
+    const b = right[index] ?? 0;
+    if (a !== b) return a > b;
+  }
+  return false;
+}
+
+function installedTag() {
   try {
-    const parsed = JSON.parse(readFileSync(file, "utf8")) as { sha?: string };
-    return parsed.sha && SHA.test(parsed.sha) ? parsed.sha : "";
+    const parsed = JSON.parse(readFileSync(path.join(process.cwd(), REVISION), "utf8")) as { tag?: string };
+    return parsed.tag && TAG.test(parsed.tag) ? parsed.tag : "";
   } catch {
     return "";
   }
 }
 
-function gitHead() {
-  try {
-    const dir = path.join(process.cwd(), ".git");
-    const head = readFileSync(path.join(dir, "HEAD"), "utf8").trim();
-    if (SHA.test(head)) return head;
-    const ref = head.match(/^ref: (.+)$/)?.[1];
-    if (!ref) return "";
-    try {
-      const sha = readFileSync(path.join(dir, ref), "utf8").trim();
-      if (SHA.test(sha)) return sha;
-    } catch {
-      const packed = readFileSync(path.join(dir, "packed-refs"), "utf8");
-      const line = packed.split("\n").find((item) => item.endsWith(` ${ref}`));
-      const sha = line?.split(" ")[0] || "";
-      if (SHA.test(sha)) return sha;
-    }
-  } catch {
-    return "";
-  }
-  return "";
+function plain(value: string) {
+  return value
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, "\"")
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
-export function localRevisions() {
-  return [readShaFile(path.join(process.cwd(), REVISION)), gitHead()].filter(Boolean);
+function releasesFromFeed(xml: string) {
+  return xml.split("<entry>").slice(1).flatMap((entry) => {
+    const tag = entry.match(/\/releases\/tag\/([^"<]+)/)?.[1] || "";
+    if (!TAG.test(tag)) return [];
+    const name = plain(entry.match(/<title>([\s\S]*?)<\/title>/)?.[1] || tag).slice(0, 120);
+    const notes = plain(entry.match(/<content[^>]*>([\s\S]*?)<\/content>/)?.[1] || "").slice(0, 280);
+    const publishedAt = entry.match(/<updated>([^<]*)<\/updated>/)?.[1] || "";
+    return [{
+      tag,
+      name,
+      publishedAt,
+      notes,
+      url: `${UPDATE_REPO}/releases/tag/${encodeURIComponent(tag)}`,
+    } satisfies ReleaseInfo];
+  });
 }
 
-async function remoteMain() {
-  const refs = await fetch(`${UPDATE_REPO}.git/info/refs?service=git-upload-pack`, {
-    headers: { "User-Agent": "SmoothOrion" },
+async function githubReleases() {
+  const response = await fetch(`${UPDATE_REPO}/releases.atom`, {
+    headers: { "User-Agent": "SmoothOrion", Accept: "application/atom+xml" },
     signal: AbortSignal.timeout(12000),
   });
-  if (!refs.ok) throw new Error(`GitHub returned ${refs.status}`);
-  const sha = (await refs.text()).match(/([0-9a-f]{40}) refs\/heads\/main/)?.[1] || "";
-  if (!SHA.test(sha)) throw new Error("Smooth Orion has no main branch.");
-  let subject = "";
-  let notes = "Merged into main.";
-  try {
-    const patch = await fetch(`${UPDATE_REPO}/commit/${sha}.patch`, {
-      headers: { "User-Agent": "SmoothOrion" },
-      signal: AbortSignal.timeout(12000),
-    });
-    if (patch.ok) {
-      const head = (await patch.text()).slice(0, 2500);
-      const subjectLine = head.match(/^Subject: \[PATCH\] ([^\n]+(?:\n [^\n]+)*)/m);
-      subject = subjectLine?.[1].replace(/\n /g, " ").trim() || "";
-      const body = head.split("\n\n")[1]?.split("\n---")[0] || "";
-      const cleaned = body.replace(/\s+/g, " ").trim().slice(0, 280);
-      if (cleaned) notes = cleaned;
-    }
-  } catch {
-    subject = "";
-  }
-  const pull = subject.match(/pull request #(\d+)/i);
-  return {
-    sha,
-    tag: sha,
-    name: (subject || sha.slice(0, 7)).slice(0, 120),
-    publishedAt: "",
-    notes,
-    url: pull ? `${UPDATE_REPO}/pull/${pull[1]}` : `${UPDATE_REPO}/commit/${sha}`,
-  } satisfies ReleaseInfo & { sha: string };
+  if (!response.ok) throw new Error(`GitHub returned ${response.status}`);
+  return releasesFromFeed(await response.text());
 }
 
 export async function updateStatus() {
-  const current = currentVersion();
+  const installed = installedTag();
+  const current = installed || currentVersion();
   try {
-    const latest = await remoteMain();
-    const here = localRevisions();
-    const updateAvailable = !here.includes(latest.sha);
-    return { current, latest: updateAvailable ? latest : null, releases: [latest], updateAvailable, repo: UPDATE_REPO };
+    const releases = await githubReleases();
+    const latest = releases.find((item) => isNewer(item.tag, current)) ?? null;
+    return { current, latest, releases: releases.slice(0, 5), updateAvailable: Boolean(latest), repo: UPDATE_REPO };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not reach GitHub";
     return { current, latest: null, releases: [], updateAvailable: false, error: message, repo: UPDATE_REPO };
@@ -134,16 +125,16 @@ function copyTree(source: string, dest: string) {
 }
 
 export async function applyRelease(tag: string, report: (event: UpdateEvent) => void = () => undefined, dest = process.cwd()) {
-  report({ progress: 8, log: `Pulling ${UPDATE_REPO}` });
-  if (!SHA.test(tag)) throw new Error("That update is not a merged commit.");
-  const remote = await remoteMain();
-  if (remote.sha !== tag) throw new Error("That update is not the latest merged change on main.");
+  report({ progress: 8, log: `Checking releases on ${UPDATE_REPO}` });
+  if (!TAG.test(tag)) throw new Error("That release tag is not usable.");
+  const releases = await githubReleases();
+  if (!releases.some((item) => item.tag === tag)) throw new Error("That tag is not one of the published releases.");
   const folder = path.join(tmpdir(), `smooth-orion-${tag.replace(/[^A-Za-z0-9._-]/g, "")}`);
   const zip = path.join(folder, "release.zip");
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });
-  report({ progress: 18, log: `Downloading ${tag.slice(0, 7)} from ${UPDATE_REPO}` });
-  const response = await fetch(`https://codeload.github.com/${REPO}/zip/${tag}`, {
+  report({ progress: 18, log: `Downloading ${tag} from ${UPDATE_REPO}` });
+  const response = await fetch(`https://codeload.github.com/${REPO}/zip/refs/tags/${encodeURIComponent(tag)}`, {
     headers: { "User-Agent": "SmoothOrion" },
     redirect: "follow",
     signal: AbortSignal.timeout(60000),
@@ -178,7 +169,7 @@ export async function applyRelease(tag: string, report: (event: UpdateEvent) => 
   if (!root) throw new Error("The update archive was empty.");
   report({ progress: 86, log: "Copying into the app" });
   copyTree(path.join(folder, root), dest);
-  writeFileSync(path.join(dest, REVISION), JSON.stringify({ sha: tag }));
+  writeFileSync(path.join(dest, REVISION), JSON.stringify({ tag }));
   rmSync(folder, { recursive: true, force: true });
   report({ progress: 96, log: "Cleaning up" });
   return { tag, restart: true };
