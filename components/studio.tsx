@@ -486,7 +486,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
     pushLog(`Installing ${release.tag}`);
     window.sessionStorage.setItem(INSTALL_KEY, release.tag);
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 90_000);
+    const timer = window.setTimeout(() => controller.abort(), shell === "android" ? 180_000 : 90_000);
     let finished = false;
     try {
       const response = await fetch("/api/update", {

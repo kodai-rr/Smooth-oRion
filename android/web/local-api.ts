@@ -12,9 +12,12 @@ import { UPDATE_REPO, UPDATE_REPO_SLUG } from "@/lib/update-source";
 
 const STORE = "smooth-orion-android-session";
 
+type UpdateEvent = { progress?: number; log?: string; error?: boolean; done?: boolean };
+
 type Bridge = {
   version?: () => string;
   openUrl?: (url: string) => void;
+  beginInstall?: (url: string) => void;
   httpPost?: (url: string, body: string, contentType: string, authorization: string, apiKey: string) => string;
 };
 
@@ -237,15 +240,34 @@ async function updateStatus() {
 async function installUpdate(init?: RequestInit) {
   const body = await readJson(init);
   const tag = typeof body.tag === "string" ? body.tag : "";
-  const url = tag ? `${UPDATE_REPO}/releases/download/${encodeURIComponent(tag)}/Smooth-Orion-android-${tag.replace(/^v/, "")}.apk` : `${UPDATE_REPO}/releases`;
-  bridge().openUrl?.(url);
-  const lines = [
-    { progress: 40, log: tag ? `Opening the Android install for ${tag}` : "Opening releases" },
-    { progress: 100, log: "Install the downloaded app to finish the update.", done: true },
-  ];
-  return new Response(lines.map((line) => `${JSON.stringify(line)}\n`).join(""), {
-    headers: { "Content-Type": "application/x-ndjson", "X-Update-Repo": UPDATE_REPO_SLUG },
+  const version = tag.replace(/^v/, "");
+  const url = /^v\d+\.\d+\.\d+$/.test(tag)
+    ? `${UPDATE_REPO}/releases/download/${tag}/Smooth-Orion-android-${version}.apk`
+    : "";
+  const begin = bridge().beginInstall;
+  if (!url || !begin) {
+    if (url) bridge().openUrl?.(url);
+    const lines = [
+      { progress: 40, log: url ? `Opening the Android install for ${tag}` : "That release has no Android package." },
+      { progress: 100, log: url ? "Install the downloaded app to finish the update." : "Check the release page and try again.", done: true, error: !url },
+    ];
+    return new Response(lines.map((line) => `${JSON.stringify(line)}\n`).join(""), {
+      headers: { "Content-Type": "application/x-ndjson", "X-Update-Repo": UPDATE_REPO_SLUG },
+    });
+  }
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      const send = (event: UpdateEvent) => {
+        controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+        if (event.done || event.error) controller.close();
+      };
+      (window as Window & { smoothOrionUpdate?: (event: UpdateEvent) => void }).smoothOrionUpdate = send;
+      send({ progress: 8, log: `Downloading ${tag}` });
+      begin(url);
+    },
   });
+  return new Response(stream, { headers: { "Content-Type": "application/x-ndjson", "X-Update-Repo": UPDATE_REPO_SLUG } });
 }
 
 async function grok(data: SessionData, init?: RequestInit) {
