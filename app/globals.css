@@ -3526,7 +3526,8 @@ html[data-wide="on"] .air-exit-wide {
 }
 
 html[data-kb="open"] .app.shell-android {
-  padding-bottom: var(--ime, 0px);
+  height: calc(100dvh - var(--ime, 0px));
+  max-height: calc(100dvh - var(--ime, 0px));
 }
 html[data-kb="open"] .app.shell-android .rail { display: none; }
 .app.shell-android .stage { overflow: auto; }
@@ -3535,16 +3536,19 @@ html[data-kb="open"] .app.shell-android .rail { display: none; }
 .app.shell-android select {
   direction: ltr;
   text-align: left;
-  unicode-bidi: isolate;
+  unicode-bidi: normal;
   user-select: text;
   caret-color: #5ce1ff;
 }
 .app.shell-android .account {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 16px;
+  min-height: 0;
   padding: 4px 0 24px;
-  overflow: visible;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .app.shell-android .identity {
   grid-template-columns: 1fr;

@@ -10,6 +10,8 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
@@ -53,6 +55,13 @@ public class MainActivity extends AppCompatActivity {
     private int safeBottom;
     private int safeLeft;
     private int keyboard;
+    private int appliedTop = -1;
+    private int appliedRight = -1;
+    private int appliedBottom = -1;
+    private int appliedLeft = -1;
+    private int appliedKeyboard = -1;
+    private final Handler insetsHandler = new Handler(Looper.getMainLooper());
+    private final Runnable publishInsets = this::publishSafeArea;
     private boolean wideRequested;
     private volatile boolean studioPage;
 
@@ -245,6 +254,12 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         applyChrome();
+    }
+
+    @Override
+    protected void onDestroy() {
+        insetsHandler.removeCallbacks(publishInsets);
+        super.onDestroy();
     }
 
     private float textScale() {
@@ -548,15 +563,34 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void applySafeArea() {
-        if (web == null) return;
-        String typing = keyboard > 0 ? "open" : "closed";
+        insetsHandler.removeCallbacks(publishInsets);
+        insetsHandler.postDelayed(publishInsets, 80);
+    }
+
+    private void publishSafeArea() {
+        if (web == null || isDestroyed()) return;
+        int shown = keyboard > 80 ? keyboard : 0;
+        if (shown == appliedKeyboard && safeTop == appliedTop && safeRight == appliedRight && safeBottom == appliedBottom && safeLeft == appliedLeft) return;
+        appliedKeyboard = shown;
+        appliedTop = safeTop;
+        appliedRight = safeRight;
+        appliedBottom = safeBottom;
+        appliedLeft = safeLeft;
+        String typing = shown > 0 ? "open" : "closed";
         web.evaluateJavascript(
-            "document.documentElement.style.setProperty('--safe-top','" + safeTop + "px');"
-                + "document.documentElement.style.setProperty('--safe-right','" + safeRight + "px');"
-                + "document.documentElement.style.setProperty('--safe-bottom','" + safeBottom + "px');"
-                + "document.documentElement.style.setProperty('--safe-left','" + safeLeft + "px');"
-                + "document.documentElement.style.setProperty('--ime','" + keyboard + "px');"
-                + "document.documentElement.dataset.kb='" + typing + "';",
+            "(function(){"
+                + "var full=window.__orionFull||window.innerHeight;"
+                + "if(" + shown + "===0){full=window.innerHeight;window.__orionFull=full;}"
+                + "var lost=Math.max(0,full-window.innerHeight);"
+                + "var ime=Math.max(0," + shown + "-lost);"
+                + "var root=document.documentElement;"
+                + "root.style.setProperty('--safe-top','" + safeTop + "px');"
+                + "root.style.setProperty('--safe-right','" + safeRight + "px');"
+                + "root.style.setProperty('--safe-bottom','" + safeBottom + "px');"
+                + "root.style.setProperty('--safe-left','" + safeLeft + "px');"
+                + "root.style.setProperty('--ime',ime+'px');"
+                + "root.dataset.kb='" + typing + "';"
+                + "})();",
             null
         );
     }

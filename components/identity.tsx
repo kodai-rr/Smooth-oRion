@@ -174,15 +174,8 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
             spellCheck={false}
             enterKeyHint="done"
             onChange={(event) => {
-              const field = event.target;
-              const next = field.value;
-              const caret = field.selectionStart ?? next.length;
-              setDraft(next);
+              setDraft(event.target.value);
               setFault("");
-              requestAnimationFrame(() => {
-                if (document.activeElement !== field) return;
-                if ((field.selectionStart ?? 0) === 0 && caret > 0) field.setSelectionRange(caret, caret);
-              });
             }}
           />
         </div>
