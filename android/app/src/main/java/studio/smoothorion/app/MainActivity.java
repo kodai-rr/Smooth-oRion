@@ -2,8 +2,13 @@ package studio.smoothorion.app;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageInstaller;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
@@ -23,6 +28,7 @@ import android.webkit.WebViewClient;
 import androidx.activity.OnBackPressedCallback;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -34,7 +40,7 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.content.FileProvider;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -44,6 +50,7 @@ import androidx.webkit.WebViewAssetLoader;
 
 public class MainActivity extends AppCompatActivity {
     private static final String HOME = "https://appassets.androidplatform.net/assets/www/index.html";
+    private static final String INSTALL_STATUS = "studio.smoothorion.app.INSTALL_STATUS";
     private static final String BROWSER_AGENT = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
     private WebView web;
@@ -54,6 +61,36 @@ public class MainActivity extends AppCompatActivity {
     private int safeBottom;
     private int safeLeft;
     private File pendingInstall;
+
+    private final BroadcastReceiver installResult = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+            if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                Intent confirm = Build.VERSION.SDK_INT >= 33
+                    ? intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)
+                    : intent.getParcelableExtra(Intent.EXTRA_INTENT);
+                if (confirm == null) {
+                    reportUpdate(100, "The install confirmation did not open.", true, true);
+                    return;
+                }
+                confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    startActivity(confirm);
+                    reportUpdate(96, "Confirm the install to finish the update.", false, false);
+                } catch (ActivityNotFoundException error) {
+                    reportUpdate(100, "The installer did not open.", true, true);
+                }
+                return;
+            }
+            if (status == PackageInstaller.STATUS_SUCCESS) {
+                reportUpdate(100, "Update installed. Open Smooth Orion again if it does not restart.", false, true);
+                return;
+            }
+            String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+            reportUpdate(100, installFailure(status, message), true, true);
+        }
+    };
 
     private final androidx.activity.result.ActivityResultLauncher<Intent> pick = registerForActivityResult(
         new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
@@ -117,6 +154,7 @@ public class MainActivity extends AppCompatActivity {
             return WindowInsetsCompat.CONSUMED;
         });
         ViewCompat.requestApplyInsets(root);
+        ContextCompat.registerReceiver(this, installResult, new IntentFilter(INSTALL_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED);
 
         WebViewAssetLoader assets = new WebViewAssetLoader.Builder()
             .setDomain("appassets.androidplatform.net")
@@ -210,6 +248,16 @@ public class MainActivity extends AppCompatActivity {
                 getOnBackPressedDispatcher().onBackPressed();
             }
         });
+    }
+
+    @Override
+    protected void onDestroy() {
+        try {
+            unregisterReceiver(installResult);
+        } catch (IllegalArgumentException ignored) {
+            // The receiver was already removed.
+        }
+        super.onDestroy();
     }
 
     private float textScale() {
@@ -415,8 +463,8 @@ public class MainActivity extends AppCompatActivity {
                 connection.setInstanceFollowRedirects(false);
                 connection.setConnectTimeout(20000);
                 connection.setReadTimeout(120000);
-                connection.setRequestProperty("Accept", "application/vnd.android.package-archive");
-                connection.setRequestProperty("User-Agent", "SmoothOrion/1.0");
+                connection.setRequestProperty("Accept", "*/*");
+                connection.setRequestProperty("User-Agent", BROWSER_AGENT);
                 int status = connection.getResponseCode();
                 if (status >= 300 && status < 400 && connection.getHeaderField("Location") != null) {
                     URL next = new URL(target, connection.getHeaderField("Location"));
@@ -461,6 +509,10 @@ public class MainActivity extends AppCompatActivity {
                 }
                 connection.disconnect();
                 connection = null;
+                if (!apkFile(file)) {
+                    reportUpdate(100, "The download was not an installable package.", true, true);
+                    return;
+                }
                 pendingInstall = file;
                 if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
                     reportUpdate(92, "Allow Smooth Orion to install updates, then return here.", false, false);
@@ -482,16 +534,56 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private static boolean apkFile(File file) {
+        try (InputStream input = new FileInputStream(file)) {
+            return input.read() == 'P' && input.read() == 'K' && file.length() > 10_000;
+        } catch (Exception error) {
+            return false;
+        }
+    }
+
+    private static String installFailure(int status, String message) {
+        if (message != null && !message.trim().isEmpty()) return message;
+        if (status == PackageInstaller.STATUS_FAILURE_ABORTED) return "The install was cancelled.";
+        if (status == PackageInstaller.STATUS_FAILURE_BLOCKED) return "The phone blocked the install.";
+        if (status == PackageInstaller.STATUS_FAILURE_CONFLICT) return "This package conflicts with the installed app.";
+        if (status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE) return "This package is not compatible with the phone.";
+        if (status == PackageInstaller.STATUS_FAILURE_INVALID) return "The update package is not valid.";
+        if (status == PackageInstaller.STATUS_FAILURE_STORAGE) return "The phone does not have room for the update.";
+        return "The update did not install.";
+    }
+
     private void launchInstaller(File file) {
         try {
-            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".files", file);
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setDataAndType(uri, "application/vnd.android.package-archive");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(intent);
-            reportUpdate(100, "Confirm the install to finish the update.", false, true);
+            PackageInstaller installer = getPackageManager().getPackageInstaller();
+            PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            if (Build.VERSION.SDK_INT >= 26) params.setAppPackageName(getPackageName());
+            if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
+            int sessionId = installer.createSession(params);
+            PackageInstaller.Session session = installer.openSession(sessionId);
+            try {
+                try (OutputStream out = session.openWrite("base.apk", 0, file.length()); InputStream in = new FileInputStream(file)) {
+                    byte[] chunk = new byte[16384];
+                    int read;
+                    while ((read = in.read(chunk)) != -1) out.write(chunk, 0, read);
+                    session.fsync(out);
+                }
+                Intent callback = new Intent(INSTALL_STATUS);
+                callback.setPackage(getPackageName());
+                int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
+                PendingIntent pending = PendingIntent.getBroadcast(this, sessionId, callback, flags);
+                session.commit(pending.getIntentSender());
+                reportUpdate(94, "Opening the installer.", false, false);
+            } catch (Exception error) {
+                session.abandon();
+                throw error;
+            } finally {
+                session.close();
+            }
         } catch (Exception error) {
-            reportUpdate(100, "The installer did not open.", true, true);
+            String message = error.getMessage() == null ? "The installer did not open." : error.getMessage();
+            reportUpdate(100, message, true, true);
         }
     }
 

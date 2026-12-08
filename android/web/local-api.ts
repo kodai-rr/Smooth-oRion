@@ -12,8 +12,6 @@ import { UPDATE_REPO, UPDATE_REPO_SLUG } from "@/lib/update-source";
 
 const STORE = "smooth-orion-android-session";
 
-type UpdateEvent = { progress?: number; log?: string; error?: boolean; done?: boolean };
-
 type Bridge = {
   version?: () => string;
   openUrl?: (url: string) => void;
@@ -244,30 +242,19 @@ async function installUpdate(init?: RequestInit) {
   const url = /^v\d+\.\d+\.\d+$/.test(tag)
     ? `${UPDATE_REPO}/releases/download/${tag}/Smooth-Orion-android-${version}.apk`
     : "";
+  if (!url) return json({ error: "That release has no Android package." }, 400);
   const begin = bridge().beginInstall;
-  if (!url || !begin) {
-    if (url) bridge().openUrl?.(url);
-    const lines = [
-      { progress: 40, log: url ? `Opening the Android install for ${tag}` : "That release has no Android package." },
-      { progress: 100, log: url ? "Install the downloaded app to finish the update." : "Check the release page and try again.", done: true, error: !url },
-    ];
-    return new Response(lines.map((line) => `${JSON.stringify(line)}\n`).join(""), {
-      headers: { "Content-Type": "application/x-ndjson", "X-Update-Repo": UPDATE_REPO_SLUG },
-    });
+  if (!begin) {
+    bridge().openUrl?.(url);
+    return json({ error: "This install cannot apply updates itself. The package download was opened instead." }, 400);
   }
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream({
-    start(controller) {
-      const send = (event: UpdateEvent) => {
-        controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
-        if (event.done || event.error) controller.close();
-      };
-      (window as Window & { smoothOrionUpdate?: (event: UpdateEvent) => void }).smoothOrionUpdate = send;
-      send({ progress: 8, log: `Downloading ${tag}` });
-      begin(url);
-    },
-  });
-  return new Response(stream, { headers: { "Content-Type": "application/x-ndjson", "X-Update-Repo": UPDATE_REPO_SLUG } });
+  try {
+    begin(url);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The update did not apply.";
+    return json({ error: message }, 500);
+  }
+  return json({ started: true, log: `Downloading ${tag}` });
 }
 
 async function grok(data: SessionData, init?: RequestInit) {

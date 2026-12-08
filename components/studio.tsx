@@ -476,6 +476,20 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
     }
   }
 
+  function openExternal(url: string) {
+    const open = (window as Window & { SmoothOrion?: { openUrl?: (value: string) => void } }).SmoothOrion?.openUrl;
+    if (shell === "android" && open) {
+      open(url);
+      return;
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+
+  function openAndroidPackage(tag: string) {
+    const versionName = tag.replace(/^v/, "");
+    openExternal(`https://github.com/kodai-rr/Smooth-oRion/releases/download/${tag}/Smooth-Orion-android-${versionName}.apk`);
+  }
+
   async function applyStudioUpdate() {
     const release = updateInfo?.latest;
     if (!release || applying) return;
@@ -486,9 +500,71 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
     pushLog(`Installing ${release.tag}`);
     window.sessionStorage.setItem(INSTALL_KEY, release.tag);
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), shell === "android" ? 180_000 : 90_000);
-    let finished = false;
+    let timer: number | undefined;
+    const bridgeWindow = window as Window & { smoothOrionUpdate?: (event: { progress?: number; log?: string; error?: boolean; done?: boolean }) => void };
     try {
+      if (shell === "android") {
+        const outcome = await new Promise<"done" | "failed" | "timeout">((resolve) => {
+          let closed = false;
+          const close = (value: "done" | "failed" | "timeout") => {
+            if (closed) return;
+            closed = true;
+            window.clearTimeout(timer);
+            resolve(value);
+          };
+          const arm = (wait: number) => {
+            window.clearTimeout(timer);
+            timer = window.setTimeout(() => close("timeout"), wait);
+          };
+          arm(180_000);
+          bridgeWindow.smoothOrionUpdate = (event) => {
+            if (typeof event.progress === "number") setUpdateProgress(Math.max(0, Math.min(100, event.progress)));
+            if (event.log) pushLog(event.log, event.error ? "bad" : event.done ? "good" : "info");
+            if (event.error) {
+              setInstallPhase("failed");
+              close("failed");
+              return;
+            }
+            if (event.done) {
+              setInstallPhase("done");
+              setUpdateInfo((current) => current ? { ...current, current: release.tag, updateAvailable: false, latest: null } : current);
+              close("done");
+              return;
+            }
+            arm((event.progress ?? 0) >= 90 ? 600_000 : 180_000);
+          };
+          void (async () => {
+            try {
+              const response = await fetch("/api/update", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ tag: release.tag }),
+              });
+              const body = await response.json().catch(() => null) as { started?: boolean; error?: string; log?: string } | null;
+              if (closed) return;
+              if (!response.ok || !body?.started) {
+                pushLog(body?.error || `The update did not apply (${response.status}).`, "bad");
+                setInstallPhase("failed");
+                close("failed");
+                return;
+              }
+              if (body.log) pushLog(body.log);
+            } catch (error) {
+              if (closed) return;
+              const message = error instanceof Error && error.message ? error.message : "The update did not apply.";
+              pushLog(message, "bad");
+              setInstallPhase("failed");
+              close("failed");
+            }
+          })();
+        });
+        if (outcome === "timeout") {
+          setInstallPhase("failed");
+          pushLog("The install took too long and was stopped.", "bad");
+        }
+        return;
+      }
+      timer = window.setTimeout(() => controller.abort(), 90_000);
       const response = await fetch("/api/update", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -499,6 +575,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
       if (!response.ok || !reader) throw new Error(`The update did not apply (${response.status}).`);
       const decoder = new TextDecoder();
       let pending = "";
+      let finished = false;
       while (true) {
         const step = await reader.read();
         if (step.done) break;
@@ -528,9 +605,11 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
     } catch (error) {
       setInstallPhase("failed");
       const aborted = error instanceof Error && error.name === "AbortError";
-      pushLog(aborted ? "The install took too long and was stopped." : "The update did not apply.", "bad");
+      const message = error instanceof Error && error.message ? error.message : "The update did not apply.";
+      pushLog(aborted ? "The install took too long and was stopped." : message, "bad");
     } finally {
       window.clearTimeout(timer);
+      delete bridgeWindow.smoothOrionUpdate;
       window.sessionStorage.removeItem(INSTALL_KEY);
       setApplying(false);
     }
@@ -909,9 +988,14 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
                     {applying ? "Installing" : installPhase === "failed" ? `Try ${updateInfo.latest.tag} again` : `Install ${updateInfo.latest.tag}`}
                   </button>
                 ) : null}
+                {shell === "android" && updateInfo?.updateAvailable && updateInfo.latest ? (
+                  <button className="secondary" type="button" onClick={() => openAndroidPackage(updateInfo.latest?.tag || "")}>
+                    Download package
+                  </button>
+                ) : null}
               </div>
               {updateInfo?.latest?.url ? (
-                <a href={updateInfo.latest.url} target="_blank" rel="noreferrer">
+                <a href={updateInfo.latest.url} target="_blank" rel="noreferrer" onClick={(event) => { if (shell === "android") { event.preventDefault(); openExternal(updateInfo.latest?.url || ""); } }}>
                   View the release
                   <ExternalLink size={14} strokeWidth={1.75} />
                 </a>
@@ -931,7 +1015,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
                 <ul className="release-list">
                   {(updateInfo?.releases || []).map((item) => (
                     <li key={item.tag}>
-                      <a href={item.url} target="_blank" rel="noreferrer">{item.name || item.tag}</a>
+                      <a href={item.url} target="_blank" rel="noreferrer" onClick={(event) => { if (shell === "android") { event.preventDefault(); openExternal(item.url); } }}>{item.name || item.tag}</a>
                       <span>{item.tag}{releaseWhen(item.publishedAt) ? ` · ${releaseWhen(item.publishedAt)}` : ""}</span>
                     </li>
                   ))}
