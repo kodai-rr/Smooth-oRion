@@ -1,16 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import { KeyRound, Link2, LogOut, Plus, Radio, Search, Send, Sparkles, Unlink, UserRound, Users } from "lucide-react";
+import { Bell, BellOff, Image, KeyRound, Link2, LogOut, Plus, Radio, Search, Send, Smile, Sparkles, Sticker, Unlink, UserRound, Users, Video, X } from "lucide-react";
 import { isStationRef, stationById } from "@/lib/broadcast";
-import { GIF_BYTES, gifEdge, isReaction, reactionGif, reactionText } from "@/lib/reaction";
+import type { Headline } from "@/lib/news";
+import { filePlays, inspectRoomFile, type RoomFileKind } from "@/lib/room-media";
+import { GIF_BYTES, gifEdge, isReaction, REACTION_GIFS, reactionGif, reactionText } from "@/lib/reaction";
 import { browserAddressKey, sealAddresses } from "@/lib/pqc-address";
 import { openChannel, openNote, sealNote, type RoomChannel, type SealedMessage } from "@/lib/room-seal";
 import { acceptBlock, activeHolder, classifyBlock, connectedPeerHas, keptHandle, loadChain, relinquishLostName, setLiveNames, type NameBlock } from "@/lib/name-chain";
 import { addProbe, type Posture } from "@/lib/posture";
 import { assignLinkGuest, burnGuest, clearLinkGuest, ensureSmon, linkGuestName, replaceLinkGuest, smonHandle } from "@/lib/smon";
 
-type Line = { id: string; peerId: string; name: string; text: string; self: boolean; at: number };
+type Quote = { id: string; name: string; text: string };
+type Line = { id: string; peerId: string; name: string; text: string; self: boolean; at: number; quote?: Quote };
+const REACTS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
 function clockLabel(at: number) {
   return new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -28,6 +32,7 @@ const PUBLIC_ROOM = "lobby";
 const PUBLIC_PASS = "smooth-orion-public";
 const STREAM_PASS = "smooth-orion-stream";
 const STAND_IN_KEY = "smooth-orion-standin";
+const ROOM_NOTIFY = "smooth-orion-room-notify";
 const REPLY_COLOR_KEY = "smooth-orion-reply-color";
 const REPLY_BLUE = "#3b82f6";
 
@@ -59,6 +64,36 @@ function rememberLink(link: string, choice: "kept" | "guest") {
 
 function showText(text: string) {
   return text.replace(/orionpqc1\.[A-Za-z0-9_-]+/g, "Sealed address");
+}
+
+const ROOM_EMOJIS = ["😭", "😍", "🤣", "👍", "🎉", "🙏", "😎", "🤝", "✨", "🥳", "🙌", "💖", "⭐", "🚀", "👋", "😅"];
+
+function newsPost(text: string) {
+  try {
+    const parsed = JSON.parse(text) as { id?: unknown; title?: unknown; url?: unknown; source?: unknown };
+    if (typeof parsed.title !== "string" || typeof parsed.url !== "string" || !parsed.url.startsWith("https://")) return null;
+    return {
+      id: typeof parsed.id === "string" ? parsed.id : parsed.url,
+      title: parsed.title,
+      url: parsed.url,
+      source: typeof parsed.source === "string" ? parsed.source : "News",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function excerpt(text: string) {
+  if (newsPost(text)) return "Breaking news";
+  if (reactionGif(text)) return "Sticker";
+  if (filePost(text)) return "Attachment";
+  return showText(text).slice(0, 80);
+}
+
+function filePost(text: string) {
+  const match = text.match(/^file:([a-f0-9]{16}):(picture|sticker|gif|video)$/);
+  if (!match) return null;
+  return { id: match[1], kind: match[2] as RoomFileKind };
 }
 
 const ROOM_RECOVERY = "orionroom1.";
@@ -154,7 +189,25 @@ export default function Room({
   const [grants, setGrants] = useState<Record<string, "steward" | "member">>({});
   const [shareActivity, setShareActivity] = useState(false);
   const [draft, setDraft] = useState("");
+  const [quoting, setQuoting] = useState<Quote | null>(null);
+  const [reactions, setReactions] = useState<Record<string, Record<string, string[]>>>({});
+  const [typers, setTypers] = useState({ public: "", private: "" });
+  const [seenIds, setSeenIds] = useState<Record<string, true>>({});
+  const [unread, setUnread] = useState({ public: 0, private: 0 });
+  const [reactOpen, setReactOpen] = useState<string | null>(null);
+  const pressTimer = useRef(0);
+  const [roomTray, setRoomTray] = useState<null | "emoji" | "sticker">(null);
+  const [roomFiles, setRoomFiles] = useState<Record<string, { url: string; mime: string }>>({});
+  const [rejectedFiles, setRejectedFiles] = useState<Record<string, true>>({});
+  const [stagedFile, setStagedFile] = useState<{ kind: RoomFileKind; bytes: Uint8Array; mime: string; preview: string } | null>(null);
+  const [stagedSticker, setStagedSticker] = useState("");
   const [fault, setFault] = useState("");
+  const [roomNotify, setRoomNotify] = useState(false);
+  const [standInNote, setStandInNote] = useState(true);
+  const roomNotifyRef = useRef(false);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const pingRoomRef = useRef<(which: "public" | "private" | "invite", body: string) => void>(() => {});
   const [keyNote, setKeyNote] = useState("");
   const [roomRecovery, setRoomRecovery] = useState("");
   const [joinKey, setJoinKey] = useState("");
@@ -180,6 +233,19 @@ export default function Room({
   const standInReplyRef = useRef<(which: "public" | "private", line: Line) => void>(() => {});
   blockedRef.current = blocked;
   const publicSend = useRef<((payload: SealedMessage, peerId?: string) => Promise<void>) | null>(null);
+  const publicMediaSend = useRef<((part: { id: string; i: number; n: number; b64: string; kind: RoomFileKind; mime: string }) => Promise<void>) | null>(null);
+  const privateMediaSend = useRef<((part: { id: string; i: number; n: number; b64: string; kind: RoomFileKind; mime: string }) => Promise<void>) | null>(null);
+  const roomFileUrls = useRef<Record<string, { url: string; mime: string }>>({});
+  const mediaParts = useRef<Record<string, { bits: string[]; n: number; kind: RoomFileKind; mime: string }>>({});
+  const seenNews = useRef(new Set<string>());
+  const filePicker = useRef<HTMLInputElement>(null);
+  const pickKindRef = useRef<RoomFileKind>("picture");
+  const takeMediaRef = useRef<(part: { id: string; i: number; n: number; b64: string; kind: RoomFileKind; mime: string }) => void>(() => {});
+  const signalRef = useRef<(which: "public" | "private", name: string, text: string) => void>(() => {});
+  const signalSendRef = useRef<(which: "public" | "private", text: string) => void>(() => {});
+  const lastType = useRef(0);
+  const lastSeenSent = useRef("");
+  const typeTimers = useRef<{ public: number; private: number }>({ public: 0, private: 0 });
   const streamSend = useRef<((payload: SealedMessage) => Promise<void>) | null>(null);
   const streamGifSend = useRef<((payload: { id: string; i: number; n: number; b64: string }) => Promise<void>) | null>(null);
   const streamKey = useRef<RoomChannel | null>(null);
@@ -278,6 +344,13 @@ export default function Room({
     onAirRef.current?.(publicReady || privateReady);
     onRoomsRef.current?.({ public: publicReady, private: privateReady });
   }, [publicReady, privateReady]);
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem(ROOM_NOTIFY) === "on";
+    const on = saved && typeof Notification !== "undefined" && Notification.permission === "granted";
+    roomNotifyRef.current = on;
+    setRoomNotify(on);
+  }, []);
 
   useEffect(() => {
     onLiveChatRef.current?.({
@@ -389,6 +462,11 @@ export default function Room({
       }
       const chat = room.makeAction<SealedMessage>("chat");
       publicSend.current = (payload, peerId) => chat.send(payload, peerId ? { target: peerId } : undefined);
+      const media = room.makeAction<{ id: string; i: number; n: number; b64: string; kind: RoomFileKind; mime: string }>("media");
+      publicMediaSend.current = (part) => media.send(part);
+      media.onMessage = (part) => {
+        if (part) takeMediaRef.current(part);
+      };
       const names = room.makeAction<NameBlock>("names");
       const acks = room.makeAction<{ id: string }>("nameack");
       const takenNote = room.makeAction<{ name: string }>("nametaken");
@@ -496,17 +574,40 @@ export default function Room({
               return;
             }
             setIncoming({ peerId: context.peerId, from: handle, room: message.room, pass: message.pass });
+            pingRoomRef.current("invite", `${handle} invited you to a private lobby`);
             return;
           }
           if (message.kind === "station") {
             if (handle !== smonHandle(nameRef.current)) onStationRef.current?.(message.text, handle);
             return;
           }
+          if (message.kind === "news") {
+            const post = newsPost(message.text);
+            if (!post) return;
+            seenNews.current.add(post.id);
+            rememberLine("public", { id: post.id, peerId: context.peerId, name: "newswire", text: message.text, self: false, at: message.at });
+            pingRoomRef.current("public", `Breaking: ${post.title}`);
+            return;
+          }
+          if (message.kind === "signal") {
+            signalRef.current("public", handle, message.text);
+            return;
+          }
           if (message.kind !== "chat") return;
-          const line: Line = { id: crypto.randomUUID(), peerId: context.peerId, name: handle, text: showText(message.text), self: false, at: Date.now() };
+          const line: Line = {
+            id: crypto.randomUUID(),
+            peerId: context.peerId,
+            name: handle,
+            text: showText(message.text),
+            self: false,
+            at: Date.now(),
+            quote: message.reply && message.replyText ? { id: message.reply, name: message.replyText.split(":")[0] || handle, text: message.replyText } : undefined,
+          };
           const next = [...publicLinesRef.current.slice(-80), line];
           publicLinesRef.current = next;
           setPublicLines(next);
+          if (tabRef.current !== "public") setUnread((current) => ({ ...current, public: current.public + 1 }));
+          pingRoomRef.current("public", `${line.name}: ${filePost(line.text) ? "Sent a file" : line.text}`);
           standInReplyRef.current("public", line);
         });
       };
@@ -544,6 +645,7 @@ export default function Room({
       cancelled = true;
       for (const timer of resend) window.clearTimeout(timer);
       publicSend.current = null;
+      publicMediaSend.current = null;
       namesSend.current = null;
       publicKey.current = null;
       peopleRef.current = [];
@@ -752,6 +854,11 @@ export default function Room({
       }
       const chat = room.makeAction<SealedMessage>("chat");
       privateSend.current = (payload) => chat.send(payload);
+      const media = room.makeAction<{ id: string; i: number; n: number; b64: string; kind: RoomFileKind; mime: string }>("media");
+      privateMediaSend.current = (part) => media.send(part);
+      media.onMessage = (part) => {
+        if (part) takeMediaRef.current(part);
+      };
       const hello = await sealNote({ name: smonHandle(nameRef.current), text: "", at: Date.now(), kind: "hello" }, channel.key);
       if (!cancelled) await chat.send(hello);
       chat.onMessage = (data, context) => {
@@ -796,11 +903,25 @@ export default function Room({
             if (handle !== smonHandle(nameRef.current)) onStationRef.current?.(message.text, handle);
             return;
           }
+          if (message.kind === "signal") {
+            signalRef.current("private", handle, message.text);
+            return;
+          }
           if (message.kind !== "chat") return;
-          const line: Line = { id: crypto.randomUUID(), peerId: context.peerId, name: handle, text: showText(message.text), self: false, at: Date.now() };
+          const line: Line = {
+            id: crypto.randomUUID(),
+            peerId: context.peerId,
+            name: handle,
+            text: showText(message.text),
+            self: false,
+            at: Date.now(),
+            quote: message.reply && message.replyText ? { id: message.reply, name: message.replyText.split(":")[0] || handle, text: message.replyText } : undefined,
+          };
           const next = [...privateLinesRef.current.slice(-80), line];
           privateLinesRef.current = next;
           setPrivateLines(next);
+          if (tabRef.current !== "private") setUnread((current) => ({ ...current, private: current.private + 1 }));
+          pingRoomRef.current("private", `${line.name}: ${line.text}`);
           standInReplyRef.current("private", line);
         });
       };
@@ -823,6 +944,7 @@ export default function Room({
     return () => {
       cancelled = true;
       privateSend.current = null;
+      privateMediaSend.current = null;
       privateKey.current = null;
       setPrivateReady(false);
       setPrivatePeers(0);
@@ -871,36 +993,104 @@ export default function Room({
   }, [privateReady, privateRole, grants]);
 
   function rememberLine(which: "public" | "private", line: Line) {
+    const current = which === "public" ? publicLinesRef.current : privateLinesRef.current;
+    if (current.some((item) => item.id === line.id)) return;
+    const next = [...current.slice(-80), line];
     if (which === "public") {
-      const next = [...publicLinesRef.current.slice(-80), line];
       publicLinesRef.current = next;
       setPublicLines(next);
       return;
     }
-    const next = [...privateLinesRef.current.slice(-80), line];
     privateLinesRef.current = next;
     setPrivateLines(next);
   }
 
-  async function deliver(which: "public" | "private", text: string) {
+  async function deliver(which: "public" | "private", text: string, quote?: Quote | null) {
     const clean = text.replace(/\s+/g, " ").trim().slice(0, 500);
     const channel = which === "public" ? publicKey.current : privateKey.current;
     const send = which === "public" ? publicSend.current : privateSend.current;
     if (!clean || !channel || !send) return false;
     const hidden = sealAddresses(clean, browserAddressKey().publicKey);
-    const sealed = await sealNote({ name: smonHandle(nameRef.current), text: hidden, at: Date.now(), kind: "chat" }, channel.key);
-    rememberLine(which, { id: crypto.randomUUID(), peerId: "self", name: smonHandle(nameRef.current), text: clean, self: true, at: Date.now() });
+    const sealed = await sealNote({
+      name: smonHandle(nameRef.current),
+      text: hidden,
+      at: Date.now(),
+      kind: "chat",
+      reply: quote?.id,
+      replyText: quote ? `${quote.name}: ${quote.text}`.slice(0, 140) : "",
+    }, channel.key);
+    rememberLine(which, { id: crypto.randomUUID(), peerId: "self", name: smonHandle(nameRef.current), text: clean, self: true, at: Date.now(), quote: quote || undefined });
     await send(sealed);
     return true;
   }
+
+  async function sendSignal(which: "public" | "private", text: string) {
+    const channel = which === "public" ? publicKey.current : privateKey.current;
+    const send = which === "public" ? publicSend.current : privateSend.current;
+    if (!channel || !send) return;
+    const sealed = await sealNote({ name: smonHandle(nameRef.current) || ensureSmon(), text, at: Date.now(), kind: "signal" }, channel.key);
+    await send(sealed);
+  }
+
+  signalSendRef.current = sendSignal;
+  signalRef.current = (which, name, text) => {
+    if (text === "typing") {
+      setTypers((current) => ({ ...current, [which]: name }));
+      window.clearTimeout(typeTimers.current[which]);
+      typeTimers.current[which] = window.setTimeout(() => {
+        setTypers((current) => current[which] === name ? { ...current, [which]: "" } : current);
+      }, 2800);
+      return;
+    }
+    const seen = text.match(/^seen:([0-9a-f-]{8,80})$/i);
+    if (seen) {
+      setSeenIds((current) => ({ ...current, [seen[1]]: true }));
+      return;
+    }
+    const react = text.match(/^react:([0-9a-f-]{8,80}):(.+)$/);
+    if (!react || !REACTS.includes(react[2])) return;
+    const lineId = react[1];
+    const emoji = react[2];
+    setReactions((current) => {
+      const bucket = { ...(current[lineId] || {}) };
+      const already = (bucket[emoji] || []).includes(name);
+      for (const key of Object.keys(bucket)) bucket[key] = (bucket[key] || []).filter((person) => person !== name);
+      if (!already) bucket[emoji] = [...(bucket[emoji] || []), name];
+      return { ...current, [lineId]: bucket };
+    });
+  };
+
+  useEffect(() => {
+    if (!draft.trim()) return;
+    const which = tabRef.current;
+    const ready = which === "public" ? publicReady : privateReady;
+    if (!ready || Date.now() - lastType.current < 2000) return;
+    lastType.current = Date.now();
+    signalSendRef.current(which, "typing");
+  }, [draft, publicReady, privateReady]);
+
+  useEffect(() => {
+    const slot = document.querySelector(".room-slot");
+    if (slot instanceof HTMLElement && slot.hidden) return;
+    setUnread((current) => current[tab] === 0 ? current : { ...current, [tab]: 0 });
+    const list = tab === "public" ? publicLines : privateLines;
+    const lastOther = [...list].reverse().find((line) => !line.self);
+    const channel = tab === "public" ? publicKey.current : privateKey.current;
+    if (!channel || !lastOther || lastSeenSent.current === `${tab}:${lastOther.id}`) return;
+    lastSeenSent.current = `${tab}:${lastOther.id}`;
+    signalSendRef.current(tab, `seen:${lastOther.id}`);
+  }, [tab, publicLines, privateLines]);
 
   async function sendPublic() {
     const text = draft.replace(/\s+/g, " ").trim().slice(0, 500);
     if (!text) return;
     standInStreak.current = 0;
     standInHold.current = false;
-    const sent = await deliver("public", text);
-    if (sent) setDraft("");
+    const sent = await deliver("public", text, quoting);
+    if (sent) {
+      setDraft("");
+      setQuoting(null);
+    }
   }
 
   async function sendPrivate() {
@@ -908,9 +1098,134 @@ export default function Room({
     if (!text) return;
     standInStreak.current = 0;
     standInHold.current = false;
-    const sent = await deliver("private", text);
-    if (sent) setDraft("");
+    const sent = await deliver("private", text, quoting);
+    if (sent) {
+      setDraft("");
+      setQuoting(null);
+    }
   }
+
+  takeMediaRef.current = (part) => {
+    if (!part || !/^[a-f0-9]{16}$/.test(part.id) || !Number.isInteger(part.i) || !Number.isInteger(part.n)) return;
+    if (part.n < 1 || part.n > 400 || part.i < 0 || part.i >= part.n || typeof part.b64 !== "string" || part.b64.length > 12000) return;
+    if (part.kind !== "picture" && part.kind !== "sticker" && part.kind !== "gif" && part.kind !== "video") return;
+    const bucket = mediaParts.current[part.id] || { bits: Array.from({ length: part.n }, () => ""), n: part.n, kind: part.kind, mime: part.mime };
+    if (bucket.n !== part.n || bucket.kind !== part.kind) return;
+    bucket.bits[part.i] = part.b64;
+    mediaParts.current[part.id] = bucket;
+    if (bucket.bits.some((bit) => !bit)) return;
+    delete mediaParts.current[part.id];
+    let binary = "";
+    try {
+      binary = bucket.bits.map((bit) => atob(bit)).join("");
+    } catch {
+      setRejectedFiles((current) => ({ ...current, [part.id]: true }));
+      setFault("Corrupt file rejected.");
+      return;
+    }
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    const check = inspectRoomFile(bytes, bucket.kind);
+    if (!check.ok) {
+      setRejectedFiles((current) => ({ ...current, [part.id]: true }));
+      setFault(check.reason === "Corrupt file rejected." ? check.reason : "Corrupt file rejected.");
+      return;
+    }
+    void filePlays(bytes, check.mime).then((ok) => {
+      if (!ok) {
+        setRejectedFiles((current) => ({ ...current, [part.id]: true }));
+        setFault("Corrupt file rejected.");
+        return;
+      }
+      const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      const url = URL.createObjectURL(new Blob([body], { type: check.mime }));
+      const next = { ...roomFileUrls.current, [part.id]: { url, mime: check.mime } };
+      roomFileUrls.current = next;
+      setRoomFiles(next);
+    });
+  };
+
+  async function sendRoomFile(which: "public" | "private", kind: RoomFileKind, bytes: Uint8Array) {
+    const check = inspectRoomFile(bytes, kind);
+    if (!check.ok) {
+      setFault(check.reason);
+      return false;
+    }
+    if (!(await filePlays(bytes, check.mime))) {
+      setFault("Corrupt file rejected.");
+      return false;
+    }
+    const send = which === "public" ? publicMediaSend.current : privateMediaSend.current;
+    if (!send) return false;
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    const url = URL.createObjectURL(new Blob([body], { type: check.mime }));
+    const next = { ...roomFileUrls.current, [id]: { url, mime: check.mime } };
+    roomFileUrls.current = next;
+    setRoomFiles(next);
+    const slice = 9000;
+    const count = Math.ceil(bytes.length / slice);
+    for (let index = 0; index < count; index += 1) {
+      const part = bytes.subarray(index * slice, Math.min(bytes.length, (index + 1) * slice));
+      let binary = "";
+      for (const byte of part) binary += String.fromCharCode(byte);
+      await send({ id, i: index, n: count, b64: btoa(binary), kind, mime: check.mime });
+    }
+    return deliver(which, `file:${id}:${kind}`);
+  }
+
+  async function stageRoomFile(kind: RoomFileKind, file: File) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const check = inspectRoomFile(bytes, kind);
+    if (!check.ok || !(await filePlays(bytes, check.mime))) {
+      setFault("Corrupt file rejected.");
+      setStagedFile(null);
+      return;
+    }
+    if (stagedFile?.preview) URL.revokeObjectURL(stagedFile.preview);
+    const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    setStagedFile({ kind, bytes, mime: check.mime, preview: URL.createObjectURL(new Blob([body], { type: check.mime })) });
+    setStagedSticker("");
+    setFault("");
+  }
+
+  useEffect(() => {
+    if (!publicReady) return;
+    let stopped = false;
+    const pull = async () => {
+      const response = await fetch("/api/news");
+      const body = response.ok ? await response.json().catch(() => null) : null;
+      const headlines = Array.isArray(body?.headlines) ? body.headlines as Headline[] : [];
+      const now = Date.now();
+      for (const item of headlines) {
+        if (!item || typeof item.id !== "string" || typeof item.title !== "string" || typeof item.url !== "string") continue;
+        if (item.at < now - 3 * 60_000) {
+          seenNews.current.add(item.id);
+          continue;
+        }
+        if (item.at > now + 120_000 || seenNews.current.has(item.id)) continue;
+        await new Promise((resolve) => window.setTimeout(resolve, Math.floor(Math.random() * 2000)));
+        if (stopped || seenNews.current.has(item.id) || publicLinesRef.current.some((line) => line.id === item.id)) {
+          seenNews.current.add(item.id);
+          continue;
+        }
+        const channel = publicKey.current;
+        const send = publicSend.current;
+        if (!channel || !send) continue;
+        seenNews.current.add(item.id);
+        const text = JSON.stringify({ id: item.id, title: item.title, url: item.url, source: item.source || "BBC News" }).slice(0, 800);
+        const sealed = await sealNote({ name: "newswire", text, at: item.at, kind: "news" }, channel.key);
+        rememberLine("public", { id: item.id, peerId: "wire", name: "newswire", text, self: false, at: item.at });
+        await send(sealed);
+      }
+    };
+    void pull();
+    const timer = window.setInterval(() => void pull(), 45000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [publicReady]);
 
   function toggleStandIn() {
     if (!standInRef.current && !modelReady) {
@@ -922,8 +1237,44 @@ export default function Room({
     standInHold.current = false;
     standInStreak.current = 0;
     setStandIn(next);
+    if (next) setStandInNote(true);
     setFault("");
     window.localStorage.setItem(STAND_IN_KEY, next ? "1" : "0");
+  }
+
+  pingRoomRef.current = (which, body) => {
+    if (!roomNotifyRef.current) return;
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    const slot = document.querySelector(".room-slot");
+    const slotHidden = slot instanceof HTMLElement && slot.hidden;
+    const otherRoom = which !== "invite" && tabRef.current !== which;
+    if (!document.hidden && !slotHidden && !otherRoom) return;
+    const title = which === "private" ? "Private room" : which === "public" ? "Public room" : "Room invite";
+    const note = new Notification(title, { body: body.slice(0, 180), tag: "smooth-orion-room" });
+    note.onclick = () => {
+      window.focus();
+      note.close();
+    };
+  };
+
+  function toggleRoomNotify() {
+    if (roomNotifyRef.current) {
+      roomNotifyRef.current = false;
+      setRoomNotify(false);
+      window.localStorage.setItem(ROOM_NOTIFY, "off");
+      return;
+    }
+    if (typeof Notification === "undefined") {
+      setFault("This browser does not support room notifications.");
+      return;
+    }
+    void Notification.requestPermission().then((result) => {
+      const on = result === "granted";
+      roomNotifyRef.current = on;
+      setRoomNotify(on);
+      window.localStorage.setItem(ROOM_NOTIFY, on ? "on" : "off");
+      setFault(on ? "" : "Room notifications stay off until the browser allows them.");
+    });
   }
 
   function chooseReplyColor(value: string) {
@@ -934,6 +1285,7 @@ export default function Room({
 
   async function replyForUser(which: "public" | "private", line: Line) {
     if (!standInRef.current || standInHold.current || line.self) return;
+    if (reactionGif(line.text) || filePost(line.text) || newsPost(line.text)) return;
     const me = smonHandle(nameRef.current);
     if (!me || line.name === me || !line.text.trim()) return;
     if (standInBusy.current) {
@@ -1373,6 +1725,8 @@ export default function Room({
   const privatePreview = privateLines.at(-1);
   const sendLabel = tab === "private" && !privateOn && recoveryMode && joinKey.trim().startsWith(ROOM_RECOVERY) ? "Restore room" : "Send";
   const postureTitle = posture === "safe" ? "Network safe" : posture === "probing" ? "Network being probed" : "Network compromised";
+  const lastSelfId = [...lines].reverse().find((line) => line.self)?.id || "";
+  const typingName = typers[tab];
 
   return (
     <section className="talk room">
@@ -1405,6 +1759,7 @@ export default function Room({
             <strong>Public</strong>
             <em>{publicPreview ? publicPreview.text : publicOn ? presence : "Disconnected"}</em>
           </span>
+          {unread.public > 0 && tab !== "public" ? <i className="chat-unread">{unread.public > 9 ? "9+" : unread.public}</i> : null}
           {publicPreview ? <time>{clockLabel(publicPreview.at)}</time> : null}
         </button>
         <button
@@ -1419,6 +1774,7 @@ export default function Room({
             <strong>{privateOn && roomName ? roomName : "Private"}</strong>
             <em>{privatePreview ? privatePreview.text : privateOn ? "Open" : "Closed"}</em>
           </span>
+          {unread.private > 0 && tab !== "private" ? <i className="chat-unread">{unread.private > 9 ? "9+" : unread.private}</i> : null}
           {privatePreview ? <time>{clockLabel(privatePreview.at)}</time> : null}
         </button>
       </aside>
@@ -1476,6 +1832,16 @@ export default function Room({
                 <KeyRound size={18} strokeWidth={1.75} />
               </button>
             ) : null}
+            <button
+              type="button"
+              title={roomNotify ? "Room notifications on" : "Enable room notifications"}
+              aria-label={roomNotify ? "Turn off room notifications" : "Enable room notifications"}
+              aria-pressed={roomNotify}
+              data-active={roomNotify}
+              onClick={toggleRoomNotify}
+            >
+              {roomNotify ? <Bell size={18} strokeWidth={1.75} /> : <BellOff size={18} strokeWidth={1.75} />}
+            </button>
             <button type="button" title="People" aria-label="People" aria-pressed={peopleOpen} data-active={peopleOpen} onClick={() => { setPeopleOpen((open) => !open); setAccountOpen(false); }}>
               <Users size={18} strokeWidth={1.75} />
             </button>
@@ -1494,6 +1860,9 @@ export default function Room({
             <span>You are on a new link. {nameCheck} might be taken. Verify it before using it here.</span>
             <button type="button" onClick={verifyKeptName}>Verify</button>
             <button type="button" className="quiet" onClick={declineKeptName}>Use a guest name</button>
+            <button type="button" className="banner-x" aria-label="Close alert" onClick={declineKeptName}>
+              <X size={16} strokeWidth={1.75} />
+            </button>
           </div>
         ) : null}
         {incoming ? (
@@ -1509,10 +1878,27 @@ export default function Room({
             >
               Join
             </button>
+            <button type="button" className="banner-x" aria-label="Close alert" onClick={() => setIncoming(null)}>
+              <X size={16} strokeWidth={1.75} />
+            </button>
           </div>
         ) : null}
-        {standIn ? <p className="chat-banner" role="status">You've activated auto reply.</p> : null}
-        {fault ? <p className="chat-fault">{fault}</p> : null}
+        {standIn && standInNote ? (
+          <div className="chat-banner" role="status">
+            <span>You've activated auto reply.</span>
+            <button type="button" className="banner-x" aria-label="Close alert" onClick={() => setStandInNote(false)}>
+              <X size={16} strokeWidth={1.75} />
+            </button>
+          </div>
+        ) : null}
+        {fault ? (
+          <div className="chat-fault" role="status">
+            <span>{fault}</span>
+            <button type="button" aria-label="Close alert" onClick={() => setFault("")}>
+              <X size={16} strokeWidth={1.75} />
+            </button>
+          </div>
+        ) : null}
         {recoveryMode && roomRecovery ? (
           <section className="restore-flow" aria-label="Recovery key">
             <label>
@@ -1554,8 +1940,97 @@ export default function Room({
                     ) : (
                       <span className="msg-name">{line.name}</span>
                     )}
-                    <p>{line.text}</p>
-                    <time>{clockLabel(line.at)}</time>
+                    {line.quote ? <p className="msg-quote"><strong>{line.quote.name}</strong>{line.quote.text}</p> : null}
+                    <div
+                      className="msg-bubble"
+                      onDoubleClick={(event) => {
+                        if ((event.target as HTMLElement).closest("a, button, video")) return;
+                        setReactOpen(line.id);
+                      }}
+                      onPointerDown={(event) => {
+                        if (event.button !== 0 || (event.target as HTMLElement).closest("a, button, video")) return;
+                        const startX = event.clientX;
+                        const startY = event.clientY;
+                        window.clearTimeout(pressTimer.current);
+                        pressTimer.current = window.setTimeout(() => setReactOpen(line.id), 420);
+                        const cancel = (ev: PointerEvent) => {
+                          if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 8) window.clearTimeout(pressTimer.current);
+                        };
+                        const up = () => {
+                          window.clearTimeout(pressTimer.current);
+                          window.removeEventListener("pointermove", cancel);
+                          window.removeEventListener("pointerup", up);
+                        };
+                        window.addEventListener("pointermove", cancel);
+                        window.addEventListener("pointerup", up);
+                      }}
+                    >
+                    {(() => {
+                      const news = newsPost(line.text);
+                      if (news) {
+                        return (
+                          <p className="msg-news">
+                            <strong>Breaking</strong>
+                            <a href={news.url} target="_blank" rel="noreferrer">{news.title}</a>
+                            <span>{news.source}</span>
+                          </p>
+                        );
+                      }
+                      const visual = reactionGif(line.text);
+                      if (visual && (visual.kind === "builtin" || visual.kind === "remote")) return <img className="msg-gif" src={visual.src} alt="Sticker" />;
+                      const file = filePost(line.text);
+                      if (file && rejectedFiles[file.id]) return <p>Corrupt file rejected.</p>;
+                      const saved = file ? roomFiles[file.id] : null;
+                      if (file && saved) {
+                        if (file.kind === "video") return <video className="msg-video" src={saved.url} controls />;
+                        return <img className="msg-gif" src={saved.url} alt={file.kind === "sticker" ? "Sticker" : file.kind === "gif" ? "GIF" : "Picture"} />;
+                      }
+                      if (file) return <p>Opening file</p>;
+                      return <p>{line.text}</p>;
+                    })()}
+                    {(() => {
+                      const chosen = Object.entries(reactions[line.id] || {}).filter(([, names]) => names.length);
+                      if (!chosen.length) return null;
+                      const faces = chosen.map(([emoji]) => emoji).slice(0, 3).join("");
+                      const total = chosen.reduce((sum, [, names]) => sum + names.length, 0);
+                      const who = chosen.flatMap(([emoji, names]) => names.map((person) => `${person} ${emoji}`)).join(", ");
+                      return (
+                        <button type="button" className="msg-badge" title={who} aria-label={who} onClick={() => setReactOpen(line.id)}>
+                          {faces}{total > 1 ? ` ${total}` : ""}
+                        </button>
+                      );
+                    })()}
+                    </div>
+                    {reactOpen === line.id ? (
+                      <div className="msg-react-bar" role="group" aria-label="React to message">
+                        {REACTS.map((emoji) => {
+                          const mine = smonHandle(smon) || "me";
+                          const pressed = (reactions[line.id]?.[emoji] || []).includes(mine);
+                          return (
+                            <button
+                              key={emoji}
+                              type="button"
+                              aria-label={`React ${emoji}`}
+                              aria-pressed={pressed}
+                              onClick={() => {
+                                const name = smonHandle(nameRef.current) || "me";
+                                signalRef.current(tab, name, `react:${line.id}:${emoji}`);
+                                signalSendRef.current(tab, `react:${line.id}:${emoji}`);
+                                setReactOpen(null);
+                              }}
+                            >
+                              {emoji}
+                            </button>
+                          );
+                        })}
+                        <button type="button" onClick={() => { setQuoting({ id: line.id, name: line.self ? "You" : line.name, text: excerpt(line.text) }); setReactOpen(null); }}>Reply</button>
+                      </div>
+                    ) : null}
+                    <button type="button" className="msg-react-open" aria-label="React" onClick={() => setReactOpen((current) => current === line.id ? null : line.id)}>👍</button>
+                    <div className="msg-meta">
+                      <time>{clockLabel(line.at)}</time>
+                      {line.self && line.id === lastSelfId && seenIds[line.id] ? <span className="msg-seen">Seen</span> : null}
+                    </div>
                   </article>
                 ))}
               </>
@@ -1593,15 +2068,99 @@ export default function Room({
         {tab === "private" && privateOn && activities.length > 0 ? (
           <p className="chat-activity">{activities.map((item) => `${item.name}: ${item.text}`).join(" · ")}</p>
         ) : null}
+        {typingName ? <p className="chat-typing">{typingName} is typing</p> : null}
+        {quoting ? (
+          <div className="chat-quote">
+            <span>Replying to {quoting.name}</span>
+            <strong>{quoting.text}</strong>
+            <button type="button" aria-label="Cancel reply" onClick={() => setQuoting(null)}><X size={14} strokeWidth={1.75} /></button>
+          </div>
+        ) : null}
         <form
           className="chat-compose"
           onSubmit={(event) => {
             event.preventDefault();
-            if (tab === "public") void sendPublic();
-            else if (privateReady) void sendPrivate();
-            else if (recoveryMode && joinKey.trim()) joinWithKey();
+            const which = tab === "public" ? "public" : "private";
+            if (tab === "private" && !privateReady) {
+              if (recoveryMode && joinKey.trim()) joinWithKey();
+              return;
+            }
+            void (async () => {
+              if (stagedFile) {
+                const ok = await sendRoomFile(which, stagedFile.kind, stagedFile.bytes);
+                if (!ok) return;
+                URL.revokeObjectURL(stagedFile.preview);
+                setStagedFile(null);
+              }
+              if (stagedSticker) {
+                const sent = await deliver(which, `gif:${stagedSticker}`);
+                if (sent) setStagedSticker("");
+              }
+              if (draft.trim()) {
+                if (which === "public") await sendPublic();
+                else await sendPrivate();
+              }
+            })();
           }}
         >
+          <div className="chat-share" role="group" aria-label="Share in the room">
+            <button type="button" className="quiet" aria-pressed={roomTray === "emoji"} onClick={() => setRoomTray((current) => current === "emoji" ? null : "emoji")}>
+              <Smile size={16} strokeWidth={1.75} />
+              Emoji
+            </button>
+            <button type="button" className="quiet" aria-pressed={roomTray === "sticker"} onClick={() => setRoomTray((current) => current === "sticker" ? null : "sticker")}>
+              <Sticker size={16} strokeWidth={1.75} />
+              Stickers
+            </button>
+            <button type="button" className="quiet" onClick={() => { pickKindRef.current = "picture"; filePicker.current?.click(); }}>
+              <Image size={16} strokeWidth={1.75} />
+              Picture
+            </button>
+            <button type="button" className="quiet" onClick={() => { pickKindRef.current = "gif"; filePicker.current?.click(); }}>
+              <Image size={16} strokeWidth={1.75} />
+              GIF
+            </button>
+            <button type="button" className="quiet" onClick={() => { pickKindRef.current = "video"; filePicker.current?.click(); }}>
+              <Video size={16} strokeWidth={1.75} />
+              Video
+            </button>
+            <input
+              ref={filePicker}
+              type="file"
+              hidden
+              accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,.png,.jpg,.jpeg,.webp,.gif,.mp4,.webm"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void stageRoomFile(pickKindRef.current, file);
+              }}
+            />
+          </div>
+          {roomTray === "emoji" ? (
+            <div className="chat-tray" role="group" aria-label="Emoji">
+              {ROOM_EMOJIS.map((mark) => (
+                <button key={mark} type="button" className="quiet" onClick={() => setDraft((current) => `${current}${current && !current.endsWith(" ") ? " " : ""}${mark}`.slice(0, 500))}>{mark}</button>
+              ))}
+            </div>
+          ) : null}
+          {roomTray === "sticker" ? (
+            <div className="chat-tray" role="group" aria-label="Stickers">
+              <button type="button" className="quiet" onClick={() => { pickKindRef.current = "sticker"; filePicker.current?.click(); }}>Your sticker</button>
+              {REACTION_GIFS.map((item) => (
+                <button key={item.id} type="button" className="quiet" aria-label={item.label} aria-pressed={stagedSticker === `/reactions/${item.id}.gif`} onClick={() => { setStagedSticker(`/reactions/${item.id}.gif`); setStagedFile(null); }}>
+                  <img src={`/reactions/${item.id}.gif`} alt="" />
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {stagedFile ? (
+            <p className="chat-staged">
+              {stagedFile.kind === "video" ? <video src={stagedFile.preview} /> : <img src={stagedFile.preview} alt="" />}
+              <span>{stagedFile.kind} ready. Press send.</span>
+              <button type="button" className="quiet" onClick={() => { URL.revokeObjectURL(stagedFile.preview); setStagedFile(null); }}>Remove</button>
+            </p>
+          ) : null}
+          {stagedSticker ? <p className="chat-staged"><img src={stagedSticker} alt="" /><span>Sticker ready. Press send.</span><button type="button" className="quiet" onClick={() => setStagedSticker("")}>Remove</button></p> : null}
           <div className="chat-entry">
             <textarea
               value={draft}
@@ -1641,7 +2200,7 @@ export default function Room({
               type="submit"
               title={sendLabel}
               aria-label={sendLabel}
-              disabled={tab === "public" ? !publicReady || Boolean(nameCheck) || !draft.trim() : privateReady ? !draft.trim() : !(recoveryMode && joinKey.trim().startsWith(ROOM_RECOVERY))}
+              disabled={tab === "public" ? !publicReady || Boolean(nameCheck) || (!draft.trim() && !stagedFile && !stagedSticker) : privateReady ? (!draft.trim() && !stagedFile && !stagedSticker) : !(recoveryMode && joinKey.trim().startsWith(ROOM_RECOVERY))}
             >
               <Send size={16} strokeWidth={1.75} />
             </button>

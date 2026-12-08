@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { ChevronLeft, Maximize2, Minimize2, PanelRightClose, PanelRightOpen, Pause, PictureInPicture2, Play, Radio, Star, Tv, Volume2, VolumeX, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { ChevronLeft, Maximize2, MessageSquare, Minimize2, PanelRightClose, PanelRightOpen, Pause, PictureInPicture2, Pin, Play, Radio, RectangleHorizontal, Star, Tv, Volume2, VolumeX, X } from "lucide-react";
 import { BROADCASTS, isStationRef, stationById, type FeedKind } from "@/lib/broadcast";
 import { GIF_BYTES, GIF_EDGE, REACTION_GIFS, TEXT_LIMIT, gifEdge, reactionGif } from "@/lib/reaction";
 
@@ -35,6 +35,32 @@ type Lane = "all" | "fav" | "recent";
 
 const FAV_KEY = "smooth-orion-favs";
 const RECENT_KEY = "smooth-orion-recent";
+const CHAT_KEY = "smooth-orion-stream-chat";
+const DEFAULT_TV_KEY = "smooth-orion-default-tv";
+
+function blockedDefault(id: string, title: string) {
+  const name = title.trim().toLowerCase();
+  return id === "dw" || id === "nasa-tv" || name === "dw" || name === "nasa" || name === "nasa tv";
+}
+
+function readDefaultTv(): Saved | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(DEFAULT_TV_KEY) || "null");
+    if (!parsed || typeof parsed.id !== "string" || typeof parsed.title !== "string") return null;
+    if (parsed.kind !== "tv" || blockedDefault(parsed.id, parsed.title)) return null;
+    return {
+      id: parsed.id,
+      title: parsed.title,
+      group: typeof parsed.group === "string" ? parsed.group : "",
+      country: typeof parsed.country === "string" ? parsed.country : "",
+      logo: typeof parsed.logo === "string" ? parsed.logo : "",
+      kind: "tv",
+    };
+  } catch {
+    return null;
+  }
+}
 
 const QUICK = ["🔥", "👏", "😂", "♥", "😮"];
 const EMOTES = ["😭", "😍", "🤣", "👍", "👎", "🎉", "💯", "🙏", "😎", "🤯", "😴", "😬", "🤝", "👀", "💪", "✨", "💀", "🥳", "😢", "😡", "🤔", "🙌", "💖", "⭐", "🚀", "🎵", "👋", "😅", "🫶", "🫡"];
@@ -262,7 +288,8 @@ export default function Broadcast({
 }) {
   const available = KINDS.filter((item) => kinds.includes(item.id));
   const [kind, setKind] = useState<FeedKind>(available[0]?.id ?? "tv");
-  const [id, setId] = useState(liveId || BROADCASTS.find((item) => item.kind === (available[0]?.id ?? "tv"))?.id || "dw");
+  const [id, setId] = useState(liveId || "");
+  const [defaultTv, setDefaultTv] = useState<Saved | null>(null);
   const [stamp, setStamp] = useState(0);
   const [phase, setPhase] = useState<"idle" | "opening" | "live" | "paused" | "error">("idle");
   const [behind, setBehind] = useState(false);
@@ -278,14 +305,18 @@ export default function Broadcast({
   const [catalogNote, setCatalogNote] = useState("");
   const [lane, setLane] = useState<Lane>("all");
   const [sidebar, setSidebar] = useState(true);
+  const [chatOn, setChatOn] = useState(true);
+  const [theatre, setTheatre] = useState(false);
   const [favs, setFavs] = useState<Saved[]>(() => readSaved(FAV_KEY));
   const [recent, setRecent] = useState<Saved[]>(() => readSaved(RECENT_KEY));
   const [before, setBefore] = useState<Saved | null>(null);
   const [muted, setMuted] = useState(false);
   const [full, setFull] = useState(false);
+  const [pipAt, setPipAt] = useState<{ x: number; y: number } | null>(null);
   const [cursor, setCursor] = useState(0);
   const [chatDraft, setChatDraft] = useState("");
   const shell = useRef<HTMLDivElement>(null);
+  const screenRef = useRef<HTMLElement>(null);
   const chatLog = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
@@ -294,9 +325,21 @@ export default function Broadcast({
   const sharedTimer = useRef(0);
   const feed = useMemo(() => {
     if (guide) return { ...guide, still: undefined as string | undefined };
-    return BROADCASTS.find((item) => item.id === id) ?? BROADCASTS[0];
+    return BROADCASTS.find((item) => item.id === id) ?? {
+      id: "",
+      kind: "tv" as const,
+      title: "Choose a channel",
+      detail: "Pick a default TV channel",
+      stream: undefined,
+      credit: "Stations",
+      still: undefined as string | undefined,
+    };
   }, [guide, id]);
   const choices = BROADCASTS.filter((item) => item.kind === kind && kinds.includes(item.kind));
+
+  useEffect(() => {
+    setChatOn(window.localStorage.getItem(CHAT_KEY) !== "off");
+  }, []);
 
   const kindKey = kinds.join(",");
   useEffect(() => {
@@ -336,13 +379,77 @@ export default function Broadcast({
   useEffect(() => {
     setFavs(readSaved(FAV_KEY));
     setRecent(readSaved(RECENT_KEY));
+    setDefaultTv(readDefaultTv());
   }, []);
 
   useEffect(() => {
-    const onFull = () => setFull(document.fullscreenElement === shell.current);
+    const onFull = () => setFull(document.fullscreenElement === screenRef.current);
     document.addEventListener("fullscreenchange", onFull);
     return () => document.removeEventListener("fullscreenchange", onFull);
   }, []);
+
+  useEffect(() => {
+    if (floating) setTheatre(false);
+  }, [floating]);
+
+  useEffect(() => {
+    if (!floating) return;
+    setPipAt((current) => {
+      if (current) return current;
+      const width = Math.min(320, window.innerWidth - 32);
+      const height = width * 9 / 16;
+      return { x: Math.max(0, window.innerWidth - width - 16), y: Math.max(0, window.innerHeight - height - 16) };
+    });
+    const clamp = () => {
+      const node = screenRef.current;
+      const width = node?.offsetWidth ?? 320;
+      const height = node?.offsetHeight ?? 180;
+      setPipAt((current) => current && {
+        x: Math.min(Math.max(0, window.innerWidth - width), Math.max(0, current.x)),
+        y: Math.min(Math.max(0, window.innerHeight - height), Math.max(0, current.y)),
+      });
+    };
+    window.addEventListener("resize", clamp);
+    return () => window.removeEventListener("resize", clamp);
+  }, [floating]);
+
+  function onPipPointerDown(event: ReactPointerEvent<HTMLElement>) {
+    if (!floating || event.button !== 0) return;
+    if ((event.target as HTMLElement).closest("button")) return;
+    const node = screenRef.current;
+    if (!node) return;
+    const rect = node.getBoundingClientRect();
+    const originX = pipAt?.x ?? rect.left;
+    const originY = pipAt?.y ?? rect.top;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    node.setPointerCapture(event.pointerId);
+    const move = (ev: PointerEvent) => {
+      const width = node.offsetWidth;
+      const height = node.offsetHeight;
+      setPipAt({
+        x: Math.min(Math.max(0, window.innerWidth - width), Math.max(0, originX + ev.clientX - startX)),
+        y: Math.min(Math.max(0, window.innerHeight - height), Math.max(0, originY + ev.clientY - startY)),
+      });
+    };
+    const up = () => {
+      node.removeEventListener("pointermove", move);
+      node.removeEventListener("pointerup", up);
+      node.removeEventListener("pointercancel", up);
+    };
+    node.addEventListener("pointermove", move);
+    node.addEventListener("pointerup", up);
+    node.addEventListener("pointercancel", up);
+  }
+
+  useEffect(() => {
+    if (!theatre) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape" && !document.fullscreenElement) setTheatre(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [theatre]);
 
   useEffect(() => {
     if (!onTogether || (kind !== "tv" && kind !== "radio")) return;
@@ -558,7 +665,7 @@ export default function Broadcast({
     if (next) openStation(next.id);
   }
 
-  async function openCatalog(card: Card) {
+  async function openCatalog(card: Card, play = true) {
     if (card.id === feed.id) {
       const node = mediaNode();
       if (node && !node.paused) {
@@ -571,8 +678,9 @@ export default function Broadcast({
       }
     }
     setCatalogNote("");
-    setPhase("opening");
     setBehind(false);
+    wantPlay.current = play;
+    setPhase(play ? "opening" : "idle");
     const response = await fetch(`/api/stations?id=${encodeURIComponent(card.id)}`);
     const body = response.ok ? await response.json().catch(() => null) : null;
     if (!body?.stream?.startsWith("https://")) {
@@ -590,9 +698,36 @@ export default function Broadcast({
       stream: body.stream,
       credit: card.group || "Public list",
     });
-    wantPlay.current = true;
-    setPhase("opening");
+    wantPlay.current = play;
+    if (play) setPhase("opening");
   }
+
+  function saveDefault(row: Saved) {
+    if (row.kind !== "tv" || blockedDefault(row.id, row.title)) return;
+    window.localStorage.setItem(DEFAULT_TV_KEY, JSON.stringify(row));
+    setDefaultTv(row);
+  }
+
+  const openQuietRef = useRef<(card: Card) => void>(() => {});
+  openQuietRef.current = (card) => { void openCatalog(card, false); };
+  useEffect(() => {
+    if (liveId) return;
+    const saved = readDefaultTv();
+    if (saved) {
+      openQuietRef.current(saved);
+      return;
+    }
+    let cancelled = false;
+    void fetch("/api/stations?source=free&limit=24")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: { sections?: Section[] } | null) => {
+        if (cancelled || !body) return;
+        const card = (body.sections || []).flatMap((section) => section.channels).find((item) => item?.id && !blockedDefault(item.id, item.title || ""));
+        if (card) openQuietRef.current(card);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [liveId]);
 
   function asSaved(row: { id: string; title: string; group?: string; country?: string; logo?: string; kind?: "tv" | "radio" }): Saved {
     return {
@@ -642,9 +777,22 @@ export default function Broadcast({
     setMuted(node.muted);
   }
 
+  function toggleTheatre() {
+    setTheatre((on) => {
+      if (!on && floating) onFloat?.(false);
+      return !on;
+    });
+  }
+
   function toggleFull() {
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void shell.current?.requestFullscreen();
+    const node = screenRef.current;
+    if (!node) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+      return;
+    }
+    if (floating) onFloat?.(false);
+    void node.requestFullscreen().catch(() => undefined);
   }
 
   function markShared(where: "public" | "private") {
@@ -763,7 +911,7 @@ export default function Broadcast({
   const catalogRows: Saved[] = shownCards.map((card) => asSaved({ ...card, kind: kind === "radio" ? "radio" : "tv" }));
   const library = lane === "fav" ? favs : lane === "recent" ? recent : [];
   const rows = lane === "all"
-    ? ((group || query) ? catalogRows : studioRows)
+    ? ((group || query) ? catalogRows : (catalogRows.length ? catalogRows : studioRows.filter((item) => !blockedDefault(item.id, item.title))))
     : library.filter((item) => !query || `${item.title} ${item.group} ${item.country}`.toLowerCase().includes(query.toLowerCase()));
   const topicNames = ["News", "Sports", "Movies", "Entertainment"].filter((name) => groups.some((item) => item.toLowerCase() === name.toLowerCase()));
 
@@ -785,12 +933,17 @@ export default function Broadcast({
   }
 
   return (
-    <div className="air air-cinematic" data-sidebar={sidebar ? "open" : "closed"} ref={shell}>
+    <div className="air air-cinematic" data-sidebar={sidebar ? "open" : "closed"} data-chat={chatOn ? "on" : "off"} data-theatre={theatre ? "on" : "off"} ref={shell}>
       <div className="air-feature">
         <div className="air-stage-fit">
           <article
+            ref={screenRef}
             className="air-screen"
-            style={{ "--wash": WASH[feed.id] ?? "linear-gradient(145deg, #1a3344, #071018)" } as CSSProperties}
+            style={{
+              "--wash": WASH[feed.id] ?? "linear-gradient(145deg, #1a3344, #071018)",
+              ...(floating && pipAt ? { left: pipAt.x, top: pipAt.y, right: "auto", bottom: "auto" } : {}),
+            } as CSSProperties}
+            onPointerDown={onPipPointerDown}
           >
             {feed.kind === "radio" ? (
               <div className="air-bars" data-live={playing ? "true" : "false"} aria-hidden="true">
@@ -854,16 +1007,48 @@ export default function Broadcast({
             <button type="button" className="ghost icon" aria-label={muted ? "Unmute" : "Mute"} aria-pressed={muted} onClick={toggleMute}>
               {muted ? <VolumeX size={16} strokeWidth={1.75} /> : <Volume2 size={16} strokeWidth={1.75} />}
             </button>
+            {feed.kind === "tv" || feed.kind === "radio" ? (
+              <button type="button" className="ghost" aria-pressed={theatre} onClick={toggleTheatre}>
+                <RectangleHorizontal size={16} strokeWidth={1.75} />
+                {theatre ? "Exit theatre" : "Theatre"}
+              </button>
+            ) : null}
+            <button type="button" className="ghost" aria-pressed={full} onClick={toggleFull}>
+              {full ? <Minimize2 size={16} strokeWidth={1.75} /> : <Maximize2 size={16} strokeWidth={1.75} />}
+              {full ? "Exit full screen" : "Full screen"}
+            </button>
             {feed.kind === "tv" && phase !== "idle" && phase !== "error" ? (
               <button type="button" className="ghost icon" aria-label="Picture in picture" aria-pressed={floating} onClick={() => onFloat?.(!floating)}>
                 <PictureInPicture2 size={16} strokeWidth={1.75} />
               </button>
             ) : null}
-            <button type="button" className="ghost icon" aria-label={full ? "Leave fullscreen" : "Fullscreen"} onClick={toggleFull}>
-              {full ? <Minimize2 size={16} strokeWidth={1.75} /> : <Maximize2 size={16} strokeWidth={1.75} />}
-            </button>
+            {feed.kind === "tv" && feed.id && !blockedDefault(feed.id, feed.title) ? (
+              <button
+                type="button"
+                className="ghost"
+                aria-pressed={defaultTv?.id === feed.id}
+                onClick={() => saveDefault(asSaved({ id: feed.id, title: feed.title, group: feed.credit, kind: "tv" }))}
+              >
+                <Pin size={16} strokeWidth={1.75} />
+                {defaultTv?.id === feed.id ? "Default channel" : "Set as default"}
+              </button>
+            ) : null}
             <button type="button" className="ghost icon" aria-label={sidebar ? "Hide channels" : "Show channels"} aria-pressed={sidebar} onClick={() => setSidebar((open) => !open)}>
               {sidebar ? <PanelRightClose size={16} strokeWidth={1.75} /> : <PanelRightOpen size={16} strokeWidth={1.75} />}
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              aria-label={chatOn ? "Hide stream chat" : "Show stream chat"}
+              aria-pressed={chatOn}
+              onClick={() => setChatOn((open) => {
+                const next = !open;
+                window.localStorage.setItem(CHAT_KEY, next ? "on" : "off");
+                return next;
+              })}
+            >
+              <MessageSquare size={16} strokeWidth={1.75} />
+              {chatOn ? "Hide chat" : "Chat"}
             </button>
             {share}
             <span className="air-phase">{phaseLabel}</span>
@@ -880,8 +1065,10 @@ export default function Broadcast({
         ) : null}
       </div>
       <aside className="air-side">
+        <div className="air-side-tools">
         <div className="air-side-head">
           <h3>Channels</h3>
+          {defaultTv ? <span>Default · {defaultTv.title}</span> : null}
           <button type="button" className="ghost icon" aria-label="Hide channels" onClick={() => setSidebar(false)}>
             <PanelRightClose size={16} strokeWidth={1.75} />
           </button>
@@ -939,6 +1126,7 @@ export default function Broadcast({
           </div>
         ) : null}
         {catalogNote ? <p className="note">{catalogNote}</p> : null}
+        </div>
         <div className="air-lineup-list" role="listbox" aria-label="Channels" tabIndex={0} onKeyDown={onGuideKey}>
           {rows.map((row, index) => (
             <div
@@ -959,6 +1147,16 @@ export default function Broadcast({
               </button>
               <span className="air-row-meta">
                 {row.id === feed.id ? <i className="air-live" data-phase={phase} /> : null}
+                {row.kind === "tv" && !blockedDefault(row.id, row.title) ? (
+                  <button
+                    type="button"
+                    aria-label={defaultTv?.id === row.id ? "Default channel" : "Set as default channel"}
+                    aria-pressed={defaultTv?.id === row.id}
+                    onClick={(event) => { event.stopPropagation(); saveDefault(row); }}
+                  >
+                    <Pin size={15} strokeWidth={1.75} />
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   aria-label={favs.some((item) => item.id === row.id) ? "Remove favourite" : "Add favourite"}
@@ -970,13 +1168,13 @@ export default function Broadcast({
               </span>
             </div>
           ))}
+          {lane === "all" && activeSection && activeSection.channels.length < activeSection.total ? (
+            <button type="button" className="ghost" onClick={() => setOffset(activeSection.channels.length)}>Show more</button>
+          ) : null}
+          {lane === "all" && query && !group && sections.length < groupTotal ? (
+            <button type="button" className="ghost" onClick={() => setOffset(sections.length)}>More results</button>
+          ) : null}
         </div>
-        {lane === "all" && activeSection && activeSection.channels.length < activeSection.total ? (
-          <button type="button" className="ghost" onClick={() => setOffset(activeSection.channels.length)}>Show more</button>
-        ) : null}
-        {lane === "all" && query && !group && sections.length < groupTotal ? (
-          <button type="button" className="ghost" onClick={() => setOffset(sections.length)}>More results</button>
-        ) : null}
       </aside>
     </div>
   );

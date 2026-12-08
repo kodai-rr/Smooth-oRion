@@ -14,10 +14,12 @@ export type RoomNote = {
   name: string;
   text: string;
   at: number;
-  kind: "chat" | "activity" | "invite" | "hello" | "roster" | "close" | "station";
+  kind: "chat" | "activity" | "invite" | "hello" | "roster" | "close" | "station" | "news" | "signal";
   on?: boolean;
   room?: string;
   pass?: string;
+  reply?: string;
+  replyText?: string;
 };
 
 export type RoomChannel = {
@@ -73,21 +75,25 @@ export async function openNote(data: unknown, key: CryptoKey): Promise<RoomNote 
     const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64ToBytes(record.iv) }, key, b64ToBytes(record.ct));
     const parsed = JSON.parse(decoder.decode(plain)) as Partial<RoomNote>;
     const kind =
-      parsed.kind === "activity" || parsed.kind === "chat" || parsed.kind === "invite" || parsed.kind === "hello" || parsed.kind === "roster" || parsed.kind === "close" || parsed.kind === "station"
+      parsed.kind === "activity" || parsed.kind === "chat" || parsed.kind === "invite" || parsed.kind === "hello" || parsed.kind === "roster" || parsed.kind === "close" || parsed.kind === "station" || parsed.kind === "news" || parsed.kind === "signal"
         ? parsed.kind
         : null;
     if (!kind) return null;
     const raw = typeof parsed.text === "string" ? parsed.text.trim() : "";
-    const text = kind === "roster" ? raw.slice(0, 2000) : raw.replace(/\s+/g, " ").slice(0, 500);
+    const text = kind === "roster" ? raw.slice(0, 2000) : kind === "news" ? raw.slice(0, 800) : raw.replace(/\s+/g, " ").slice(0, 500);
+    if (kind === "news" && !text.startsWith("{")) return null;
     if (kind === "chat" && !text) return null;
     if (kind === "station" && !isStationRef(text)) return null;
     if (kind === "close" && text !== "end") return null;
+    if (kind === "signal" && text !== "typing" && !/^seen:[0-9a-f-]{8,80}$/i.test(text) && !/^react:[0-9a-f-]{8,80}:(👍|❤️|😂|😮|😢|🙏)$/.test(text)) return null;
+    const reply = typeof parsed.reply === "string" && /^[0-9a-f-]{8,80}$/i.test(parsed.reply) ? parsed.reply : "";
+    const replyText = typeof parsed.replyText === "string" ? parsed.replyText.replace(/\s+/g, " ").trim().slice(0, 140) : "";
     const name = typeof parsed.name === "string" && isKeptName(normalizeName(parsed.name)) ? normalizeName(parsed.name) : "smon";
     const at = typeof parsed.at === "number" && Number.isFinite(parsed.at) ? parsed.at : Date.now();
     const room = typeof parsed.room === "string" ? parsed.room.trim().slice(0, 40) : "";
     const pass = typeof parsed.pass === "string" ? parsed.pass.slice(0, 80) : "";
     if (kind === "invite" && (!room || pass.length < 8)) return null;
-    return { name, text, at, kind, on: parsed.on !== false, room, pass };
+    return { name, text, at, kind, on: parsed.on !== false, room, pass, reply, replyText };
   } catch {
     return null;
   }

@@ -140,6 +140,7 @@ export default function Studio() {
   const [planet, setPlanet] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
   const [notice, setNotice] = useState<{ tone: "bad" | "good"; text: string } | null>(null);
+  const [updateClosed, setUpdateClosed] = useState("");
   const [provider, setProvider] = useState<ProviderId>("xai");
   const [providerKey, setProviderKey] = useState("");
   const [clientId, setClientId] = useState("");
@@ -686,7 +687,7 @@ export default function Studio() {
           </div>
         </header>
 
-        {updateInfo?.updateAvailable && updateInfo.latest ? (
+        {updateInfo?.updateAvailable && updateInfo.latest && updateClosed !== (updateInfo.latest.tag || updateInfo.latest.name) ? (
           <div className="banner">
             <RefreshCw size={18} strokeWidth={1.75} />
             <span>
@@ -694,6 +695,9 @@ export default function Studio() {
             </span>
             <button className="primary" type="button" disabled={applying} onClick={() => void applyStudioUpdate()}>
               {applying ? "Applying" : "Apply update"}
+            </button>
+            <button className="banner-x" type="button" aria-label="Close update alert" onClick={() => setUpdateClosed(updateInfo.latest?.tag || updateInfo.latest?.name || "update")}>
+              <X size={16} strokeWidth={1.75} />
             </button>
           </div>
         ) : null}
@@ -747,6 +751,9 @@ export default function Studio() {
               Join
             </button>
             <button className="ghost" type="button" onClick={() => setStationOffer(null)}>Decline</button>
+            <button className="banner-x" type="button" aria-label="Close broadcast alert" onClick={() => setStationOffer(null)}>
+              <X size={16} strokeWidth={1.75} />
+            </button>
           </div>
         ) : null}
 
@@ -758,6 +765,9 @@ export default function Studio() {
               <AlertCircle size={18} strokeWidth={1.75} />
             )}
             <span>{notice.text}</span>
+            <button className="banner-x" type="button" aria-label="Close alert" onClick={() => setNotice(null)}>
+              <X size={16} strokeWidth={1.75} />
+            </button>
           </div>
         ) : null}
 
