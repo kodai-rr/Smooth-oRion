@@ -54,6 +54,9 @@ export default function Eye({
   const [trueScale, setTrueScale] = useState(false);
   const [query, setQuery] = useState("");
   const [panels, setPanels] = useState(true);
+  useEffect(() => {
+    if (document.querySelector(".app.shell-android")) setPanels(false);
+  }, []);
   const [places, setPlaces] = useState<{ name: string; detail: string; lat: number; lon: number }[]>([]);
   const [seeking, setSeeking] = useState(false);
   const [aim, setAim] = useState<{ lat: number; lon: number; zoom?: number } | null>(null);
@@ -196,6 +199,7 @@ export default function Eye({
     setFix(null);
     setAim({ lat: marker.lat, lon: marker.lon });
     setSheet("track");
+    setPanels(true);
   };
 
   const openPlace = (spot: { name: string; detail: string; lat: number; lon: number }) => {
@@ -206,6 +210,8 @@ export default function Eye({
     setFix(null);
     setAim({ lat: spot.lat, lon: spot.lon, zoom: 12 });
     setSheet("track");
+    setPanels(true);
+    setQuery("");
   };
 
   return (
@@ -251,10 +257,11 @@ export default function Eye({
             setFix({ lat, lon });
             setPicked(null);
             setSheet("track");
+            setPanels(true);
           }}
         />
         )}
-        <div className="tracker-side" hidden={!panels}>
+        <div className="tracker-side">
           <div className="tracker-top">
             <div className="segment" role="group" aria-label="View">
               <button type="button" data-active={scope === "system"} onClick={() => setScope("system")}>
@@ -271,7 +278,11 @@ export default function Eye({
                 value={query}
                 placeholder={scope === "ground" ? "Search signal or place" : "Search a world"}
                 aria-label={scope === "ground" ? "Search signal or place" : "Search a world"}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setQuery(next);
+                  if (next.trim().length >= 2) setPanels(true);
+                }}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && places[0]) {
                     event.preventDefault();
@@ -283,7 +294,11 @@ export default function Eye({
             <button type="button" className="ghost tracker-leave" title={planet ? "Leave full view" : "Full view"} data-active={planet} onClick={() => onPlanet?.(!planet)}>
               {planet ? "Leave view" : "Full view"}
             </button>
+            <p className="map-status" role="status">
+              {seeking ? "Looking up that place" : scope === "ground" ? `${visible.length} signals on this map` : reading.label}
+            </p>
           </div>
+          <div className="tracker-drawer" hidden={!panels}>
           <div className="tracker-list">
             <p className="tracker-kicker">{scope === "ground" ? "Signals near you" : "Worlds"}</p>
             {scope === "ground" ? (
@@ -464,6 +479,7 @@ export default function Eye({
               )
             ) : null}
           </aside>
+          </div>
         </div>
         <button
           type="button"
