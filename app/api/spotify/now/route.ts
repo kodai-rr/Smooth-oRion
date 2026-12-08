@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { credentials, withSession } from "@/lib/session";
+import { rememberClient } from "@/lib/pqc-keyring";
 import { fetchNow, fetchRecent, SpotifyError, spotifyToken } from "@/lib/spotify";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
+  rememberClient(request);
   return withSession(async (session) => {
     if (!session.data.spotify?.accessToken) {
       return NextResponse.json({ connected: false, playing: null, recent: [] }, {

@@ -1,144 +1,958 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Users } from "lucide-react";
-import { openChat, roomPassword, sealChat, type SealedMessage } from "@/lib/room-seal";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { KeyRound, Link2, LogOut, Plus, Radio, Search, Send, Unlink, UserRound, Users } from "lucide-react";
+import { browserAddressKey, sealAddresses } from "@/lib/pqc-address";
+import { openChannel, openNote, sealNote, type RoomChannel, type SealedMessage } from "@/lib/room-seal";
+import { acceptBlock, classifyBlock, keptHandle, loadChain, type NameBlock } from "@/lib/name-chain";
+import { addProbe, type Posture } from "@/lib/posture";
+import { burnGuest, ensureSmon, smonHandle } from "@/lib/smon";
 
-type Line = {
-  id: string;
-  name: string;
-  text: string;
-  at: number;
-  self: boolean;
-};
+type Line = { id: string; peerId: string; name: string; text: string; self: boolean; at: number };
 
-const APP_ID = "kodai-community";
-const ROOM_ID = "lounge";
-
-function readName() {
-  if (typeof window === "undefined") return "Guest";
-  const saved = window.localStorage.getItem("kodai-room-name")?.trim();
-  return saved ? saved.slice(0, 24) : "Guest";
+function clockLabel(at: number) {
+  return new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-export default function Room() {
-  const [name, setName] = useState(readName);
+function initials(name: string) {
+  return (name || "?").slice(0, 2).toUpperCase();
+}
+type Person = { id: string; name: string };
+type Invite = { peerId: string; from: string; room: string; pass: string };
+type RoomRole = "creator" | "steward" | "member";
+
+const APP_ID = "smooth-orion";
+const PUBLIC_ROOM = "lobby";
+const PUBLIC_PASS = "smooth-orion-public";
+
+function showText(text: string) {
+  return text.replace(/orionpqc1\.[A-Za-z0-9_-]+/g, "Sealed address");
+}
+
+const ROOM_RECOVERY = "orionroom1.";
+
+function packKey(room: string, pass: string) {
+  const bytes = new TextEncoder().encode(JSON.stringify([room, pass]));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+function recoveryKey(room: string, pass: string) {
+  return ROOM_RECOVERY + packKey(room, pass);
+}
+
+function unpackKey(value: string) {
+  try {
+    const trimmed = value.trim();
+    const creator = trimmed.startsWith(ROOM_RECOVERY);
+    const body = creator ? trimmed.slice(ROOM_RECOVERY.length) : trimmed;
+    const padded = body.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - (body.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+    if (!Array.isArray(parsed) || typeof parsed[0] !== "string" || typeof parsed[1] !== "string") return null;
+    const room = parsed[0].trim();
+    const pass = parsed[1];
+    if (room.length < 2 || pass.length < 8) return null;
+    return { room, pass, creator };
+  } catch {
+    return null;
+  }
+}
+
+function freshSecret() {
+  const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(10));
+  return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join("");
+}
+
+export default function Room({
+  onLink,
+  onName,
+  onOpenAccount,
+  syncNames = false,
+  activity = "",
+  invite = null,
+}: {
+  onLink?: (linked: boolean) => void;
+  onName?: (name: string) => void;
+  onOpenAccount?: () => void;
+  syncNames?: boolean;
+  activity?: string;
+  invite?: { name: string; key: string } | null;
+}) {
+  const [smon, setSmon] = useState("");
+  const [tab, setTab] = useState<"public" | "private">(invite ? "private" : "public");
+  const [publicLines, setPublicLines] = useState<Line[]>([]);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [publicPeers, setPublicPeers] = useState(0);
+  const [publicReady, setPublicReady] = useState(false);
+  const [publicOn, setPublicOn] = useState(false);
+  const [posture, setPosture] = useState<Posture>("safe");
+  const [roomName, setRoomName] = useState(invite?.name ?? "");
+  const [passphrase, setPassphrase] = useState("");
+  const [privateLines, setPrivateLines] = useState<Line[]>([]);
+  const [activities, setActivities] = useState<{ id: string; name: string; text: string }[]>([]);
+  const [privatePeers, setPrivatePeers] = useState(0);
+  const [privateReady, setPrivateReady] = useState(false);
+  const [privateOn, setPrivateOn] = useState(Boolean(invite?.name && invite.key));
+  const [privateRole, setPrivateRole] = useState<RoomRole | null>(invite?.name && invite.key ? "member" : null);
+  const [privatePeople, setPrivatePeople] = useState<Person[]>([]);
+  const [grants, setGrants] = useState<Record<string, "steward" | "member">>({});
+  const [shareActivity, setShareActivity] = useState(false);
   const [draft, setDraft] = useState("");
-  const [lines, setLines] = useState<Line[]>([]);
-  const [peers, setPeers] = useState(0);
-  const [ready, setReady] = useState(false);
+  const [fault, setFault] = useState("");
+  const [keyNote, setKeyNote] = useState("");
+  const [roomRecovery, setRoomRecovery] = useState("");
+  const [joinKey, setJoinKey] = useState("");
+  const [owned, setOwned] = useState(false);
+  const [incoming, setIncoming] = useState<Invite | null>(null);
+  const [menu, setMenu] = useState<Person | null>(null);
+  const [find, setFind] = useState("");
+  const [peopleOpen, setPeopleOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [recoveryMode, setRecoveryMode] = useState(false);
+  const [blocked, setBlocked] = useState<Record<string, string>>({});
+  const blockedRef = useRef<Record<string, string>>({});
+  blockedRef.current = blocked;
+  const publicSend = useRef<((payload: SealedMessage, peerId?: string) => Promise<void>) | null>(null);
+  const namesSend = useRef<((block: NameBlock) => void) | null>(null);
+  const privateSend = useRef<((payload: SealedMessage) => Promise<void>) | null>(null);
+  const publicKey = useRef<RoomChannel | null>(null);
+  const privateKey = useRef<RoomChannel | null>(null);
+  const secretRef = useRef(invite?.key ?? "");
+  const nameRef = useRef("");
+  const scoreRef = useRef(0);
+  const roleRef = useRef<RoomRole | null>(invite?.name && invite.key ? "member" : null);
+  const hostRef = useRef("");
+  const selfIdRef = useRef("");
+  const endLocalRef = useRef<() => void>(() => {});
+  const shareRef = useRef(false);
+  const activityRef = useRef(activity);
+  const onLinkRef = useRef(onLink);
+  const onNameRef = useRef(onName);
   const threadRef = useRef<HTMLDivElement>(null);
-  const sendRef = useRef<((payload: SealedMessage) => Promise<void>) | null>(null);
-  const nameRef = useRef(name);
+  onLinkRef.current = onLink;
+  onNameRef.current = onName;
+  roleRef.current = privateRole;
+  shareRef.current = shareActivity;
+  activityRef.current = activity;
 
   useEffect(() => {
-    nameRef.current = name.trim().slice(0, 24) || "Guest";
-    window.localStorage.setItem("kodai-room-name", nameRef.current);
-  }, [name]);
+    const kept = keptHandle();
+    setOwned(Boolean(kept));
+    if (!kept) return;
+    nameRef.current = kept;
+    setSmon(kept);
+  }, []);
 
   useEffect(() => {
-    threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight, behavior: "smooth" });
-  }, [lines]);
+    if (syncNames) setPublicOn(true);
+  }, [syncNames]);
 
   useEffect(() => {
-    let cancelled = false;
-    let leave: (() => Promise<void>) | null = null;
-
-    void (async () => {
-      const { joinRoom } = await import("trystero");
-      if (cancelled) return;
-      const room = joinRoom({ appId: APP_ID, password: roomPassword }, ROOM_ID);
-      leave = () => room.leave();
-      const chat = room.makeAction<SealedMessage>("chat");
-      sendRef.current = (payload) => chat.send(payload);
-      chat.onMessage = (data) => {
-        void openChat(data).then((message) => {
-          if (!message) return;
-          setLines((current) => [
-            ...current.slice(-80),
-            { id: crypto.randomUUID(), ...message, self: false },
-          ]);
-        });
-      };
-      const recount = () => setPeers(Object.keys(room.getPeers()).length);
-      room.onPeerJoin = recount;
-      room.onPeerLeave = recount;
-      setReady(true);
-    })().catch(() => {
-      if (!cancelled) setReady(false);
-    });
-
+    const onRename = (event: Event) => {
+      const name = (event as CustomEvent<string>).detail;
+      if (typeof name !== "string" || !name) return;
+      nameRef.current = name;
+      setSmon(name);
+      setOwned(Boolean(keptHandle()));
+    };
+    const onBlock = (event: Event) => {
+      const block = (event as CustomEvent<NameBlock>).detail;
+      if (block) namesSend.current?.(block);
+    };
+    window.addEventListener("orion-name", onRename);
+    window.addEventListener("orion-name-block", onBlock);
     return () => {
-      cancelled = true;
-      sendRef.current = null;
-      void leave?.();
+      window.removeEventListener("orion-name", onRename);
+      window.removeEventListener("orion-name-block", onBlock);
     };
   }, []);
 
-  async function send() {
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("orion-public", { detail: { on: publicOn, peers: publicPeers } }));
+  }, [publicOn, publicPeers]);
+
+  useEffect(() => {
+    onLinkRef.current?.(publicReady);
+  }, [publicReady]);
+
+  useEffect(() => {
+    onNameRef.current?.(smon);
+  }, [smon]);
+
+  useEffect(() => () => onLinkRef.current?.(false), []);
+
+  useEffect(() => {
+    threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight, behavior: "smooth" });
+  }, [publicLines, privateLines, tab]);
+
+  useEffect(() => {
+    if (!publicOn) return;
+    let cancelled = false;
+    let leave: (() => Promise<void>) | null = null;
+    const joins: number[] = [];
+    const noteProbe = (weight: number) => {
+      const next = addProbe(scoreRef.current, weight);
+      scoreRef.current = next.score;
+      setPosture(next.posture);
+      if (next.posture === "compromised") {
+        setFault("This session looks compromised. The public network was disconnected and security was reinforced.");
+        if (!keptHandle()) {
+          burnGuest();
+          nameRef.current = "";
+          setSmon("");
+        }
+        setPeople([]);
+        setPublicLines([]);
+        setBlocked({});
+        setMenu(null);
+        setIncoming(null);
+        setPublicOn(false);
+        return;
+      }
+      setFault("Someone is probing this session. Invalid traffic is being dropped.");
+    };
+    void (async () => {
+      const channel = await openChannel(PUBLIC_ROOM, PUBLIC_PASS);
+      if (cancelled) return;
+      publicKey.current = channel;
+      const { joinRoom } = await import("trystero");
+      const { sealedPeerConnection } = await import("@/lib/sealed-rtc");
+      if (cancelled) return;
+      const room = joinRoom({ appId: APP_ID, password: channel.password, rtcPolyfill: sealedPeerConnection() }, channel.roomId);
+      leave = () => room.leave();
+      if (cancelled) {
+        void room.leave();
+        return;
+      }
+      const chat = room.makeAction<SealedMessage>("chat");
+      publicSend.current = (payload, peerId) => chat.send(payload, peerId ? { target: peerId } : undefined);
+      const names = room.makeAction<NameBlock>("names");
+      const acks = room.makeAction<{ id: string }>("nameack");
+      acks.onMessage = (data, context) => {
+        if (!data || typeof data.id !== "string" || !context?.peerId) return;
+        window.dispatchEvent(new CustomEvent("orion-name-ack", { detail: { id: data.id, peerId: context.peerId } }));
+      };
+      const applyNames = (payload: NameBlock, context: { peerId: string }) => {
+        if (classifyBlock(payload) === "invalid") {
+          noteProbe(2);
+          return;
+        }
+        const added = acceptBlock(payload);
+        const ids = added.map((block) => block.id);
+        if (!ids.length && payload?.id && classifyBlock(payload) === "duplicate") ids.push(payload.id);
+        if (context?.peerId) {
+          for (const id of ids) void acks.send({ id }, { target: context.peerId });
+        }
+        if (!added.length) return;
+        const handle = ensureSmon();
+        nameRef.current = handle;
+        setSmon(handle);
+        setOwned(Boolean(keptHandle()));
+        window.dispatchEvent(new CustomEvent("orion-name", { detail: handle }));
+        window.dispatchEvent(new Event("orion-chain"));
+        for (const block of added) void names.send(block);
+      };
+      names.onMessage = applyNames;
+      namesSend.current = (block) => {
+        void names.send(block);
+      };
+      for (const block of loadChain()) void names.send(block);
+      const hello = await sealNote({ name: nameRef.current || ensureSmon(), text: "", at: Date.now(), kind: "hello" }, channel.key);
+      if (!cancelled) await chat.send(hello);
+      chat.onMessage = (data, context) => {
+        const key = publicKey.current?.key;
+        if (!key) return;
+        void openNote(data, key).then((message) => {
+          if (!message) {
+            noteProbe(2);
+            return;
+          }
+          const handle = smonHandle(message.name);
+          if (message.kind === "hello" || message.kind === "chat") {
+            setPeople((current) => {
+              const next = current.filter((person) => person.id !== context.peerId);
+              return [...next, { id: context.peerId, name: handle }];
+            });
+          }
+          if (message.kind === "invite" && message.room && message.pass) {
+            if (blockedRef.current[context.peerId]) {
+              noteProbe(1);
+              return;
+            }
+            setIncoming({ peerId: context.peerId, from: handle, room: message.room, pass: message.pass });
+            return;
+          }
+          if (message.kind !== "chat") return;
+          setPublicLines((current) => [
+            ...current.slice(-80),
+            { id: crypto.randomUUID(), peerId: context.peerId, name: handle, text: showText(message.text), self: false, at: Date.now() },
+          ]);
+        });
+      };
+      const recount = () => setPublicPeers(Object.keys(room.getPeers()).length);
+      room.onPeerJoin = () => {
+        const now = Date.now();
+        joins.push(now);
+        while (joins.length && now - joins[0] > 10000) joins.shift();
+        if (joins.length >= 6) noteProbe(2);
+        recount();
+      };
+      room.onPeerLeave = (peerId) => {
+        recount();
+        setPeople((current) => current.filter((person) => person.id !== peerId));
+        setBlocked((current) => {
+          if (!current[peerId]) return current;
+          const next = { ...current };
+          delete next[peerId];
+          return next;
+        });
+        setMenu((current) => (current?.id === peerId ? null : current));
+        setIncoming((current) => (current?.peerId === peerId ? null : current));
+      };
+      setPublicReady(true);
+    })().catch(() => {
+      if (!cancelled) setPublicReady(false);
+    });
+    return () => {
+      cancelled = true;
+      publicSend.current = null;
+      namesSend.current = null;
+      publicKey.current = null;
+      setPublicReady(false);
+      setPublicPeers(0);
+      void leave?.();
+    };
+  }, [publicOn]);
+
+  useEffect(() => {
+    if (!privateOn) return;
+    const roomLabel = roomName.trim();
+    const secret = secretRef.current;
+    if (roomLabel.length < 2 || secret.length < 8) return;
+    let cancelled = false;
+    let leave: (() => Promise<void>) | null = null;
+    void (async () => {
+      const channel = await openChannel(roomLabel, secret);
+      if (cancelled) return;
+      privateKey.current = channel;
+      const { joinRoom, selfId } = await import("trystero");
+      const { sealedPeerConnection } = await import("@/lib/sealed-rtc");
+      if (cancelled) return;
+      selfIdRef.current = selfId;
+      const room = joinRoom({ appId: APP_ID, password: channel.password, rtcPolyfill: sealedPeerConnection() }, channel.roomId);
+      leave = () => room.leave();
+      if (cancelled) {
+        void room.leave();
+        return;
+      }
+      const chat = room.makeAction<SealedMessage>("chat");
+      privateSend.current = (payload) => chat.send(payload);
+      const hello = await sealNote({ name: smonHandle(nameRef.current), text: "", at: Date.now(), kind: "hello" }, channel.key);
+      if (!cancelled) await chat.send(hello);
+      chat.onMessage = (data, context) => {
+        const key = privateKey.current?.key;
+        if (!key) return;
+        void openNote(data, key).then((message) => {
+          if (!message || message.kind === "invite") return;
+          const handle = smonHandle(message.name);
+          if (message.kind === "hello" || message.kind === "chat") {
+            setPrivatePeople((current) => {
+              const next = current.filter((person) => person.id !== context.peerId);
+              return [...next, { id: context.peerId, name: handle }];
+            });
+          }
+          if (message.kind === "hello") return;
+          if (message.kind === "close") {
+            if (roleRef.current !== "creator" && message.name === hostRef.current) endLocalRef.current();
+            return;
+          }
+          if (message.kind === "roster") {
+            try {
+              const body = JSON.parse(message.text) as { host?: unknown; roles?: Record<string, unknown> };
+              if (typeof body.host !== "string" || !/^[a-z0-9]{1,12}$/.test(body.host)) return;
+              hostRef.current = body.host;
+              if (roleRef.current === "creator") return;
+              const grant = body.roles?.[selfIdRef.current];
+              setPrivateRole(grant === "steward" ? "steward" : "member");
+            } catch {
+              return;
+            }
+            return;
+          }
+          if (message.kind === "activity") {
+            setActivities((current) => {
+              const next = current.filter((item) => item.id !== context.peerId);
+              if (!message.on || !message.text) return next;
+              return [...next, { id: context.peerId, name: handle, text: showText(message.text) }];
+            });
+            return;
+          }
+          if (message.kind !== "chat") return;
+          setPrivateLines((current) => [
+            ...current.slice(-80),
+            { id: crypto.randomUUID(), peerId: context.peerId, name: handle, text: showText(message.text), self: false, at: Date.now() },
+          ]);
+        });
+      };
+      room.onPeerJoin = () => setPrivatePeers(Object.keys(room.getPeers()).length);
+      room.onPeerLeave = (peerId) => {
+        setPrivatePeers(Object.keys(room.getPeers()).length);
+        setPrivatePeople((current) => current.filter((person) => person.id !== peerId));
+        setMenu((current) => (current?.id === peerId ? null : current));
+      };
+      setPrivateReady(true);
+      setFault("");
+    })().catch(() => {
+      if (cancelled) return;
+      secretRef.current = "";
+      setPrivateReady(false);
+      setPrivateOn(false);
+      setPrivateRole(null);
+      setFault("Could not open that room.");
+    });
+    return () => {
+      cancelled = true;
+      privateSend.current = null;
+      privateKey.current = null;
+      setPrivateReady(false);
+      setPrivatePeers(0);
+      setPrivateLines([]);
+      setActivities([]);
+      void leave?.();
+    };
+  }, [privateOn, roomName]);
+
+  useEffect(() => {
+    if (!privateReady) return;
+    let stopped = false;
+    const sendActivity = async () => {
+      const channel = privateKey.current;
+      const send = privateSend.current;
+      if (!channel || !send || stopped) return;
+      const on = shareRef.current;
+      const text = on ? (activityRef.current || "In the studio").slice(0, 140) : "";
+      const sealed = await sealNote({ name: smonHandle(nameRef.current), text, at: Date.now(), kind: "activity", on }, channel.key);
+      if (!stopped) await send(sealed);
+    };
+    void sendActivity();
+    if (!shareActivity) return;
+    const timer = window.setInterval(() => void sendActivity(), 20000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [privateReady, shareActivity, activity]);
+
+  useEffect(() => {
+    if (!privateReady || privateRole !== "creator") return;
+    const channel = privateKey.current;
+    const send = privateSend.current;
+    if (!channel || !send) return;
+    let stopped = false;
+    const host = smonHandle(nameRef.current);
+    hostRef.current = host;
+    void sealNote({ name: host, text: JSON.stringify({ host, roles: grants }), at: Date.now(), kind: "roster" }, channel.key).then((sealed) => {
+      if (!stopped) return send(sealed);
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [privateReady, privateRole, grants]);
+
+  async function sendPublic() {
     const text = draft.replace(/\s+/g, " ").trim().slice(0, 500);
-    if (!text || !sendRef.current) return;
-    const payload = { name: nameRef.current, text, at: Date.now() };
-    const sealed = await sealChat(payload);
-    setLines((current) => [...current.slice(-80), { id: crypto.randomUUID(), ...payload, self: true }]);
+    const channel = publicKey.current;
+    if (!text || !channel || !publicSend.current) return;
+    const hidden = sealAddresses(text, browserAddressKey().publicKey);
+    const sealed = await sealNote({ name: smonHandle(nameRef.current), text: hidden, at: Date.now(), kind: "chat" }, channel.key);
+    setPublicLines((current) => [...current.slice(-80), { id: crypto.randomUUID(), peerId: "self", name: smonHandle(nameRef.current), text, self: true, at: Date.now() }]);
     setDraft("");
-    await sendRef.current(sealed);
+    await publicSend.current(sealed);
   }
 
-  const presence = !ready ? "Joining the room" : peers === 0 ? "You are the only one here" : peers === 1 ? "1 person with you" : `${peers} people with you`;
+  async function sendPrivate() {
+    const text = draft.replace(/\s+/g, " ").trim().slice(0, 500);
+    const channel = privateKey.current;
+    if (!text || !channel || !privateSend.current) return;
+    const hidden = sealAddresses(text, browserAddressKey().publicKey);
+    const sealed = await sealNote({ name: smonHandle(nameRef.current), text: hidden, at: Date.now(), kind: "chat" }, channel.key);
+    setPrivateLines((current) => [...current.slice(-80), { id: crypto.randomUUID(), peerId: "self", name: smonHandle(nameRef.current), text, self: true, at: Date.now() }]);
+    setDraft("");
+    await privateSend.current(sealed);
+  }
+
+  function openPrivate(name = roomName, pass = passphrase, created = true) {
+    const label = name.trim();
+    const secret = pass.trim();
+    if (label.length < 2 || secret.length < 8) {
+      setFault("Use a room name and a passphrase of 8 or more characters.");
+      setTab("private");
+      return;
+    }
+    setFault("");
+    setRoomName(label);
+    secretRef.current = secret;
+    setPassphrase("");
+    setPrivateRole(created ? "creator" : "member");
+    hostRef.current = created ? smonHandle(nameRef.current) : "";
+    setGrants({});
+    setPrivatePeople([]);
+    setPrivateOn(true);
+    setTab("private");
+  }
+
+  function createRoom() {
+    const label = `room${freshSecret().slice(0, 4)}`;
+    const secret = freshSecret();
+    setFault("");
+    setJoinKey("");
+    setPassphrase("");
+    setDraft("");
+    setShareActivity(false);
+    setPrivateLines([]);
+    setActivities([]);
+    setPrivatePeople([]);
+    setGrants({});
+    setMenu(null);
+    secretRef.current = secret;
+    hostRef.current = smonHandle(nameRef.current);
+    setRoomName(label);
+    setPrivateRole("creator");
+    setPrivateOn(true);
+    setTab("private");
+    const key = recoveryKey(label, secret);
+    setRoomRecovery(key);
+    setKeyNote("");
+    void navigator.clipboard.writeText(key).catch(() => undefined);
+  }
+
+  function closePrivate() {
+    setShareActivity(false);
+    secretRef.current = "";
+    setPassphrase("");
+    setDraft("");
+    setPrivateLines([]);
+    setActivities([]);
+    setPrivatePeople([]);
+    setGrants({});
+    setPrivateRole(null);
+    hostRef.current = "";
+    setPrivateOn(false);
+    setKeyNote("");
+    setRoomRecovery("");
+  }
+
+  function blockPerson(person: Person) {
+    setBlocked((current) => ({ ...current, [person.id]: person.name }));
+    setIncoming((current) => (current?.peerId === person.id ? null : current));
+    setMenu(null);
+  }
+
+  function unblockPerson(id: string) {
+    setFault("");
+    setBlocked((current) => {
+      if (!current[id]) return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    setMenu(null);
+  }
+
+  function connectPublic() {
+    scoreRef.current = 0;
+    setPosture("safe");
+    setFault("");
+    const handle = ensureSmon();
+    nameRef.current = handle;
+    setSmon(handle);
+    setOwned(Boolean(keptHandle()));
+    setPublicOn(true);
+  }
+
+  function disconnectPublic() {
+    if (!keptHandle()) {
+      burnGuest();
+      nameRef.current = "";
+      setSmon("");
+    }
+    setPeople([]);
+    setPublicLines([]);
+    setBlocked({});
+    setMenu(null);
+    setIncoming(null);
+    scoreRef.current = 0;
+    setPosture("safe");
+    setFault("");
+    setPublicOn(false);
+  }
+
+  async function endChannel() {
+    if (roleRef.current !== "creator") return;
+    const channel = privateKey.current;
+    const send = privateSend.current;
+    if (channel && send) {
+      const sealed = await sealNote({ name: smonHandle(nameRef.current), text: "end", at: Date.now(), kind: "close" }, channel.key);
+      await send(sealed);
+    }
+    closePrivate();
+  }
+
+  function grantPerson(person: Person, grant: "steward" | "member") {
+    if (roleRef.current !== "creator") return;
+    setGrants((current) => ({ ...current, [person.id]: grant }));
+    setMenu(null);
+  }
+
+  async function invitePerson(person: Person) {
+    if (roleRef.current === "member") {
+      setFault("The room creator has not given you invite access.");
+      setMenu(null);
+      return;
+    }
+    if (blockedRef.current[person.id]) {
+      setFault(`Unblock ${person.name} before inviting them.`);
+      setMenu(null);
+      return;
+    }
+    setFault("");
+    let label = roomName.trim();
+    let secret = secretRef.current;
+    if (!privateOn || !secret) {
+      label = label.length >= 2 ? label : `room${freshSecret().slice(0, 4)}`;
+      secret = secret || freshSecret();
+      setRoomName(label);
+      secretRef.current = secret;
+      setPrivateRole("creator");
+      hostRef.current = smonHandle(nameRef.current);
+      setPrivateOn(true);
+    }
+    const channel = publicKey.current;
+    if (!channel || !publicSend.current) {
+      setFault("Connect to the public room before inviting.");
+      return;
+    }
+    const sealed = await sealNote(
+      { name: smonHandle(nameRef.current), text: "", at: Date.now(), kind: "invite", room: label, pass: secret },
+      channel.key,
+    );
+    await publicSend.current(sealed, person.id);
+    const key = packKey(label, secret);
+    setKeyNote(key);
+    setMenu(null);
+    setTab("private");
+    try {
+      await navigator.clipboard.writeText(key);
+    } catch {
+      setKeyNote(key);
+    }
+  }
+
+  async function copyKey() {
+    const secret = secretRef.current;
+    const label = roomName.trim();
+    if (!secret || label.length < 2) return;
+    const key = packKey(label, secret);
+    setKeyNote(key);
+    try {
+      await navigator.clipboard.writeText(key);
+    } catch {
+      setKeyNote(key);
+    }
+  }
+
+  function joinWithKey() {
+    const parsed = unpackKey(joinKey);
+    if (!parsed) {
+      setFault("That recovery key is not valid.");
+      setTab("private");
+      return;
+    }
+    setJoinKey("");
+    if (parsed.creator) setRoomRecovery(joinKey.trim());
+    openPrivate(parsed.room, parsed.pass, parsed.creator);
+  }
+
+  function restoreRoom(event: FormEvent) {
+    event.preventDefault();
+    const token = joinKey.trim();
+    if (!token.startsWith(ROOM_RECOVERY)) {
+      setFault("That recovery key is not valid.");
+      setTab("private");
+      return;
+    }
+    joinWithKey();
+  }
+
+  endLocalRef.current = () => {
+    closePrivate();
+    setFault("The room creator ended this channel.");
+  };
+
+  const lines = tab === "public" ? publicLines : privateLines;
+  const ready = tab === "public" ? publicReady : privateReady;
+  const count = tab === "public" ? publicPeers : privatePeers;
+  const presence = tab === "public" && !publicOn ? "Off" : !ready ? "Connecting" : count === 0 ? "Just you" : count === 1 ? "1 here" : `${count} here`;
+  const accountLabel = owned ? "Permanent" : "Guest";
+  const chatTitle = tab === "public" ? "Public" : privateOn && roomName ? roomName : "Private";
+  const needle = find.trim().toLowerCase();
+  const roster = (tab === "public" ? people : privatePeople).filter((person) => !needle || person.name.includes(needle));
+  const publicPreview = publicLines.at(-1);
+  const privatePreview = privateLines.at(-1);
+  const sendLabel = tab === "private" && !privateOn && recoveryMode && joinKey.trim().startsWith(ROOM_RECOVERY) ? "Restore room" : "Send";
+  const postureTitle = posture === "safe" ? "Network safe" : posture === "probing" ? "Network being probed" : "Network compromised";
 
   return (
     <section className="talk room">
-      <div className="thread" ref={threadRef}>
-        {lines.length === 0 ? (
-          <div className="empty room-empty">
-            <h2>The room is quiet.</h2>
-            <p>Say something. It is sealed before it leaves, and the studio does not keep a copy.</p>
-          </div>
-        ) : (
-          lines.map((line) => (
-            <article key={line.id} className={`bubble ${line.self ? "user" : "assistant"}`}>
-              <div className="kicker">{line.self ? "You" : line.name}</div>
-              <div className="body">{line.text}</div>
-            </article>
-          ))
-        )}
-      </div>
-      <form
-        className="dock"
-        onSubmit={(event) => {
-          event.preventDefault();
-          send();
-        }}
-      >
-        <input
-          className="field room-name"
-          value={name}
-          maxLength={24}
-          aria-label="Your name"
-          onChange={(event) => setName(event.target.value)}
-        />
-        <textarea
-          value={draft}
-          rows={2}
-          placeholder="Message the room"
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              send();
-            }
-          }}
-        />
-        <button className="primary" type="submit" disabled={!ready || !draft.trim()}>
-          <ArrowUp size={16} strokeWidth={1.75} />
-          Send
-        </button>
-        <div className="hint">
-          <Users size={14} strokeWidth={1.75} />
-          {presence}
+      <aside className="chat-list">
+        <div className="chat-list-head">
+          <h2>Chat</h2>
+          <button type="button" title="New private room" aria-label="New private room" onClick={createRoom}>
+            <Plus size={18} strokeWidth={1.75} />
+          </button>
         </div>
-      </form>
+        <label className="chat-search">
+          <Search size={16} strokeWidth={1.75} />
+          <input
+            value={find}
+            placeholder="Search"
+            aria-label="Search chats and people"
+            title="Search chats and people"
+            onChange={(event) => setFind(event.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          className="chat-row"
+          data-active={tab === "public"}
+          hidden={Boolean(needle) && !"public".includes(needle) && !(publicPreview?.text.toLowerCase().includes(needle))}
+          onClick={() => { setTab("public"); setMenu(null); }}
+        >
+          <span className="chat-avatar" aria-hidden="true">P</span>
+          <span>
+            <strong>Public</strong>
+            <em>{publicPreview ? publicPreview.text : publicOn ? presence : "Disconnected"}</em>
+          </span>
+          {publicPreview ? <time>{clockLabel(publicPreview.at)}</time> : null}
+        </button>
+        <button
+          type="button"
+          className="chat-row"
+          data-active={tab === "private"}
+          hidden={Boolean(needle) && !"private".includes(needle) && !chatTitle.toLowerCase().includes(needle) && !(privatePreview?.text.toLowerCase().includes(needle))}
+          onClick={() => { setTab("private"); setMenu(null); }}
+        >
+          <span className="chat-avatar" aria-hidden="true">Pr</span>
+          <span>
+            <strong>{privateOn && roomName ? roomName : "Private"}</strong>
+            <em>{privatePreview ? privatePreview.text : privateOn ? "Open" : "Closed"}</em>
+          </span>
+          {privatePreview ? <time>{clockLabel(privatePreview.at)}</time> : null}
+        </button>
+      </aside>
+      <div className="chat-main">
+        <header className="chat-head">
+          <span className="chat-avatar" aria-hidden="true">{initials(chatTitle)}</span>
+          <div>
+            <strong>{chatTitle}</strong>
+            <em>{tab === "public" ? `${smon ? smonHandle(smon) : "guest"} · ${accountLabel}` : presence}</em>
+          </div>
+          <div className="chat-tools">
+            <span className="posture-dot" data-level={posture} title={postureTitle} role="status" aria-label={postureTitle} />
+            {tab === "public" ? (
+              publicOn ? (
+                <button type="button" title="Disconnect from the public network" aria-label="Disconnect from the public network" onClick={disconnectPublic}>
+                  <Unlink size={18} strokeWidth={1.75} />
+                </button>
+              ) : (
+                <button type="button" title="Connect to the public network" aria-label="Connect to the public network" onClick={connectPublic}>
+                  <Link2 size={18} strokeWidth={1.75} />
+                </button>
+              )
+            ) : privateOn ? (
+              <>
+                <button type="button" title="Copy room key" aria-label="Copy room key" onClick={() => void copyKey()}>
+                  <Link2 size={18} strokeWidth={1.75} />
+                </button>
+                <button type="button" title="Share what you are doing" aria-label="Share what you are doing" aria-pressed={shareActivity} data-active={shareActivity} onClick={() => setShareActivity((value) => !value)}>
+                  <Radio size={18} strokeWidth={1.75} />
+                </button>
+                {privateRole === "creator" ? (
+                  <>
+                    <button type="button" title="Keep the channel open" aria-label="Keep the channel open" aria-pressed={privateOn} onClick={() => setFault("")}>
+                      <Radio size={18} strokeWidth={1.75} />
+                    </button>
+                    <button type="button" title="End channel" aria-label="End channel" onClick={() => void endChannel()}>
+                      <Unlink size={18} strokeWidth={1.75} />
+                    </button>
+                  </>
+                ) : null}
+                <button type="button" title="Disconnect from this room" aria-label="Disconnect from this room" onClick={closePrivate}>
+                  <LogOut size={18} strokeWidth={1.75} />
+                </button>
+              </>
+            ) : null}
+            {tab === "private" ? (
+              <button
+                type="button"
+                title="Recovery"
+                aria-label="Recovery"
+                aria-pressed={recoveryMode}
+                data-active={recoveryMode}
+                onClick={() => setRecoveryMode((on) => !on)}
+              >
+                <KeyRound size={18} strokeWidth={1.75} />
+              </button>
+            ) : null}
+            <button type="button" title="People" aria-label="People" aria-pressed={peopleOpen} data-active={peopleOpen} onClick={() => { setPeopleOpen((open) => !open); setAccountOpen(false); }}>
+              <Users size={18} strokeWidth={1.75} />
+            </button>
+            <button type="button" title={owned ? "Permanent account" : "Guest account"} aria-label="Account" aria-pressed={accountOpen} data-active={accountOpen} onClick={() => { setAccountOpen((open) => !open); setPeopleOpen(false); }}>
+              <UserRound size={18} strokeWidth={1.75} />
+            </button>
+          </div>
+        </header>
+        {accountOpen ? (
+          <div className="chat-panel">
+            <button type="button" title="Permanent name" onClick={() => onOpenAccount?.()}>Permanent name</button>
+          </div>
+        ) : null}
+        {incoming ? (
+          <div className="chat-banner">
+            <span>{incoming.from} invited you</span>
+            <button
+              type="button"
+              title="Join this private room"
+              onClick={() => {
+                openPrivate(incoming.room, incoming.pass, false);
+                setIncoming(null);
+              }}
+            >
+              Join
+            </button>
+          </div>
+        ) : null}
+        {fault ? <p className="chat-fault">{fault}</p> : null}
+        {recoveryMode && roomRecovery ? (
+          <section className="restore-flow" aria-label="Recovery key">
+            <label>
+              Recovery key
+              <input readOnly value={roomRecovery} aria-label="Room recovery key" title="Recovery key" />
+            </label>
+            <button type="button" onClick={() => void navigator.clipboard.writeText(roomRecovery).then(() => setKeyNote(roomRecovery), () => setKeyNote(roomRecovery))}>Copy recovery key</button>
+          </section>
+        ) : null}
+        {recoveryMode && keyNote ? <p className="chat-fault">Recovery key copied</p> : null}
+        <div className="chat-stream">
+          <div className="thread" ref={threadRef}>
+            {lines.length === 0 ? (
+              tab === "private" && !privateOn && recoveryMode ? (
+                <form className="restore-flow" aria-label="Restore a private room" onSubmit={restoreRoom}>
+                  <label>
+                    Recovery key
+                    <textarea
+                      value={joinKey}
+                      rows={3}
+                      placeholder="Recovery key"
+                      aria-label="Room recovery key"
+                      title="Recovery key"
+                      onChange={(event) => { setJoinKey(event.target.value.trim()); setFault(""); }}
+                    />
+                  </label>
+                  <button type="submit" disabled={!joinKey.trim().startsWith(ROOM_RECOVERY)}>Restore</button>
+                </form>
+              ) : null
+            ) : (
+              <>
+                <p className="chat-day">Today {clockLabel(lines[0].at)}</p>
+                {lines.map((line) => (
+                  <article key={line.id} className={`msg${line.self ? " self" : ""}`}>
+                    {line.self ? null : tab === "public" ? (
+                      <button type="button" className="msg-name" title={line.name} onClick={() => { setPeopleOpen(true); setMenu({ id: line.peerId, name: line.name }); }}>
+                        {line.name}
+                      </button>
+                    ) : (
+                      <span className="msg-name">{line.name}</span>
+                    )}
+                    <p>{line.text}</p>
+                    <time>{clockLabel(line.at)}</time>
+                  </article>
+                ))}
+              </>
+            )}
+          </div>
+          {peopleOpen ? (
+            <aside className="chat-people">
+              <strong>People</strong>
+              <em>{presence}</em>
+              {roster.map((person) => (
+                <button key={person.id} type="button" title={person.name} onClick={() => setMenu(person)}>
+                  <span className="chat-avatar" aria-hidden="true">{initials(person.name)}</span>
+                  {person.name}{grants[person.id] === "steward" ? " · steward" : ""}
+                </button>
+              ))}
+              {menu && tab === "public" ? (
+                <div className="chat-menu" role="menu" aria-label={menu.name}>
+                  <button type="button" title="Invite to a private room" disabled={Boolean(blocked[menu.id]) || privateRole === "member"} onClick={() => void invitePerson(menu)}>Invite</button>
+                  {blocked[menu.id] ? (
+                    <button type="button" title="Unblock" onClick={() => unblockPerson(menu.id)}>Unblock</button>
+                  ) : (
+                    <button type="button" title="Block invites both ways" onClick={() => blockPerson(menu)}>Block</button>
+                  )}
+                </div>
+              ) : null}
+              {menu && tab === "private" && privateRole === "creator" ? (
+                <div className="chat-menu" role="menu" aria-label={menu.name}>
+                  <button type="button" title="Grant steward" onClick={() => grantPerson(menu, "steward")}>Steward</button>
+                  <button type="button" title="Grant member" onClick={() => grantPerson(menu, "member")}>Member</button>
+                </div>
+              ) : null}
+            </aside>
+          ) : null}
+        </div>
+        {tab === "private" && privateOn && activities.length > 0 ? (
+          <p className="chat-activity">{activities.map((item) => `${item.name}: ${item.text}`).join(" · ")}</p>
+        ) : null}
+        <form
+          className="chat-compose"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (tab === "public") void sendPublic();
+            else if (privateReady) void sendPrivate();
+            else if (recoveryMode && joinKey.trim()) joinWithKey();
+          }}
+        >
+          <div className="chat-entry">
+            <textarea
+              value={draft}
+              rows={1}
+              placeholder="Type a message"
+              title="Type a message"
+              disabled={(tab === "public" && !publicReady) || (tab === "private" && !privateReady)}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  if (tab === "public") void sendPublic();
+                  else if (privateReady) void sendPrivate();
+                }
+              }}
+            />
+            <button
+              type="submit"
+              title={sendLabel}
+              aria-label={sendLabel}
+              disabled={tab === "public" ? !publicReady || !draft.trim() : privateReady ? !draft.trim() : !(recoveryMode && joinKey.trim().startsWith(ROOM_RECOVERY))}
+            >
+              <Send size={16} strokeWidth={1.75} />
+            </button>
+          </div>
+        </form>
+      </div>
     </section>
   );
 }

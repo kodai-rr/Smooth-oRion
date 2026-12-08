@@ -81,7 +81,7 @@ export default function Broadcast() {
       {feed.kind === "camera" && feed.still ? (
         <img src={stamp ? `${feed.still}?t=${stamp}` : feed.still} alt={feed.title} />
       ) : null}
-      <p className="note">{feed.credit}. Public broadcast and earth cameras. Street cameras stay off this desk.</p>
+      <p className="note">{feed.credit}</p>
     </div>
   );
 }

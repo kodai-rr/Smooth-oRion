@@ -4,6 +4,7 @@ import { readSession, removeSession, writeSession } from "./store";
 import type { PublicSession, SessionData } from "./types";
 import { emptyStats } from "./stats";
 import { envKeyName, modelLabel, modelTier, PROVIDER_IDS, safeModel, safeProvider, type ProviderId } from "./models";
+import { rememberClient } from "./pqc-keyring";
 
 const COOKIE = "kodai_sid";
 const MAX_AGE = 60 * 60 * 24 * 30;
@@ -188,6 +189,7 @@ function localOrigin(request: Request) {
 }
 
 export function originFrom(request: Request) {
+  rememberClient(request);
   // Stay on the host and port that set the session cookie. APP_URL can point at
   // a different local server, which drops the cookie and renders a broken page.
   const local = localOrigin(request);

@@ -3,6 +3,7 @@ import { cleanPost, draftMessages, type ChatTurn } from "@/lib/grok";
 import { completeChat, GrokError, streamChat } from "@/lib/llm";
 import { credentials, withSession } from "@/lib/session";
 import { scrub } from "@/lib/security";
+import { rememberClient } from "@/lib/pqc-keyring";
 import { bump } from "@/lib/stats";
 import { authorizedToken, createPost, rememberPost, XError } from "@/lib/x";
 
@@ -28,6 +29,7 @@ function asTurns(value: unknown): ChatTurn[] | null {
 }
 
 export async function POST(request: Request) {
+  rememberClient(request);
   const body = (await request.json().catch(() => null)) as {
     mode?: string;
     messages?: unknown;

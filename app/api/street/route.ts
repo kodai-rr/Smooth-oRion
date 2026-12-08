@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { rememberClient } from "@/lib/pqc-keyring";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,7 @@ function photoUrl(name: string | undefined) {
 }
 
 export async function GET(request: Request) {
+  rememberClient(request);
   const url = new URL(request.url);
   const lat = Number(url.searchParams.get("lat"));
   const lon = Number(url.searchParams.get("lon"));

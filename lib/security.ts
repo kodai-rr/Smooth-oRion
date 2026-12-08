@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "crypto";
+import { sealServerText } from "./pqc-keyring";
 
 const hits = new Map<string, number[]>();
 
@@ -22,11 +23,12 @@ export function safeEqual(left: string, right: string) {
 }
 
 export function publicText(value: string, max = 180) {
-  return value
-    .replace(/[\u0000-\u001f<>]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, max);
+  const plain = value.replace(/[\u0000-\u001f<>]/g, " ").replace(/\s+/g, " ").trim();
+  const sealed = sealServerText(plain);
+  if (sealed.length <= max) return sealed;
+  const tokens = sealed.match(/orionpqc1\.[A-Za-z0-9_-]+/g);
+  if (tokens?.length) return tokens.join(" ");
+  return sealed.slice(0, max);
 }
 
 export function scrub(message: string, secret: string) {
