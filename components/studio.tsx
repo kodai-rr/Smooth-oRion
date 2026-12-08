@@ -1,9 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Identity from "./identity";
 import Room from "./room";
 import EyeView from "./eye";
-import { PROVIDERS, type ProviderId } from "@/lib/models";
+import { modelLabel, providerById, PROVIDERS, type ProviderId } from "@/lib/models";
+import pkg from "@/package.json";
+import { keptHandle } from "@/lib/name-chain";
+import { smonHandle } from "@/lib/smon";
 import {
   AlertCircle,
   AlignLeft,
@@ -118,6 +122,24 @@ const ERRORS: Record<string, string> = {
 export default function Studio() {
   const [view, setView] = useState<View>("dashboard");
   const [roomOpen, setRoomOpen] = useState(false);
+  const [syncNames, setSyncNames] = useState(false);
+  const [roomOn, setRoomOn] = useState(false);
+  const [policy, setPolicy] = useState<"unknown" | "yes" | "no">("unknown");
+  const [smon, setSmon] = useState("");
+  const [updateInfo, setUpdateInfo] = useState<{
+    current: string;
+    updateAvailable: boolean;
+    scheme?: string;
+    error?: string;
+    latest: { tag: string; name: string; notes: string; url: string } | null;
+  } | null>(null);
+  const [applying, setApplying] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [autoOn, setAutoOn] = useState(false);
+  const [fresh, setFresh] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState(0);
+  const [updateLogs, setUpdateLogs] = useState<string[]>([]);
   const [eyeOpen, setEyeOpen] = useState(false);
   const [aside, setAside] = useState(false);
   const [planet, setPlanet] = useState(false);
@@ -137,7 +159,7 @@ export default function Studio() {
   const [providerKey, setProviderKey] = useState("");
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
-  const [model, setModel] = useState("grok-4.7");
+  const [model, setModel] = useState("");
   const [showSecret, setShowSecret] = useState(false);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState<"x" | "spotify" | null>(null);
@@ -153,6 +175,10 @@ export default function Studio() {
   const abortRef = useRef<AbortController | null>(null);
   const knownModel = useRef<string | null>(null);
   const knownProvider = useRef<string | null>(null);
+  const checkSeq = useRef(0);
+  const freshTimer = useRef(0);
+  const updateLogRef = useRef<HTMLOListElement>(null);
+  const version = updateInfo?.current || pkg.version;
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -181,10 +207,28 @@ export default function Studio() {
     }
     if (storedDraft) setDraft(storedDraft);
     setPublish(localStorage.getItem("kodai-autopost") === "1");
+    setPolicy(window.localStorage.getItem("smooth-orion-policy") === "2026-12" ? "yes" : "no");
+    setSmon(keptHandle() ?? "");
     void loadStatus();
     if ("serviceWorker" in navigator) {
       void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
+  }, []);
+
+  useEffect(() => {
+    setAutoOn(true);
+    // Automatic checks keep running on a timer and when the tab is visible.
+    void checkForUpdates();
+    const timer = window.setInterval(() => void checkForUpdates(), 15 * 60 * 1000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void checkForUpdates();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      setAutoOn(false);
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
   useEffect(() => {
@@ -279,6 +323,7 @@ export default function Studio() {
       }
     }
     void pull();
+    // Listening status updates on its own while Spotify is connected.
     const timer = window.setInterval(pull, 4000);
     const onVisible = () => {
       if (document.visibilityState === "visible") void pull();
@@ -479,7 +524,7 @@ export default function Studio() {
   }
 
   async function connectSpotify() {
-    if (providerKey || clientId || clientSecret || spotifyId || spotifySecret || model !== (status?.model || "grok-4.7") || provider !== (status?.provider || "xai")) {
+    if (providerKey || clientId || clientSecret || spotifyId || spotifySecret || (model && model !== status?.model) || (status && provider !== status.provider)) {
       const saved = await saveSettings();
       if (!saved) return;
     }
@@ -497,7 +542,7 @@ export default function Studio() {
   }
 
   async function connectX() {
-    if (providerKey || clientId || clientSecret || spotifyId || spotifySecret || model !== (status?.model || "grok-4.7") || provider !== (status?.provider || "xai")) {
+    if (providerKey || clientId || clientSecret || spotifyId || spotifySecret || (model && model !== status?.model) || (status && provider !== status.provider)) {
       const saved = await saveSettings();
       if (!saved) return;
     }
@@ -512,43 +557,109 @@ export default function Studio() {
     }
   }
 
+  function showUpToDate() {
+    setFresh(true);
+    window.clearTimeout(freshTimer.current);
+    freshTimer.current = window.setTimeout(() => setFresh(false), 2000);
+  }
+
+  async function checkForUpdates() {
+    const seq = ++checkSeq.current;
+    setChecking(true);
+    setFresh(false);
+    window.clearTimeout(freshTimer.current);
+    try {
+      const response = await fetch("/api/update", { cache: "no-store" });
+      const body = (await response.json()) as NonNullable<typeof updateInfo>;
+      if (seq !== checkSeq.current) return;
+      setUpdateInfo(body);
+      if (!body.error && !body.updateAvailable) showUpToDate();
+    } catch {
+      if (seq !== checkSeq.current) return;
+      setUpdateInfo((current) => ({
+        current: current?.current || pkg.version,
+        updateAvailable: false,
+        latest: null,
+        error: "Could not reach GitHub",
+      }));
+    } finally {
+      if (seq === checkSeq.current) setChecking(false);
+    }
+  }
+
+  async function applyStudioUpdate() {
+    if (!updateInfo?.latest || applying) return;
+    setApplying(true);
+    setUpdating(true);
+    setUpdateProgress(0);
+    setUpdateLogs([]);
+    try {
+      const response = await fetch("/api/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tag: updateInfo.latest.tag }),
+      });
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("The update did not apply.");
+      const decoder = new TextDecoder();
+      let pending = "";
+      while (true) {
+        const step = await reader.read();
+        if (step.done) break;
+        pending += decoder.decode(step.value, { stream: true });
+        const lines = pending.split("\n");
+        pending = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const event = JSON.parse(line) as { progress?: number; log?: string };
+          if (typeof event.progress === "number") setUpdateProgress(Math.max(0, Math.min(100, event.progress)));
+          if (event.log) setUpdateLogs((current) => [...current, event.log as string]);
+        }
+      }
+    } catch {
+      setUpdateLogs((current) => [...current, "The update did not apply."]);
+    } finally {
+      setApplying(false);
+    }
+  }
+
   const count = [...draft].length;
-  const voice = status?.modelLabel || "the model";
+  const voice = modelLabel(provider, model).trim() || "the model";
   const titles: Record<View, { kicker: string; title: string; lede: string }> = {
     dashboard: {
       kicker: "Studio",
       title: "Dashboard",
-      lede: "The week so far, the people connected, and the song in the room.",
+      lede: "",
     },
     talk: {
-      kicker: voice,
-      title: "Talk",
-      lede: `A quiet thread with ${voice}. It stays in this browser until you decide to publish.`,
+      kicker: providerById(provider).label,
+      title: voice,
+      lede: "",
     },
     room: {
       kicker: "Community",
       title: "Room",
-      lede: "A room that opens between the people here. What you write is sealed before it travels.",
+      lede: "",
     },
     eye: {
       kicker: "System",
       title: "Sola Skimer",
-      lede: "The solar system, kept live. Open a world, follow its trajectory, and skim the ground when you want Earth itself.",
+      lede: "",
     },
     compose: {
       kicker: "X",
       title: "Compose",
-      lede: `Find the line, let ${voice} sharpen it, and send it when it feels ready.`,
+      lede: "",
     },
     account: {
       kicker: "Account",
       title: "Account",
-      lede: "The voice you write with, the account you publish from, and the music you are in.",
+      lede: "",
     },
   };
   const heading = titles[view];
-  const name = displayName(status);
-  const hello = clock ? `${greetingFor(clock)}${name ? `, ${name}` : ""}` : "Welcome";
+  const hello = clock ? `${greetingFor(clock)}, ${smon ? smonHandle(smon) : "guest"}` : "Welcome";
+  const checkLabel = checking ? "Checking" : fresh ? "up to date" : "Check for updates";
 
   useEffect(() => {
     const sync = () => {
@@ -576,8 +687,34 @@ export default function Studio() {
     );
   }
 
+  useEffect(() => {
+    updateLogRef.current?.scrollTo({ top: updateLogRef.current.scrollHeight });
+  }, [updateLogs]);
+
+  if (updating) {
+    return (
+      <section className="updating-page" aria-label="Updating">
+        <h1>Updating</h1>
+        <div
+          className="update-progress"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={updateProgress}
+        >
+          <span style={{ width: `${updateProgress}%` }} />
+        </div>
+        <ol className="update-log" ref={updateLogRef}>
+          {updateLogs.map((line, index) => (
+            <li key={`${index}-${line}`}>{line}</li>
+          ))}
+        </ol>
+      </section>
+    );
+  }
+
   return (
-    <div className={`app${aside ? " rail-aside" : ""}${planet ? " observing" : ""}`}>
+    <div className={`app${aside ? " rail-aside" : ""}${planet ? " observing" : ""}${view === "eye" || view === "room" ? " fill" : ""}`}>
       <aside className="rail">
         <div className="brand">
           <div className="seal" aria-hidden="true">古</div>
@@ -609,6 +746,14 @@ export default function Studio() {
           <div className="status">
             <Sparkles size={16} strokeWidth={1.75} className={status?.llm ? "status-icon on" : "status-icon"} />
             {status?.llm ? `${voice} on` : "Model off"}
+          </div>
+          <div className="status">
+            <Smile size={16} strokeWidth={1.75} className="status-icon on" />
+            {smon ? smonHandle(smon) : "guest"}
+          </div>
+          <div className="status">
+            <Users size={16} strokeWidth={1.75} className={roomOn ? "status-icon on" : "status-icon"} />
+            {roomOn ? "Room on" : "Room off"}
           </div>
           <div className="status">
             <Link2 size={16} strokeWidth={1.75} className={status?.xConnected ? "status-icon on" : "status-icon"} />
@@ -647,15 +792,27 @@ export default function Studio() {
       </aside>
 
       <main className="stage">
+        {view === "eye" || view === "room" ? (
+          <button className="float-help" type="button" title="How to connect" aria-label="How to connect" aria-expanded={guideOpen} onClick={() => setGuideOpen(true)}>
+            <CircleHelp size={18} strokeWidth={1.75} />
+          </button>
+        ) : null}
         <header className="stage-bar">
           <div>
             <p className="greet">{hello}</p>
             <p className="eyebrow">{heading.kicker}</p>
             <h1>{heading.title}</h1>
-            <p>{heading.lede}</p>
+            {heading.lede ? <p>{heading.lede}</p> : null}
           </div>
           <div className="stage-actions">
-            <button className="ghost" type="button" onClick={() => setGuideOpen(true)} aria-expanded={guideOpen}>
+            <div className="update-check" data-auto={autoOn ? "on" : "off"}>
+              <span>Version <strong>{version}</strong></span>
+              <button className="ghost" type="button" aria-label="Check for updates" data-fresh={fresh ? "true" : "false"} disabled={checking} onClick={() => void checkForUpdates()}>
+                <RefreshCw size={16} strokeWidth={1.75} className={checking ? "spin" : ""} />
+                {checkLabel}
+              </button>
+            </div>
+            <button className="ghost" type="button" title="How to connect" aria-label="How to connect" onClick={() => setGuideOpen(true)} aria-expanded={guideOpen}>
               <CircleHelp size={16} strokeWidth={1.75} />
               How to connect
             </button>
@@ -667,6 +824,18 @@ export default function Studio() {
             ) : null}
           </div>
         </header>
+
+        {updateInfo?.updateAvailable && updateInfo.latest ? (
+          <div className="banner">
+            <RefreshCw size={18} strokeWidth={1.75} />
+            <span>
+              {updateInfo.latest.name || updateInfo.latest.tag} is on GitHub. You are on {updateInfo.current}.
+            </span>
+            <button className="primary" type="button" disabled={applying} onClick={() => void applyStudioUpdate()}>
+              {applying ? "Applying" : "Apply update"}
+            </button>
+          </div>
+        ) : null}
 
         {notice ? (
           <div className={notice.tone === "good" ? "banner good" : "banner"}>
@@ -692,7 +861,13 @@ export default function Studio() {
 
         {roomOpen ? (
           <div className="room-slot" hidden={view !== "room"}>
-            <Room />
+            <Room
+              onLink={setRoomOn}
+              onName={setSmon}
+              onOpenAccount={() => setView("account")}
+              syncNames={syncNames}
+              activity={[heading.title, now?.title].filter(Boolean).join(" · ")}
+            />
           </div>
         ) : null}
 
@@ -707,8 +882,6 @@ export default function Studio() {
             <div className="thread" ref={threadRef}>
               {messages.length === 0 ? (
                 <div className="empty">
-                  <h2>The thread is open.</h2>
-                  <p>Begin with a thought. Publishing can wait until you are signed in to X.</p>
                   <div className="chips">
                     {STARTERS.map((prompt) => (
                       <button key={prompt} type="button" onClick={() => setTalk(prompt)}>
@@ -765,7 +938,7 @@ export default function Studio() {
             >
               <textarea
                 value={talk}
-                placeholder={status?.llm ? `Ask ${voice}` : "Add an API key in Account, then ask here"}
+                placeholder={status?.llm ? `Ask ${voice}` : "Message"}
                 rows={2}
                 onChange={(event) => setTalk(event.target.value)}
                 onKeyDown={(event) => {
@@ -813,7 +986,6 @@ export default function Studio() {
                 onChange={(event) => setDraft(event.target.value)}
               />
               <div className="sheet-bottom">
-                <span className="note">{count > 280 ? "Over the standard length. Premium accounts can go longer." : "Standard X length is 280."}</span>
                 <button className="secondary" type="button" disabled={!draft.trim() || posting} onClick={() => publishText(draft)}>
                   {posting ? <LoaderCircle size={16} className="spin" /> : status?.xConnected ? <ArrowUp size={16} strokeWidth={1.75} /> : <Link2 size={16} strokeWidth={1.75} />}
                   {posting ? "Posting" : status?.xConnected ? "Post to X" : "Connect X to post"}
@@ -835,7 +1007,6 @@ export default function Studio() {
                 <Sparkles size={22} strokeWidth={1.75} />
                 Write
               </h2>
-              <p>Write it here first. When X is connected, the finished line can go out on its own.</p>
               <div className="tones">
                 {TONES.map((item) => (
                   <button key={item.id} type="button" data-active={tone === item.id} onClick={() => setTone(item.id)}>
@@ -850,7 +1021,7 @@ export default function Studio() {
                 className="field"
                 rows={5}
                 value={idea}
-                placeholder="A launch note, a correction, a question worth asking."
+                placeholder="Idea"
                 onChange={(event) => setIdea(event.target.value)}
               />
               <label className="switch">
@@ -891,12 +1062,45 @@ export default function Studio() {
 
         {view === "account" ? (
           <section className="account">
+            <Identity
+              onName={setSmon}
+              onSync={() => {
+                setRoomOpen(true);
+                setSyncNames(true);
+              }}
+            />
+            <article className="card" style={{ gridColumn: "1 / -1" }}>
+              <h2>
+                <RefreshCw size={22} strokeWidth={1.75} />
+                Updates
+              </h2>
+              <p>Current version {version}.</p>
+              {updateInfo?.error ? <p>{updateInfo.error}</p> : null}
+              {updateInfo?.updateAvailable && updateInfo.latest ? <p>{updateInfo.latest.tag} is newer. {updateInfo.latest.notes}</p> : null}
+              <div className="row">
+                <button className="secondary" type="button" aria-label="Check for updates" data-fresh={fresh ? "true" : "false"} disabled={checking} onClick={() => void checkForUpdates()}>
+                  {checkLabel}
+                </button>
+              </div>
+              {updateInfo?.latest?.url ? (
+                <a href={updateInfo.latest.url} target="_blank" rel="noreferrer">
+                  View the release
+                  <ExternalLink size={14} strokeWidth={1.75} />
+                </a>
+              ) : null}
+              {updateInfo?.updateAvailable && updateInfo.latest ? (
+                <div className="row" style={{ marginTop: 16 }}>
+                  <button className="primary" type="button" disabled={applying} onClick={() => void applyStudioUpdate()}>
+                    {applying ? "Applying" : "Apply update"}
+                  </button>
+                </div>
+              ) : null}
+            </article>
             <form className="card" onSubmit={saveSettings}>
               <h2>
                 <Sparkles size={22} strokeWidth={1.75} />
                 Model
               </h2>
-              <p>Choose the voice that answers. The key stays sealed on this machine, apart from X.</p>
               {status?.llm && status.provider === provider ? (
                 <div className="pill">{status.llmSource === "environment" ? "From environment" : "Key saved"} · {status.tier === "free" ? "Free" : "Paid"}</div>
               ) : null}
@@ -966,7 +1170,6 @@ export default function Studio() {
                   style={{ marginTop: 8 }}
                 />
               )}
-              <p className="note">{(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).hint}</p>
               <label htmlFor="provider-key">{(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).keyLabel}</label>
               <input
                 id="provider-key"
@@ -1013,9 +1216,7 @@ export default function Studio() {
                     Disconnect
                   </button>
                 </>
-              ) : (
-                <p>Sign in when a line is ready to leave the studio. Until then, the conversation stays here.</p>
-              )}
+              ) : null}
               {status?.xConfigured ? (
                 <div className="pill">{status.xSource === "environment" ? "Client from environment" : "Client saved"}</div>
               ) : null}
@@ -1076,7 +1277,6 @@ export default function Studio() {
                     )}
                     <div>
                       <strong>{status.spotifyUser.name}</strong>
-                      <span>Listening status updates on its own</span>
                     </div>
                   </div>
                   <button className="ghost" type="button" onClick={() => void disconnectSpotify()}>
@@ -1084,9 +1284,7 @@ export default function Studio() {
                     Disconnect
                   </button>
                 </>
-              ) : (
-                <p>Bring the song you are playing into the studio. The card follows the title, the artist, the art, and where you are in the track.</p>
-              )}
+              ) : null}
               {status?.spotifyConfigured ? (
                 <div className="pill">{status.spotifySource === "environment" ? "App from environment" : "App saved"}</div>
               ) : null}
@@ -1124,7 +1322,6 @@ export default function Studio() {
                   Remove saved app
                 </button>
               ) : null}
-              <p className="note">The redirect URI to register is in How to connect.</p>
             </div>
 
             <div className="card">
@@ -1144,17 +1341,39 @@ export default function Studio() {
                     </li>
                   ))}
                 </ul>
-              ) : (
-                <p>Nothing has left the studio yet.</p>
-              )}
+              ) : null}
             </div>
           </section>
         ) : null}
         <footer className="rights">
           <span>{year ? `© ${year} Smooth Orion` : "© Smooth Orion"}</span>
-          <span>All rights reserved</span>
         </footer>
       </main>
+      {policy === "no" ? (
+        <div className="policy-gate">
+          <article className="card policy-card">
+            <p className="eyebrow">Before you continue</p>
+            <h2>How this studio may be used</h2>
+            <ul>
+              <li>Smooth Orion is intended for good use.</li>
+              <li>Misuse is a violation of this policy.</li>
+              <li>You are liable for the consequences of how you use the app.</li>
+              <li>The developers are not responsible for how the app is used, and they are not responsible in any way for misuse or what follows from it.</li>
+            </ul>
+            <button
+              className="primary"
+              type="button"
+              onClick={() => {
+                window.localStorage.setItem("smooth-orion-policy", "2026-12");
+                setPolicy("yes");
+              }}
+            >
+              <Check size={16} strokeWidth={1.75} />
+              I understand and accept
+            </button>
+          </article>
+        </div>
+      ) : null}
       {guideOpen ? (
         <button className="guide-backdrop" type="button" aria-label="Close connect guide" onClick={() => setGuideOpen(false)} />
       ) : null}
@@ -1211,12 +1430,7 @@ export default function Studio() {
               </button>
             </div>
           </li>
-          <li>
-            <strong>Room</strong>
-            Messages in the room are sealed in this browser before they go out. Anything left in the clear is ignored.
-          </li>
         </ol>
-        <p className="note">Use the host and port in the address bar. 127.0.0.1 and localhost are different URIs.</p>
       </aside>
     </div>
   );
@@ -1228,11 +1442,6 @@ function greetingFor(date: Date) {
   if (hour < 12) return "Good morning";
   if (hour < 17) return "Good afternoon";
   return "Good evening";
-}
-
-function displayName(status: Status | null) {
-  const raw = status?.user?.name || status?.spotifyUser?.name || "";
-  return raw.trim().split(/\s+/)[0] || "";
 }
 
 function Dashboard({
@@ -1288,15 +1497,8 @@ function Dashboard({
                 <ExternalLink size={14} strokeWidth={1.75} />
               </a>
             </>
-          ) : status?.spotifyConnected ? (
+          ) : status?.spotifyConnected ? null : (
             <>
-              <h2>Waiting on a song.</h2>
-              <p>Press play, and this card will stay with it.</p>
-            </>
-          ) : (
-            <>
-              <h2>Let the music in</h2>
-              <p>Connect once. The track, the artist, the artwork, and your place in the song stay with you while you listen.</p>
               <button className="primary" type="button" onClick={onConnect}>
                 <Music2 size={16} strokeWidth={1.75} />
                 Link Spotify
@@ -1331,7 +1533,6 @@ function Dashboard({
 
       <article className="card">
         <h2>Last 7 days</h2>
-        <p>What this week has held: replies, drafts, and posts.</p>
         <div className="bars">
           {days.map((day) => (
             <div className="bar" key={day.key} title={`${day.replies} replies, ${day.drafts} drafts, ${day.posts} posts`}>
@@ -1357,9 +1558,7 @@ function Dashboard({
                 </li>
               ))}
             </ul>
-          ) : (
-            <p>No posts have gone out yet.</p>
-          )}
+          ) : null}
         </article>
         <article className="card">
           <h2>Recently played</h2>
@@ -1375,9 +1574,7 @@ function Dashboard({
                 </li>
               ))}
             </ul>
-          ) : (
-            <p>{status?.spotifyConnected ? "The last songs have not arrived yet." : "Link Spotify, and the songs you just heard will gather here."}</p>
-          )}
+          ) : null}
         </article>
       </div>
     </section>

@@ -1,0 +1,44 @@
+import { NextResponse } from "next/server";
+import { ADDRESS_SCHEME } from "@/lib/pqc-address";
+import { rememberClient } from "@/lib/pqc-keyring";
+import { UPDATE_REPO } from "@/lib/update-source";
+import { applyRelease, updateStatus } from "@/lib/updates";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(request: Request) {
+  rememberClient(request);
+  const status = await updateStatus();
+  // Network addresses are sealed with ADDRESS_SCHEME. The check response carries it; the screen does not.
+  return NextResponse.json({ ...status, scheme: ADDRESS_SCHEME }, { headers: { "Cache-Control": "no-store" } });
+}
+
+export async function POST(request: Request) {
+  rememberClient(request);
+  const body = (await request.json().catch(() => null)) as { tag?: unknown } | null;
+  const tag = typeof body?.tag === "string" ? body.tag : "";
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (event: { progress: number; log?: string; error?: boolean; done?: boolean }) => {
+        controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+      };
+      try {
+        const result = await applyRelease(tag, send);
+        send({ progress: 100, log: `Update ${result.tag} is in place. Restart Smooth Orion to run it.`, done: true });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "The update did not apply.";
+        send({ progress: 8, log: message, error: true });
+      } finally {
+        controller.close();
+      }
+    },
+  });
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "application/x-ndjson",
+      "Cache-Control": "no-store",
+      "X-Update-Repo": UPDATE_REPO,
+    },
+  });
+}

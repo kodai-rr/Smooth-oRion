@@ -8,6 +8,7 @@ import { promises as fs } from "fs";
 import path from "path";
 import { DatabaseSync } from "node:sqlite";
 import type { SessionData } from "./types";
+import { openServerText, sealServerText } from "./pqc-keyring";
 
 const MAX_AGE_MS = 1000 * 60 * 60 * 24 * 30;
 const LEGACY_DIR = path.join(process.cwd(), "data", "sessions");
@@ -221,7 +222,7 @@ function writeUnlocked(db: DatabaseSync, id: string, data: SessionData) {
          payload = excluded.payload,
          updated_at = excluded.updated_at,
          expires_at = excluded.expires_at`,
-    ).run(id, encoded, existing?.created_at ?? now, now, expires);
+    ).run(id, sealServerText(encoded), existing?.created_at ?? now, now, expires);
     db.prepare("DELETE FROM secrets WHERE session_id = ?").run(id);
     const insert = db.prepare(
       "INSERT INTO secrets (session_id, name, cipher, updated_at) VALUES (?, ?, ?, ?)",
@@ -291,7 +292,7 @@ export async function readSession(id: string): Promise<SessionData | null> {
   }
   const now = Date.now();
   db().prepare("UPDATE sessions SET updated_at = ?, expires_at = ? WHERE id = ?").run(now, now + MAX_AGE_MS, id);
-  const payload = parseSession(row.payload);
+  const payload = parseSession(openServerText(row.payload));
   const secrets = new Map<string, string>();
   const rows = db().prepare("SELECT name, cipher FROM secrets WHERE session_id = ?").all(id) as {
     name: string;

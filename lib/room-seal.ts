@@ -1,40 +1,33 @@
+import { isKeptName, normalizeName } from "./name-chain";
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-const SECRET = "kodai-lounge-seal-v1-9f3c2a";
-const SALT = encoder.encode("kodai-community-lounge");
-
-export const roomPassword = SECRET;
-
 export type SealedMessage = {
-  v: 1;
+  v: 2;
   iv: string;
   ct: string;
 };
 
-type ChatPayload = {
+export type RoomNote = {
   name: string;
   text: string;
   at: number;
+  kind: "chat" | "activity" | "invite" | "hello" | "roster" | "close";
+  on?: boolean;
+  room?: string;
+  pass?: string;
 };
 
-let keyPromise: Promise<CryptoKey> | null = null;
+export type RoomChannel = {
+  roomId: string;
+  password: string;
+  key: CryptoKey;
+};
 
-function roomKey() {
-  if (!keyPromise) {
-    keyPromise = crypto.subtle
-      .importKey("raw", encoder.encode(SECRET), "PBKDF2", false, ["deriveKey"])
-      .then((material) =>
-        crypto.subtle.deriveKey(
-          { name: "PBKDF2", salt: SALT, iterations: 120_000, hash: "SHA-256" },
-          material,
-          { name: "AES-GCM", length: 256 },
-          false,
-          ["encrypt", "decrypt"],
-        ),
-      );
-  }
-  return keyPromise;
+async function shaHex(value: string) {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(value));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function bytesToB64(bytes: Uint8Array) {
@@ -50,27 +43,49 @@ function b64ToBytes(value: string) {
   return bytes;
 }
 
-export async function sealChat(payload: ChatPayload): Promise<SealedMessage> {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await roomKey(), encoder.encode(JSON.stringify(payload)));
-  return { v: 1, iv: bytesToB64(iv), ct: bytesToB64(new Uint8Array(cipher)) };
+export async function openChannel(roomName: string, passphrase: string): Promise<RoomChannel> {
+  const name = roomName.trim().toLowerCase();
+  const roomId = (await shaHex(`smooth-orion-room:${name}`)).slice(0, 32);
+  const password = await shaHex(`smooth-orion-signal:${name}:${passphrase}`);
+  const material = await crypto.subtle.importKey("raw", encoder.encode(passphrase), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: encoder.encode(`smooth-orion-room-key:${name}`), iterations: 210_000, hash: "SHA-256" },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+  return { roomId, password, key };
 }
 
-export async function openChat(data: unknown): Promise<ChatPayload | null> {
+export async function sealNote(payload: RoomNote, key: CryptoKey): Promise<SealedMessage> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoder.encode(JSON.stringify(payload)));
+  return { v: 2, iv: bytesToB64(iv), ct: bytesToB64(new Uint8Array(cipher)) };
+}
+
+export async function openNote(data: unknown, key: CryptoKey): Promise<RoomNote | null> {
   if (!data || typeof data !== "object") return null;
   const record = data as { v?: unknown; iv?: unknown; ct?: unknown };
-  if (record.v !== 1 || typeof record.iv !== "string" || typeof record.ct !== "string") return null;
+  if (record.v !== 2 || typeof record.iv !== "string" || typeof record.ct !== "string") return null;
   try {
-    const iv = b64ToBytes(record.iv);
-    const ct = b64ToBytes(record.ct);
-    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, await roomKey(), ct);
-    const parsed = JSON.parse(decoder.decode(plain)) as { name?: unknown; text?: unknown; at?: unknown };
-    if (typeof parsed.text !== "string") return null;
-    const text = parsed.text.replace(/\s+/g, " ").trim().slice(0, 500);
-    if (!text) return null;
-    const name = typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim().slice(0, 24) : "Guest";
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64ToBytes(record.iv) }, key, b64ToBytes(record.ct));
+    const parsed = JSON.parse(decoder.decode(plain)) as Partial<RoomNote>;
+    const kind =
+      parsed.kind === "activity" || parsed.kind === "chat" || parsed.kind === "invite" || parsed.kind === "hello" || parsed.kind === "roster" || parsed.kind === "close"
+        ? parsed.kind
+        : null;
+    if (!kind) return null;
+    const raw = typeof parsed.text === "string" ? parsed.text.trim() : "";
+    const text = kind === "roster" ? raw.slice(0, 2000) : raw.replace(/\s+/g, " ").slice(0, 500);
+    if (kind === "chat" && !text) return null;
+    if (kind === "close" && text !== "end") return null;
+    const name = typeof parsed.name === "string" && isKeptName(normalizeName(parsed.name)) ? normalizeName(parsed.name) : "smon";
     const at = typeof parsed.at === "number" && Number.isFinite(parsed.at) ? parsed.at : Date.now();
-    return { name, text, at };
+    const room = typeof parsed.room === "string" ? parsed.room.trim().slice(0, 40) : "";
+    const pass = typeof parsed.pass === "string" ? parsed.pass.slice(0, 80) : "";
+    if (kind === "invite" && (!room || pass.length < 8)) return null;
+    return { name, text, at, kind, on: parsed.on !== false, room, pass };
   } catch {
     return null;
   }

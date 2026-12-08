@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { credentials, withSession } from "@/lib/session";
+import { rememberClient } from "@/lib/pqc-keyring";
 import { authorizedToken, createPost, rememberPost, XError } from "@/lib/x";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
+  rememberClient(request);
   const body = (await request.json().catch(() => null)) as { text?: string } | null;
   const text = body?.text?.trim() ?? "";
   if (!text) return NextResponse.json({ error: "Write something before posting." }, { status: 400 });
