@@ -16,6 +16,8 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
   const [fault, setFault] = useState("");
   const [recovery, setRecovery] = useState("");
   const [recoveryDraft, setRecoveryDraft] = useState("");
+  const [showRecovery, setShowRecovery] = useState(false);
+  const [copiedKey, setCopiedKey] = useState(false);
   const [tick, setTick] = useState(0);
   const fieldRef = useRef<HTMLInputElement>(null);
   const ownedRef = useRef("");
@@ -48,6 +50,12 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
     if (kept && !ownedRef.current) setDraft(kept);
     ownedRef.current = kept;
   }, [tick, onName]);
+
+  useEffect(() => {
+    if (!copiedKey) return;
+    const timer = window.setTimeout(() => setCopiedKey(false), 1600);
+    return () => window.clearTimeout(timer);
+  }, [copiedKey]);
 
   useEffect(() => {
     if (!pulse) return;
@@ -149,33 +157,44 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
       </div>
       <form onSubmit={(event: FormEvent) => { event.preventDefault(); if (!owned) void create(); }}>
         <h2>{owned ? owned : "Create a permanent name"}</h2>
-        <label htmlFor="permanent-name">Username</label>
-        <input
-          id="permanent-name"
-          ref={fieldRef}
-          className="field"
-          value={owned || draft}
-          readOnly={Boolean(owned)}
-          aria-label="Permanent username"
-          placeholder="Name or emoji"
-          onChange={(event) => {
-            const field = event.target;
-            const next = field.value;
-            const caret = field.selectionStart ?? next.length;
-            setDraft(next);
-            setFault("");
-            requestAnimationFrame(() => {
-              if (document.activeElement !== field) return;
-              if ((field.selectionStart ?? 0) === 0 && caret > 0) field.setSelectionRange(caret, caret);
-            });
-          }}
-        />
-        <div className="identity-emoji-row" role="group" aria-label="Emoji">
-          {EMOJI.map((item) => (
-            <button key={item} type="button" aria-label={item} data-active={emoji === item} onClick={() => pickEmoji(item)}>
-              {item}
-            </button>
-          ))}
+        <p className="field-hint">{owned ? "This name is yours on this phone." : "Letters, numbers, or emoji. Up to 16."}</p>
+        <div className="field-block">
+          <label htmlFor="permanent-name">Username</label>
+          <input
+            id="permanent-name"
+            ref={fieldRef}
+            className="field"
+            data-state={state}
+            value={owned || draft}
+            readOnly={Boolean(owned)}
+            aria-label="Permanent username"
+            placeholder="Name or emoji"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="done"
+            onChange={(event) => {
+              const field = event.target;
+              const next = field.value;
+              const caret = field.selectionStart ?? next.length;
+              setDraft(next);
+              setFault("");
+              requestAnimationFrame(() => {
+                if (document.activeElement !== field) return;
+                if ((field.selectionStart ?? 0) === 0 && caret > 0) field.setSelectionRange(caret, caret);
+              });
+            }}
+          />
+        </div>
+        <div className="field-block">
+          <span className="field-label">Picture</span>
+          <div className="identity-emoji-row" role="group" aria-label="Emoji">
+            {EMOJI.map((item) => (
+              <button key={item} type="button" aria-label={item} data-active={emoji === item} onClick={() => pickEmoji(item)}>
+                {item}
+              </button>
+            ))}
+          </div>
         </div>
         <p className="identity-status" data-state={state} role="status">{fault || status}</p>
         {owned && block ? (
@@ -194,20 +213,42 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
           <button className="primary" type="submit" disabled={state !== "open"}>Create permanent name</button>
         )}
         {notice ? <p className="identity-release" role="status">{notice}</p> : null}
-        {recovery ? <input className="field" readOnly value={recovery} aria-label="Name recovery key" title="Name recovery key" /> : null}
+        {recovery ? (
+          <div className="field-block">
+            <label htmlFor="kept-recovery">Recovery key</label>
+            <p className="field-hint">Save this. It restores the name if you leave this phone.</p>
+            <div className="secret-wrap">
+              <input id="kept-recovery" className="field" readOnly type={showRecovery ? "text" : "password"} value={recovery} aria-label="Name recovery key" autoComplete="off" />
+              <button className="ghost" type="button" onClick={() => setShowRecovery((value) => !value)}>{showRecovery ? "Hide" : "Show"}</button>
+              <button
+                className="ghost"
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(recovery).then(() => setCopiedKey(true), () => setCopiedKey(false));
+                }}
+              >
+                {copiedKey ? "Copied" : "Copy"}
+              </button>
+            </div>
+          </div>
+        ) : null}
         {owned ? null : (
-          <>
+          <div className="field-block">
             <label htmlFor="name-recovery">Name recovery key</label>
+            <p className="field-hint">Optional. Paste a key from another phone to bring that name here.</p>
             <input
               id="name-recovery"
               className="field"
               value={recoveryDraft}
               aria-label="Name recovery key"
               placeholder="orionname1…"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               onChange={(event) => setRecoveryDraft(event.target.value)}
             />
             <button className="secondary" type="button" disabled={!recoveryDraft.trim()} onClick={restore}>Restore</button>
-          </>
+          </div>
         )}
       </form>
     </section>

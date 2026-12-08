@@ -149,6 +149,11 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
   const [clientSecret, setClientSecret] = useState("");
   const [model, setModel] = useState("");
   const [showSecret, setShowSecret] = useState(false);
+  const [showKey, setShowKey] = useState(false);
+  const [showSpotify, setShowSpotify] = useState(false);
+  const [showXCreds, setShowXCreds] = useState(true);
+  const [showSpotifyCreds, setShowSpotifyCreds] = useState(true);
+  const credsReady = useRef(false);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState<"x" | "spotify" | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -324,6 +329,13 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [status?.spotifyConnected]);
+
+  useEffect(() => {
+    if (!status || credsReady.current) return;
+    credsReady.current = true;
+    setShowXCreds(!status.xConfigured);
+    setShowSpotifyCreds(!status.spotifyConfigured);
+  }, [status]);
 
   useEffect(() => {
     if (!now?.isPlaying) return;
@@ -615,6 +627,8 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
   }
 
   const voice = modelLabel(provider, model).trim() || "the model";
+  const choice = PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0];
+  const modelKnown = choice.models.some((item) => item.id === model);
   const titles: Record<View, { kicker: string; title: string; lede: string }> = {
     dashboard: {
       kicker: "Studio",
@@ -1047,6 +1061,23 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
                 setSyncNames(true);
               }}
             />
+            <div className="link-board" aria-label="Connections">
+              <button className="link-tile" type="button" data-on={status?.llm && status.provider === provider ? "1" : "0"} onClick={() => document.getElementById("model-setup")?.scrollIntoView({ block: "start" })}>
+                <Sparkles size={18} strokeWidth={1.75} />
+                <strong>Model</strong>
+                <em>{status?.llm && status.provider === provider ? "Ready" : "Needs a key"}</em>
+              </button>
+              <button className="link-tile" type="button" data-on={status?.xConnected ? "1" : status?.xConfigured ? "wait" : "0"} onClick={() => document.getElementById("x-setup")?.scrollIntoView({ block: "start" })}>
+                <AtSign size={18} strokeWidth={1.75} />
+                <strong>X</strong>
+                <em>{status?.xConnected ? "Connected" : status?.xConfigured ? "Ready to sign in" : "Add the app"}</em>
+              </button>
+              <button className="link-tile" type="button" data-on={status?.spotifyConnected ? "1" : status?.spotifyConfigured ? "wait" : "0"} onClick={() => document.getElementById("spotify-setup")?.scrollIntoView({ block: "start" })}>
+                <Music2 size={18} strokeWidth={1.75} />
+                <strong>Spotify</strong>
+                <em>{status?.spotifyConnected ? "Connected" : status?.spotifyConfigured ? "Ready to link" : "Add the app"}</em>
+              </button>
+            </div>
             <article className="card" style={{ gridColumn: "1 / -1" }}>
               <h2>
                 <RefreshCw size={22} strokeWidth={1.75} />
@@ -1057,91 +1088,118 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
                 <button className="secondary" type="button" onClick={() => go("updates")}>Open update screen</button>
               </div>
             </article>
-            <form className="card" onSubmit={saveSettings}>
-              <h2>
-                <Sparkles size={22} strokeWidth={1.75} />
-                Model
-              </h2>
+            <form className="card setup-card" id="model-setup" onSubmit={saveSettings}>
+              <div className="setup-head">
+                <h2>
+                  <Sparkles size={22} strokeWidth={1.75} />
+                  Model
+                </h2>
+                <span className="link-state" data-on={status?.llm && status.provider === provider ? "1" : "0"}>
+                  {status?.llm && status.provider === provider ? "Ready" : "Needs a key"}
+                </span>
+              </div>
+              <p className="setup-lead">The voice used in rooms. {choice.hint}</p>
               {status?.llm && status.provider === provider ? (
                 <div className="pill">{status.llmSource === "environment" ? "From environment" : "Key saved"} · {status.tier === "free" ? "Free" : "Paid"}</div>
               ) : null}
-              <label htmlFor="provider">Provider</label>
-              <select
-                id="provider"
-                className="field"
-                value={provider}
-                onChange={(event) => {
-                  const next = PROVIDERS.find((item) => item.id === event.target.value) ?? PROVIDERS[0];
-                  setProvider(next.id);
-                  if (!next.models.some((item) => item.id === model)) setModel(next.models[0].id);
-                }}
-              >
-                {PROVIDERS.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-              <label htmlFor="model">Model</label>
-              <select
-                id="model"
-                className="field"
-                value={(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).models.some((item) => item.id === model) ? model : "custom"}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  if (value === "custom") {
-                    const known = (PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).models.some((item) => item.id === model);
-                    if (known) setModel("");
-                    return;
-                  }
-                  setModel(value);
-                }}
-              >
-                {(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).models.some((item) => item.tier === "free") ? (
-                  <optgroup label="Free">
-                    {(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).models
-                      .filter((item) => item.tier === "free")
-                      .map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.label}
-                        </option>
-                      ))}
-                  </optgroup>
-                ) : null}
-                {(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).models.some((item) => item.tier === "paid") ? (
-                  <optgroup label="Paid">
-                    {(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).models
-                      .filter((item) => item.tier === "paid")
-                      .map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.label}
-                        </option>
-                      ))}
-                  </optgroup>
-                ) : null}
-                <option value="custom">Custom model id</option>
-              </select>
-              {(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).models.some((item) => item.id === model) ? null : (
-                <input
-                  id="custom-model"
+              <div className="field-block">
+                <label htmlFor="provider">Provider</label>
+                <select
+                  id="provider"
                   className="field"
-                  value={model}
-                  placeholder="Model id from the provider"
-                  onChange={(event) => setModel(event.target.value)}
-                  style={{ marginTop: 8 }}
-                />
+                  value={provider}
+                  onChange={(event) => {
+                    const next = PROVIDERS.find((item) => item.id === event.target.value) ?? PROVIDERS[0];
+                    setProvider(next.id);
+                    if (!next.models.some((item) => item.id === model)) setModel(next.models[0].id);
+                  }}
+                >
+                  {PROVIDERS.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field-block">
+                <label htmlFor="model">Model</label>
+                <select
+                  id="model"
+                  className="field"
+                  value={modelKnown ? model : "custom"}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (value === "custom") {
+                      if (modelKnown) setModel("");
+                      return;
+                    }
+                    setModel(value);
+                  }}
+                >
+                  {choice.models.some((item) => item.tier === "free") ? (
+                    <optgroup label="Free">
+                      {choice.models
+                        .filter((item) => item.tier === "free")
+                        .map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.label}
+                          </option>
+                        ))}
+                    </optgroup>
+                  ) : null}
+                  {choice.models.some((item) => item.tier === "paid") ? (
+                    <optgroup label="Paid">
+                      {choice.models
+                        .filter((item) => item.tier === "paid")
+                        .map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.label}
+                          </option>
+                        ))}
+                    </optgroup>
+                  ) : null}
+                  <option value="custom">Custom model id</option>
+                </select>
+              </div>
+              {modelKnown ? null : (
+                <div className="field-block reveal">
+                  <label htmlFor="custom-model">Model id</label>
+                  <p className="field-hint">Optional. Use the id from the provider when it is not in the list.</p>
+                  <input
+                    id="custom-model"
+                    className="field"
+                    value={model}
+                    placeholder="Model id from the provider"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    onChange={(event) => setModel(event.target.value)}
+                  />
+                </div>
               )}
-              <label htmlFor="provider-key">{(PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).keyLabel}</label>
-              <input
-                id="provider-key"
-                className="field"
-                type="password"
-                autoComplete="off"
-                placeholder={status?.keys?.[provider] ? "Leave blank to keep the current key" : (PROVIDERS.find((item) => item.id === provider) ?? PROVIDERS[0]).placeholder}
-                value={providerKey}
-                onChange={(event) => setProviderKey(event.target.value)}
-              />
-              <div className="row" style={{ marginTop: 16 }}>
+              <div className="field-block">
+                <label htmlFor="provider-key">{choice.keyLabel}</label>
+                <p className="field-hint">{status?.keys?.[provider] ? "A key is already saved. Paste a new one only to replace it." : `Looks like ${choice.placeholder}`}</p>
+                <div className="secret-wrap">
+                  <input
+                    id="provider-key"
+                    className="field"
+                    type={showKey ? "text" : "password"}
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    placeholder={status?.keys?.[provider] ? "Leave blank to keep the current key" : choice.placeholder}
+                    value={providerKey}
+                    onChange={(event) => setProviderKey(event.target.value)}
+                  />
+                  <button className="ghost" type="button" onClick={() => setShowKey((value) => !value)} aria-pressed={showKey}>
+                    {showKey ? <EyeOff size={16} strokeWidth={1.75} /> : <Eye size={16} strokeWidth={1.75} />}
+                    {showKey ? "Hide" : "Show"}
+                  </button>
+                </div>
+              </div>
+              <div className="row setup-actions">
                 <button className="primary" type="submit" disabled={saving}>
                   {saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} strokeWidth={1.75} />}
                   {saving ? "Saving" : "Save"}
@@ -1154,11 +1212,17 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
               </div>
             </form>
 
-            <div className="card">
-              <h2>
-                <AtSign size={22} strokeWidth={1.75} />
-                X
-              </h2>
+            <div className="card setup-card" id="x-setup">
+              <div className="setup-head">
+                <h2>
+                  <AtSign size={22} strokeWidth={1.75} />
+                  X
+                </h2>
+                <span className="link-state" data-on={status?.xConnected ? "1" : status?.xConfigured ? "wait" : "0"}>
+                  {status?.xConnected ? "Connected" : status?.xConfigured ? "Ready to sign in" : "Add the app"}
+                </span>
+              </div>
+              <p className="setup-lead">Sign in to post from the studio. The app credentials stay on this phone.</p>
               {status?.xConnected && status.user ? (
                 <>
                   <div className="profile">
@@ -1181,32 +1245,64 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
               {status?.xConfigured ? (
                 <div className="pill">{status.xSource === "environment" ? "Client from environment" : "Client saved"}</div>
               ) : null}
-              <label htmlFor="client">Client ID</label>
-              <input
-                id="client"
-                className="field"
-                autoComplete="off"
-                placeholder={status?.xConfigured ? "Leave blank to keep the current ID" : "From the X developer portal"}
-                value={clientId}
-                onChange={(event) => setClientId(event.target.value)}
-              />
-              <label htmlFor="secret">Client secret</label>
-              <div className="secret-wrap">
-                <input
-                  id="secret"
-                  className="field"
-                  type={showSecret ? "text" : "password"}
-                  autoComplete="off"
-                  placeholder="Required for confidential web apps"
-                  value={clientSecret}
-                  onChange={(event) => setClientSecret(event.target.value)}
-                />
-                <button className="ghost" type="button" onClick={() => setShowSecret((value) => !value)}>
-                  {showSecret ? <EyeOff size={16} strokeWidth={1.75} /> : <Eye size={16} strokeWidth={1.75} />}
-                  {showSecret ? "Hide" : "Show"}
-                </button>
-              </div>
-              <div className="row" style={{ marginTop: 16 }}>
+              {status?.callbackUrl ? (
+                <div className="field-block">
+                  <p className="uri-label">Callback address</p>
+                  <p className="field-hint">Paste this into the X app under User authentication settings.</p>
+                  <div className="code">
+                    <code>{status.callbackUrl}</code>
+                    <button className="ghost" type="button" onClick={() => copyUri("x", status.callbackUrl!)}>
+                      {copied === "x" ? <Check size={16} strokeWidth={1.75} /> : <Copy size={16} strokeWidth={1.75} />}
+                      {copied === "x" ? "Copied" : "Copy"}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              <button className="fold-toggle" type="button" aria-expanded={showXCreds} onClick={() => setShowXCreds((value) => !value)}>
+                App credentials
+                <span>{showXCreds ? "Hide" : "Show"}</span>
+              </button>
+              {showXCreds ? (
+                <div className="fold-body reveal">
+                  <div className="field-block">
+                    <label htmlFor="client">Client ID</label>
+                    <input
+                      id="client"
+                      className="field"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      placeholder={status?.xConfigured ? "Leave blank to keep the current ID" : "From the X developer portal"}
+                      value={clientId}
+                      onChange={(event) => setClientId(event.target.value)}
+                    />
+                  </div>
+                  <div className="field-block">
+                    <label htmlFor="secret">Client secret</label>
+                    <p className="field-hint">Required for a confidential web app.</p>
+                    <div className="secret-wrap">
+                      <input
+                        id="secret"
+                        className="field"
+                        type={showSecret ? "text" : "password"}
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        placeholder="Required for confidential web apps"
+                        value={clientSecret}
+                        onChange={(event) => setClientSecret(event.target.value)}
+                      />
+                      <button className="ghost" type="button" onClick={() => setShowSecret((value) => !value)} aria-pressed={showSecret}>
+                        {showSecret ? <EyeOff size={16} strokeWidth={1.75} /> : <Eye size={16} strokeWidth={1.75} />}
+                        {showSecret ? "Hide" : "Show"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+              <div className="row setup-actions">
                 <button className="secondary" type="button" onClick={() => void saveSettings()}>
                   <Check size={16} strokeWidth={1.75} />
                   Save X app
@@ -1223,11 +1319,17 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
               ) : null}
             </div>
 
-            <div className="card">
-              <h2>
-                <Music2 size={22} strokeWidth={1.75} />
-                Spotify
-              </h2>
+            <div className="card setup-card" id="spotify-setup">
+              <div className="setup-head">
+                <h2>
+                  <Music2 size={22} strokeWidth={1.75} />
+                  Spotify
+                </h2>
+                <span className="link-state" data-on={status?.spotifyConnected ? "1" : status?.spotifyConfigured ? "wait" : "0"}>
+                  {status?.spotifyConnected ? "Connected" : status?.spotifyConfigured ? "Ready to link" : "Add the app"}
+                </span>
+              </div>
+              <p className="setup-lead">Link an account so the studio can follow what is playing.</p>
               {status?.spotifyConnected && status.spotifyUser ? (
                 <>
                   <div className="profile">
@@ -1249,26 +1351,63 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
               {status?.spotifyConfigured ? (
                 <div className="pill">{status.spotifySource === "environment" ? "App from environment" : "App saved"}</div>
               ) : null}
-              <label htmlFor="spotify-id">Client ID</label>
-              <input
-                id="spotify-id"
-                className="field"
-                autoComplete="off"
-                placeholder={status?.spotifyConfigured ? "Leave blank to keep the current ID" : "From the Spotify developer dashboard"}
-                value={spotifyId}
-                onChange={(event) => setSpotifyId(event.target.value)}
-              />
-              <label htmlFor="spotify-secret">Client secret</label>
-              <input
-                id="spotify-secret"
-                className="field"
-                type="password"
-                autoComplete="off"
-                placeholder="Required"
-                value={spotifySecret}
-                onChange={(event) => setSpotifySecret(event.target.value)}
-              />
-              <div className="row" style={{ marginTop: 16 }}>
+              {status?.spotifyCallbackUrl ? (
+                <div className="field-block">
+                  <p className="uri-label">Redirect address</p>
+                  <p className="field-hint">Add this in the Spotify app settings. Use the same host for the website URL.</p>
+                  <div className="code">
+                    <code>{status.spotifyCallbackUrl}</code>
+                    <button className="ghost" type="button" onClick={() => copyUri("spotify", status.spotifyCallbackUrl!)}>
+                      {copied === "spotify" ? <Check size={16} strokeWidth={1.75} /> : <Copy size={16} strokeWidth={1.75} />}
+                      {copied === "spotify" ? "Copied" : "Copy"}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              <button className="fold-toggle" type="button" aria-expanded={showSpotifyCreds} onClick={() => setShowSpotifyCreds((value) => !value)}>
+                App credentials
+                <span>{showSpotifyCreds ? "Hide" : "Show"}</span>
+              </button>
+              {showSpotifyCreds ? (
+                <div className="fold-body reveal">
+                  <div className="field-block">
+                    <label htmlFor="spotify-id">Client ID</label>
+                    <input
+                      id="spotify-id"
+                      className="field"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      placeholder={status?.spotifyConfigured ? "Leave blank to keep the current ID" : "From the Spotify developer dashboard"}
+                      value={spotifyId}
+                      onChange={(event) => setSpotifyId(event.target.value)}
+                    />
+                  </div>
+                  <div className="field-block">
+                    <label htmlFor="spotify-secret">Client secret</label>
+                    <div className="secret-wrap">
+                      <input
+                        id="spotify-secret"
+                        className="field"
+                        type={showSpotify ? "text" : "password"}
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        placeholder="Required"
+                        value={spotifySecret}
+                        onChange={(event) => setSpotifySecret(event.target.value)}
+                      />
+                      <button className="ghost" type="button" onClick={() => setShowSpotify((value) => !value)} aria-pressed={showSpotify}>
+                        {showSpotify ? <EyeOff size={16} strokeWidth={1.75} /> : <Eye size={16} strokeWidth={1.75} />}
+                        {showSpotify ? "Hide" : "Show"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+              <div className="row setup-actions">
                 <button className="secondary" type="button" onClick={() => void saveSettings()}>
                   <Check size={16} strokeWidth={1.75} />
                   Save Spotify app
@@ -1285,7 +1424,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
               ) : null}
             </div>
 
-            <div className="card">
+            <div className="card setup-card">
               <h2>
                 <ExternalLink size={22} strokeWidth={1.75} />
                 Recent posts
@@ -1302,7 +1441,9 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
                     </li>
                   ))}
                 </ul>
-              ) : null}
+              ) : (
+                <p className="field-hint">Posts you send from here show up in this list.</p>
+              )}
             </div>
           </section>
         ) : null}
