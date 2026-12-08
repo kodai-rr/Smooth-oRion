@@ -30,6 +30,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
@@ -41,6 +44,7 @@ import androidx.webkit.WebViewAssetLoader;
 
 public class MainActivity extends AppCompatActivity {
     private static final String HOME = "https://appassets.androidplatform.net/assets/www/index.html";
+    private static final String BROWSER_AGENT = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
     private WebView web;
     private ValueCallback<Uri[]> filePath;
@@ -128,6 +132,8 @@ public class MainActivity extends AppCompatActivity {
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
         settings.setTextZoom(Math.round(100 * textScale()));
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        settings.setUserAgentString(BROWSER_AGENT);
         web.setBackgroundColor(Color.parseColor("#07131c"));
         web.addJavascriptInterface(new ShellBridge(), "SmoothOrion");
         web.setWebViewClient(new WebViewClient() {
@@ -140,8 +146,16 @@ public class MainActivity extends AppCompatActivity {
                     if (uri.getPath() != null && uri.getPath().startsWith("/api/")) return apiPage();
                     return local;
                 }
-                if ("GET".equals(request.getMethod()) && "https".equals(uri.getScheme())) return proxyGet(request);
-                return null;
+                String scheme = uri.getScheme();
+                if (!"https".equals(scheme) && !"http".equals(scheme)) return null;
+                if ("OPTIONS".equals(request.getMethod())) return emptyCors();
+                if (!"GET".equals(request.getMethod())) return null;
+                String dest = header(request, "Sec-Fetch-Dest");
+                if (dest != null) {
+                    String kind = dest.toLowerCase(Locale.US);
+                    if ("audio".equals(kind) || "video".equals(kind) || "image".equals(kind)) return null;
+                }
+                return proxyGet(request);
             }
 
             @Override
@@ -224,37 +238,68 @@ public class MainActivity extends AppCompatActivity {
         return request.getRequestHeaders().get(name.toLowerCase());
     }
 
+    private WebResourceResponse emptyCors() {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Access-Control-Allow-Origin", "*");
+        headers.put("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
+        headers.put("Access-Control-Allow-Headers", "*");
+        headers.put("Access-Control-Max-Age", "86400");
+        return new WebResourceResponse("text/plain", "utf-8", 204, "No Content", headers, new java.io.ByteArrayInputStream(new byte[0]));
+    }
+
     private WebResourceResponse proxyGet(WebResourceRequest request) {
         HttpURLConnection connection = null;
         try {
             URL target = new URL(request.getUrl().toString());
             String range = header(request, "Range");
             String accept = header(request, "Accept");
-            for (int hop = 0; hop < 4; hop += 1) {
+            for (int hop = 0; hop < 6; hop += 1) {
                 connection = (HttpURLConnection) target.openConnection();
                 connection.setInstanceFollowRedirects(false);
-                connection.setConnectTimeout(12000);
-                connection.setReadTimeout(20000);
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(45000);
                 connection.setRequestProperty("Accept", accept == null || accept.isEmpty() ? "*/*" : accept);
-                connection.setRequestProperty("User-Agent", "SmoothOrion/1.0");
+                connection.setRequestProperty("User-Agent", BROWSER_AGENT);
                 if (range != null && !range.isEmpty()) connection.setRequestProperty("Range", range);
                 int status = connection.getResponseCode();
                 if (status >= 300 && status < 400 && connection.getHeaderField("Location") != null) {
-                    target = new URL(target, connection.getHeaderField("Location"));
+                    URL next = new URL(target, connection.getHeaderField("Location"));
                     connection.disconnect();
                     connection = null;
+                    if (!"https".equals(next.getProtocol()) && !"http".equals(next.getProtocol())) break;
+                    target = next;
                     continue;
                 }
                 String type = connection.getContentType() == null ? "application/octet-stream" : connection.getContentType();
                 String mime = type.split(";")[0].trim();
+                if (mime.isEmpty()) mime = "application/octet-stream";
                 InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
                 if (stream == null) stream = new java.io.ByteArrayInputStream(new byte[0]);
-                return new WebResourceResponse(mime, null, status, status >= 400 ? "Error" : "OK", Collections.emptyMap(), stream);
+                Map<String, String> headers = new HashMap<>();
+                headers.put("Access-Control-Allow-Origin", "*");
+                headers.put("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
+                headers.put("Access-Control-Allow-Headers", "*");
+                headers.put("Access-Control-Expose-Headers", "*");
+                String contentRange = connection.getHeaderField("Content-Range");
+                if (contentRange != null) headers.put("Content-Range", contentRange);
+                String ranges = connection.getHeaderField("Accept-Ranges");
+                if (ranges != null) headers.put("Accept-Ranges", ranges);
+                return new WebResourceResponse(mime, null, status, reason(status), headers, stream);
             }
         } catch (Exception error) {
             if (connection != null) connection.disconnect();
         }
-        return new WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", Collections.emptyMap(), new java.io.ByteArrayInputStream(new byte[0]));
+        return new WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", Collections.singletonMap("Access-Control-Allow-Origin", "*"), new java.io.ByteArrayInputStream(new byte[0]));
+    }
+
+    private static String reason(int status) {
+        if (status == 200) return "OK";
+        if (status == 206) return "Partial Content";
+        if (status == 204) return "No Content";
+        if (status == 404) return "Not Found";
+        if (status >= 200 && status < 300) return "OK";
+        if (status >= 400 && status < 500) return "Error";
+        return "Bad Gateway";
     }
 
     private final class ShellBridge {

@@ -338,7 +338,12 @@ export default function Broadcast({
   const choices = BROADCASTS.filter((item) => item.kind === kind && kinds.includes(item.kind));
 
   useEffect(() => {
-    setChatOn(window.localStorage.getItem(CHAT_KEY) !== "off");
+    const saved = window.localStorage.getItem(CHAT_KEY);
+    if (saved === "on" || saved === "off") {
+      setChatOn(saved === "on");
+      return;
+    }
+    setChatOn(!("SmoothOrion" in window));
   }, []);
 
   const kindKey = kinds.join(",");
@@ -536,7 +541,10 @@ export default function Broadcast({
     void import("hls.js").then(({ default: Hls }) => {
       if (cancelled || !node) return;
       if (Hls.isSupported()) {
-        const next = new Hls({ enableWorker: true, manifestLoadingMaxRetry: 0, levelLoadingMaxRetry: 0 });
+        const onPhone = "SmoothOrion" in window;
+        const next = new Hls(onPhone
+          ? { enableWorker: false, capLevelToPlayerSize: true, maxBufferLength: 20, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3 }
+          : { enableWorker: true, manifestLoadingMaxRetry: 0, levelLoadingMaxRetry: 0 });
         next.loadSource(stream);
         next.attachMedia(node);
         next.on(Hls.Events.MANIFEST_PARSED, start);
