@@ -2334,7 +2334,8 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .shell-android .talk.room { flex: 1; min-height: 0; width: 100%; }
 
 .app.shell-android {
-  height: 100dvh;
+  height: var(--app-h, 100dvh);
+  max-height: var(--app-h, 100dvh);
   min-height: 0;
   overflow: hidden;
   box-sizing: border-box;
@@ -3700,10 +3701,30 @@ html[data-wide="on"] .air-exit-wide {
 }
 
 html[data-kb="open"] .app.shell-android {
-  height: calc(100dvh - var(--ime, 0px));
-  max-height: calc(100dvh - var(--ime, 0px));
+  position: fixed;
+  top: var(--vv-top, 0px);
+  left: 0;
+  right: 0;
+  width: 100%;
+  height: var(--app-h, 100dvh);
+  max-height: var(--app-h, 100dvh);
 }
 html[data-kb="open"] .app.shell-android .rail { display: none; }
+html[data-kb="open"] .app.shell-android .chat-compose {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+}
+html[data-kb="open"] .app.shell-android .stage,
+html[data-kb="open"] .app.shell-android .stations,
+html[data-kb="open"] .app.shell-android .account,
+html[data-kb="open"] .app.shell-android .update-screen {
+  min-height: 0;
+  overflow: auto;
+}
+html[data-kb="open"] .app.shell-android .stations .air-screen {
+  max-height: 18dvh;
+}
 .app.shell-android .stage { overflow: auto; }
 .app.shell-android input,
 .app.shell-android textarea,

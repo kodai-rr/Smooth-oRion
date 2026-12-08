@@ -103,6 +103,8 @@ public class MainActivity extends AppCompatActivity {
 
         web = findViewById(R.id.web);
         View root = findViewById(R.id.root);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        web.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             Insets tap = insets.getInsets(WindowInsetsCompat.Type.tappableElement());
@@ -576,20 +578,14 @@ public class MainActivity extends AppCompatActivity {
         appliedRight = safeRight;
         appliedBottom = safeBottom;
         appliedLeft = safeLeft;
-        String typing = shown > 0 ? "open" : "closed";
         web.evaluateJavascript(
             "(function(){"
-                + "var full=window.__orionFull||window.innerHeight;"
-                + "if(" + shown + "===0){full=window.innerHeight;window.__orionFull=full;}"
-                + "var lost=Math.max(0,full-window.innerHeight);"
-                + "var ime=Math.max(0," + shown + "-lost);"
                 + "var root=document.documentElement;"
                 + "root.style.setProperty('--safe-top','" + safeTop + "px');"
                 + "root.style.setProperty('--safe-right','" + safeRight + "px');"
                 + "root.style.setProperty('--safe-bottom','" + safeBottom + "px');"
                 + "root.style.setProperty('--safe-left','" + safeLeft + "px');"
-                + "root.style.setProperty('--ime',ime+'px');"
-                + "root.dataset.kb='" + typing + "';"
+                + "if(window.__orionKeyboard){window.__orionKeyboard(" + shown + ");}"
                 + "})();",
             null
         );
