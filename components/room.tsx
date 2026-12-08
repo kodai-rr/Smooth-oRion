@@ -23,6 +23,13 @@ function clockLabel(at: number) {
 function initials(name: string) {
   return (name || "?").slice(0, 2).toUpperCase();
 }
+
+function faceColor(name: string) {
+  const palette = ["#c45c26", "#2f6f4e", "#3d4f8a", "#8a3d55", "#6a4a2f", "#1f6f78", "#5a3d8a", "#8a6230"];
+  let hash = 0;
+  for (const char of name) hash = (hash + char.charCodeAt(0)) % palette.length;
+  return palette[hash];
+}
 type Person = { id: string; name: string };
 type Invite = { peerId: string; from: string; room: string; pass: string };
 type RoomRole = "creator" | "steward" | "member";
@@ -176,6 +183,8 @@ export default function Room({
   const [publicOn, setPublicOn] = useState(false);
   const [narrow, setNarrow] = useState(false);
   const [threadOpen, setThreadOpen] = useState(false);
+  const [listFilter, setListFilter] = useState<"all" | "public" | "private" | "unread">("all");
+  const [searchOpen, setSearchOpen] = useState(false);
   const peerBoot = useRef(false);
   const [streamOn, setStreamOn] = useState(false);
   const [streamStation, setStreamStation] = useState("");
@@ -1549,8 +1558,8 @@ export default function Room({
   }, [autoPeer]);
 
   useEffect(() => {
-    const bridge = (window as Window & { SmoothOrion?: { setThreadOpen?: (open: boolean) => void } }).SmoothOrion;
-    bridge?.setThreadOpen?.(narrow && threadOpen);
+    const host = (window as Window & { SmoothOrion?: { setThreadOpen?: (open: boolean) => void } }).SmoothOrion;
+    if (host && typeof host.setThreadOpen === "function") host.setThreadOpen(narrow && threadOpen);
     (window as Window & { smoothOrionBack?: () => boolean }).smoothOrionBack = () => {
       if (!(narrow && threadOpen)) return false;
       setThreadOpen(false);
@@ -1770,6 +1779,18 @@ export default function Room({
   const postureTitle = posture === "safe" ? "Network safe" : posture === "probing" ? "Network being probed" : "Network compromised";
   const lastSelfId = [...lines].reverse().find((line) => line.self)?.id || "";
   const typingName = typers[tab];
+  const youName = smon ? smonHandle(smon) : "You";
+  const faces = [
+    ...people.map((person) => ({ id: `public:${person.id}`, name: person.name, room: "public" as const })),
+    ...privatePeople.map((person) => ({ id: `private:${person.id}`, name: person.name, room: "private" as const })),
+  ].filter((person, index, all) => all.findIndex((item) => item.name === person.name) === index).slice(0, 12);
+  const listHidden = (room: "public" | "private", title: string, preview: string, count: number) => {
+    const text = `${room} ${title} ${preview}`.toLowerCase();
+    if (needle && !text.includes(needle)) return true;
+    if (listFilter === "unread") return count <= 0;
+    if (listFilter === "all") return false;
+    return listFilter !== room;
+  };
 
   return (
     <section
@@ -1778,12 +1799,17 @@ export default function Room({
       data-narrow={narrow ? "true" : "false"}
       data-thread={threadOpen ? "true" : "false"}
     >
-      <aside className="chat-list">
+      <aside className="chat-list" data-search={searchOpen ? "open" : "closed"}>
         <div className="chat-list-head">
-          <h2>Chat</h2>
-          <button type="button" title="New private room" aria-label="New private room" onClick={createRoom}>
-            <Plus size={18} strokeWidth={1.75} />
-          </button>
+          <h2>Chats</h2>
+          <div className="chat-list-tools">
+            <button className="chat-search-toggle" type="button" title="Search" aria-label="Search" aria-pressed={searchOpen} onClick={() => setSearchOpen((open) => !open)}>
+              <Search size={20} strokeWidth={1.75} />
+            </button>
+            <button type="button" title="New private room" aria-label="New private room" onClick={createRoom}>
+              <Plus size={20} strokeWidth={1.75} />
+            </button>
+          </div>
         </div>
         <label className="chat-search">
           <Search size={16} strokeWidth={1.75} />
@@ -1795,35 +1821,72 @@ export default function Room({
             onChange={(event) => setFind(event.target.value)}
           />
         </label>
+        <div className="chat-faces" aria-label="People here">
+          <button type="button" className="chat-face" onClick={createRoom}>
+            <span className="chat-avatar" aria-hidden="true"><Plus size={18} strokeWidth={1.75} /></span>
+            <small>New</small>
+          </button>
+          <button type="button" className="chat-face" onClick={() => { setTab("public"); setMenu(null); setThreadOpen(true); }}>
+            <span className="chat-avatar" style={{ background: faceColor(youName), color: "#fff" }} aria-hidden="true">{initials(youName)}</span>
+            <small>You</small>
+          </button>
+          {faces.map((person) => (
+            <button
+              key={person.id}
+              type="button"
+              className="chat-face"
+              onClick={() => { setTab(person.room); setMenu(null); setThreadOpen(true); }}
+            >
+              <span className="chat-avatar" style={{ background: faceColor(person.name), color: "#fff" }} aria-hidden="true">{initials(person.name)}</span>
+              <small>{person.name}</small>
+            </button>
+          ))}
+        </div>
+        <div className="chat-filters" role="tablist" aria-label="Chat filters">
+          {([
+            ["all", "All"],
+            ["public", "Public"],
+            ["private", "Private"],
+            ["unread", "Unread"],
+          ] as const).map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={listFilter === id} data-active={listFilter === id ? "true" : "false"} onClick={() => setListFilter(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
           className="chat-row"
           data-active={tab === "public"}
-          hidden={Boolean(needle) && !"public".includes(needle) && !(publicPreview?.text.toLowerCase().includes(needle))}
+          hidden={listHidden("public", "Public", publicPreview?.text || "", unread.public)}
           onClick={() => { setTab("public"); setMenu(null); setThreadOpen(true); }}
         >
-          <span className="chat-avatar" aria-hidden="true">P</span>
+          <span className="chat-avatar" style={{ background: faceColor("Public"), color: "#fff" }} aria-hidden="true">P</span>
           <span>
             <strong>Public</strong>
             <em>{publicPreview ? publicPreview.text : publicOn ? presence : "Disconnected"}</em>
           </span>
-          {unread.public > 0 && tab !== "public" ? <i className="chat-unread">{unread.public > 9 ? "9+" : unread.public}</i> : null}
-          {publicPreview ? <time>{clockLabel(publicPreview.at)}</time> : null}
+          <span className="chat-row-meta">
+            {publicPreview ? <time>{clockLabel(publicPreview.at)}</time> : null}
+            {unread.public > 0 && tab !== "public" ? <i className="chat-unread">{unread.public > 9 ? "9+" : unread.public}</i> : null}
+          </span>
         </button>
         <button
           type="button"
           className="chat-row"
           data-active={tab === "private"}
-          hidden={Boolean(needle) && !"private".includes(needle) && !chatTitle.toLowerCase().includes(needle) && !(privatePreview?.text.toLowerCase().includes(needle))}
+          hidden={listHidden("private", privateOn && roomName ? roomName : "Private", privatePreview?.text || "", unread.private)}
           onClick={() => { setTab("private"); setMenu(null); setThreadOpen(true); }}
         >
-          <span className="chat-avatar" aria-hidden="true">Pr</span>
+          <span className="chat-avatar" style={{ background: faceColor(privateOn && roomName ? roomName : "Private"), color: "#fff" }} aria-hidden="true">{initials(privateOn && roomName ? roomName : "Private")}</span>
           <span>
             <strong>{privateOn && roomName ? roomName : "Private"}</strong>
             <em>{privatePreview ? privatePreview.text : privateOn ? "Open" : "Closed"}</em>
           </span>
-          {unread.private > 0 && tab !== "private" ? <i className="chat-unread">{unread.private > 9 ? "9+" : unread.private}</i> : null}
-          {privatePreview ? <time>{clockLabel(privatePreview.at)}</time> : null}
+          <span className="chat-row-meta">
+            {privatePreview ? <time>{clockLabel(privatePreview.at)}</time> : null}
+            {unread.private > 0 && tab !== "private" ? <i className="chat-unread">{unread.private > 9 ? "9+" : unread.private}</i> : null}
+          </span>
         </button>
       </aside>
       <div className="chat-main">

@@ -477,9 +477,9 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
   }
 
   function openExternal(url: string) {
-    const open = (window as Window & { SmoothOrion?: { openUrl?: (value: string) => void } }).SmoothOrion?.openUrl;
-    if (shell === "android" && open) {
-      open(url);
+    const host = (window as Window & { SmoothOrion?: { openUrl?: (value: string) => void } }).SmoothOrion;
+    if (shell === "android" && host && typeof host.openUrl === "function") {
+      host.openUrl(url);
       return;
     }
     window.open(url, "_blank", "noopener,noreferrer");

@@ -805,8 +805,8 @@ export default function Broadcast({
   }
 
   function phoneWide(on: boolean) {
-    const bridge = (window as Window & { SmoothOrion?: { setWide?: (wide: boolean) => void } }).SmoothOrion;
-    bridge?.setWide?.(on);
+    const host = (window as Window & { SmoothOrion?: { setWide?: (wide: boolean) => void } }).SmoothOrion;
+    if (host && typeof host.setWide === "function") host.setWide(on);
   }
 
   function toggleFull() {

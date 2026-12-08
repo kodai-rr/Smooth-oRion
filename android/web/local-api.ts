@@ -19,8 +19,9 @@ type Bridge = {
   httpPost?: (url: string, body: string, contentType: string, authorization: string, apiKey: string) => string;
 };
 
-function bridge(): Bridge {
-  return (window as Window & { SmoothOrion?: Bridge }).SmoothOrion ?? {};
+function bridge(): Bridge | null {
+  const host = (window as Window & { SmoothOrion?: Bridge }).SmoothOrion;
+  return host && typeof host === "object" ? host : null;
 }
 
 function loadSession(): SessionData {
@@ -224,7 +225,8 @@ function applySettings(data: SessionData, body: Record<string, unknown>) {
 }
 
 async function updateStatus() {
-  const current = bridge().version?.() || "1.0.5";
+  const host = bridge();
+  const current = host && typeof host.version === "function" ? host.version() : "1.0.5";
   try {
     const list = await releases();
     const latest = list.find((item) => newer(item.tag, current)) ?? null;
@@ -243,13 +245,13 @@ async function installUpdate(init?: RequestInit) {
     ? `${UPDATE_REPO}/releases/download/${tag}/Smooth-Orion-android-${version}.apk`
     : "";
   if (!url) return json({ error: "That release has no Android package." }, 400);
-  const begin = bridge().beginInstall;
-  if (!begin) {
-    bridge().openUrl?.(url);
+  const host = bridge();
+  if (!host || typeof host.beginInstall !== "function") {
+    if (host && typeof host.openUrl === "function") host.openUrl(url);
     return json({ error: "This install cannot apply updates itself. The package download was opened instead." }, 400);
   }
   try {
-    begin(url);
+    host.beginInstall(url);
   } catch (error) {
     const message = error instanceof Error ? error.message : "The update did not apply.";
     return json({ error: message }, 500);
@@ -306,9 +308,9 @@ async function street(url: URL) {
   const lat = Number(url.searchParams.get("lat"));
   const lon = Number(url.searchParams.get("lon"));
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return { status: "soon" };
-  const post = bridge().httpPost;
-  if (!post) return { status: "soon" };
-  const packed = post(
+  const host = bridge();
+  if (!host || typeof host.httpPost !== "function") return { status: "soon" };
+  const packed = host.httpPost(
     "https://api.kartaview.org/1.0/list/nearby-photos/",
     `lat=${lat.toFixed(5)}&lng=${lon.toFixed(5)}&radius=400&page=1&ipp=3`,
     "application/x-www-form-urlencoded",
@@ -381,11 +383,11 @@ function unpack(packed: string) {
 }
 
 async function posted(url: string, init?: RequestInit) {
-  const post = bridge().httpPost;
-  if (!post) return fetch(url, init);
+  const host = bridge();
+  if (!host || typeof host.httpPost !== "function") return fetch(url, init);
   const headers = new Headers(init?.headers);
   const body = typeof init?.body === "string" ? init.body : "";
-  return unpack(post(url, body, headers.get("content-type") || "application/json", headers.get("authorization") || "", headers.get("x-api-key") || ""));
+  return unpack(host.httpPost(url, body, headers.get("content-type") || "application/json", headers.get("authorization") || "", headers.get("x-api-key") || ""));
 }
 
 export function installLocalApi() {
