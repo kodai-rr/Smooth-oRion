@@ -2,20 +2,14 @@ package studio.smoothorion.app;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
-import android.content.BroadcastReceiver;
-import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
-import android.content.pm.PackageInstaller;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.provider.Settings;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
@@ -28,9 +22,6 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import androidx.activity.OnBackPressedCallback;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -42,7 +33,6 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -53,7 +43,6 @@ import androidx.webkit.WebViewAssetLoader;
 
 public class MainActivity extends AppCompatActivity {
     private static final String HOME = "https://appassets.androidplatform.net/assets/www/index.html";
-    private static final String INSTALL_STATUS = "studio.smoothorion.app.INSTALL_STATUS";
     private static final String BROWSER_AGENT = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
     private WebView web;
@@ -64,39 +53,8 @@ public class MainActivity extends AppCompatActivity {
     private int safeBottom;
     private int safeLeft;
     private int keyboard;
-    private File pendingInstall;
     private boolean wideRequested;
     private volatile boolean studioPage;
-
-    private final BroadcastReceiver installResult = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
-            if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-                Intent confirm = Build.VERSION.SDK_INT >= 33
-                    ? intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)
-                    : intent.getParcelableExtra(Intent.EXTRA_INTENT);
-                if (confirm == null) {
-                    reportUpdate(100, "The install confirmation did not open.", true, true);
-                    return;
-                }
-                confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                try {
-                    startActivity(confirm);
-                    reportUpdate(96, "Confirm the install to finish the update.", false, false);
-                } catch (ActivityNotFoundException error) {
-                    reportUpdate(100, "The installer did not open.", true, true);
-                }
-                return;
-            }
-            if (status == PackageInstaller.STATUS_SUCCESS) {
-                reportUpdate(100, "Update installed. Open Smooth Orion again if it does not restart.", false, true);
-                return;
-            }
-            String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-            reportUpdate(100, installFailure(status, message), true, true);
-        }
-    };
 
     private final androidx.activity.result.ActivityResultLauncher<Intent> pick = registerForActivityResult(
         new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
@@ -117,15 +75,6 @@ public class MainActivity extends AppCompatActivity {
             }
             filePath.onReceiveValue(chosen);
             filePath = null;
-        }
-    );
-
-    private final androidx.activity.result.ActivityResultLauncher<Intent> allowInstall = registerForActivityResult(
-        new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
-        result -> {
-            if (pendingInstall == null) return;
-            if (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls()) launchInstaller(pendingInstall);
-            else reportUpdate(100, "Install permission was not granted.", true, true);
         }
     );
 
@@ -159,7 +108,6 @@ public class MainActivity extends AppCompatActivity {
             return WindowInsetsCompat.CONSUMED;
         });
         ViewCompat.requestApplyInsets(root);
-        ContextCompat.registerReceiver(this, installResult, new IntentFilter(INSTALL_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED);
 
         WebViewAssetLoader assets = new WebViewAssetLoader.Builder()
             .setDomain("appassets.androidplatform.net")
@@ -181,6 +129,8 @@ public class MainActivity extends AppCompatActivity {
         settings.setGeolocationEnabled(false);
         settings.setAllowFileAccessFromFileURLs(false);
         settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
         if (Build.VERSION.SDK_INT >= 26) settings.setSafeBrowsingEnabled(true);
         settings.setUserAgentString(BROWSER_AGENT);
         WebView.setWebContentsDebuggingEnabled(false);
@@ -223,14 +173,11 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                if (!request.isForMainFrame()) return false;
-                String host = request.getUrl().getHost();
-                if ("appassets.androidplatform.net".equals(host) && "https".equals(request.getUrl().getScheme())) return false;
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, request.getUrl()));
-                } catch (ActivityNotFoundException error) {
-                    return false;
-                }
+                if (!request.isForMainFrame()) return true;
+                Uri uri = request.getUrl();
+                if ("appassets.androidplatform.net".equals(uri.getHost()) && "https".equals(uri.getScheme())) return false;
+                if (!browserLink(uri)) return true;
+                openBrowser(uri);
                 return true;
             }
 
@@ -262,6 +209,7 @@ public class MainActivity extends AppCompatActivity {
         });
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
+        web.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> { });
         studioPage = true;
         web.loadUrl(HOME);
         applyChrome();
@@ -297,16 +245,6 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         applyChrome();
-    }
-
-    @Override
-    protected void onDestroy() {
-        try {
-            unregisterReceiver(installResult);
-        } catch (IllegalArgumentException ignored) {
-            // The receiver was already removed.
-        }
-        super.onDestroy();
     }
 
     private float textScale() {
@@ -352,7 +290,7 @@ public class MainActivity extends AppCompatActivity {
         HttpURLConnection connection = null;
         try {
             URL target = new URL(request.getUrl().toString());
-            if (!publicHttps(target)) {
+            if (!publicHttps(target) || packageDownload(target)) {
                 return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", Collections.singletonMap("Access-Control-Allow-Origin", "*"), new java.io.ByteArrayInputStream(new byte[0]));
             }
             String range = header(request, "Range");
@@ -370,13 +308,18 @@ public class MainActivity extends AppCompatActivity {
                     URL next = new URL(target, connection.getHeaderField("Location"));
                     connection.disconnect();
                     connection = null;
-                    if (!publicHttps(next)) break;
+                    if (!publicHttps(next) || packageDownload(next)) break;
                     target = next;
                     continue;
                 }
                 String type = connection.getContentType() == null ? "application/octet-stream" : connection.getContentType();
                 String mime = type.split(";")[0].trim();
                 if (mime.isEmpty()) mime = "application/octet-stream";
+                if ("application/vnd.android.package-archive".equalsIgnoreCase(mime)) {
+                    connection.disconnect();
+                    connection = null;
+                    return forbidden();
+                }
                 InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
                 if (stream == null) stream = new java.io.ByteArrayInputStream(new byte[0]);
                 Map<String, String> headers = new HashMap<>();
@@ -441,20 +384,20 @@ public class MainActivity extends AppCompatActivity {
                 reportUpdate(100, "That download is not a Smooth Orion release.", true, true);
                 return;
             }
-            new Thread(() -> downloadUpdate(url), "smooth-orion-update").start();
+            Uri uri = Uri.parse(url);
+            runOnUiThread(() -> {
+                openBrowser(uri);
+                reportUpdate(100, "The phone's browser is opening the official release so Android can scan and install it.", false, true);
+            });
         }
 
         @android.webkit.JavascriptInterface
         public void openUrl(String url) {
             if (!studioCaller()) return;
             if (url == null || !url.startsWith("https://github.com/kodai-rr/Smooth-oRion/")) return;
-            runOnUiThread(() -> {
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                } catch (ActivityNotFoundException ignored) {
-                    // The phone has no browser for this link.
-                }
-            });
+            Uri uri = Uri.parse(url);
+            if (!browserLink(uri)) return;
+            runOnUiThread(() -> openBrowser(uri));
         }
 
         @android.webkit.JavascriptInterface
@@ -463,11 +406,12 @@ public class MainActivity extends AppCompatActivity {
             HttpURLConnection connection = null;
             try {
                 URL target = new URL(url);
-                if (!publicHttps(target)) {
+                if (!publicHttps(target) || !allowedPost(target.getHost())) {
                     String encoded = android.util.Base64.encodeToString("That address is not available.".getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
                     return "400\ntext/plain\n" + encoded;
                 }
                 connection = (HttpURLConnection) target.openConnection();
+                connection.setInstanceFollowRedirects(false);
                 connection.setRequestMethod("POST");
                 connection.setConnectTimeout(15000);
                 connection.setReadTimeout(45000);
@@ -535,6 +479,32 @@ public class MainActivity extends AppCompatActivity {
         web.evaluateJavascript("document.documentElement.dataset.orient='" + mode + "'", null);
     }
 
+    private void openBrowser(Uri uri) {
+        try {
+            Intent view = new Intent(Intent.ACTION_VIEW, uri);
+            view.addCategory(Intent.CATEGORY_BROWSABLE);
+            view.setComponent(null);
+            view.setSelector(null);
+            startActivity(view);
+        } catch (ActivityNotFoundException ignored) {
+            // The phone has no browser for this link.
+        }
+    }
+
+    private static boolean browserLink(Uri uri) {
+        if (uri == null || !"https".equalsIgnoreCase(uri.getScheme())) return false;
+        if (uri.getUserInfo() != null) return false;
+        String host = uri.getHost();
+        if (host == null || host.isEmpty()) return false;
+        String name = host.toLowerCase(Locale.US);
+        if ("localhost".equals(name) || name.endsWith(".localhost") || name.endsWith(".local")) return false;
+        for (int index = 0; index < name.length(); index += 1) {
+            char ch = name.charAt(index);
+            if (ch != '.' && ch != ':' && !Character.isDigit(ch) && ch != '[' && ch != ']') return true;
+        }
+        return false;
+    }
+
     private static boolean publicHttps(URL url) {
         if (url == null || !"https".equalsIgnoreCase(url.getProtocol())) return false;
         String host = url.getHost();
@@ -591,144 +561,35 @@ public class MainActivity extends AppCompatActivity {
         );
     }
 
+    private static boolean packageDownload(URL url) {
+        String path = url.getPath();
+        return path != null && path.toLowerCase(Locale.US).endsWith(".apk");
+    }
+
     private static boolean officialApk(String url) {
-        return url != null
-            && url.startsWith("https://github.com/kodai-rr/Smooth-oRion/releases/download/")
-            && url.endsWith(".apk")
-            && !url.contains("..");
-    }
-
-    private void downloadUpdate(String url) {
-        HttpURLConnection connection = null;
+        if (url == null || url.indexOf('@') >= 0 || url.indexOf('\\') >= 0 || url.contains("..")) return false;
         try {
-            URL target = new URL(url);
-            for (int hop = 0; hop < 5; hop += 1) {
-                connection = (HttpURLConnection) target.openConnection();
-                connection.setInstanceFollowRedirects(false);
-                connection.setConnectTimeout(20000);
-                connection.setReadTimeout(120000);
-                connection.setRequestProperty("Accept", "*/*");
-                connection.setRequestProperty("User-Agent", BROWSER_AGENT);
-                int status = connection.getResponseCode();
-                if (status >= 300 && status < 400 && connection.getHeaderField("Location") != null) {
-                    URL next = new URL(target, connection.getHeaderField("Location"));
-                    connection.disconnect();
-                    connection = null;
-                    if (!publicHttps(next)) {
-                        reportUpdate(100, "The download left a secure address.", true, true);
-                        return;
-                    }
-                    target = next;
-                    continue;
-                }
-                if (status < 200 || status >= 300) {
-                    reportUpdate(100, "The update download returned " + status + ".", true, true);
-                    return;
-                }
-                File dir = new File(getCacheDir(), "updates");
-                if (!dir.isDirectory() && !dir.mkdirs()) {
-                    reportUpdate(100, "The phone could not store the update.", true, true);
-                    return;
-                }
-                File file = new File(dir, "smooth-orion-update.apk");
-                int length = connection.getContentLength();
-                try (InputStream input = connection.getInputStream(); OutputStream output = new FileOutputStream(file)) {
-                    byte[] chunk = new byte[16384];
-                    int total = 0;
-                    int last = 8;
-                    int read;
-                    while ((read = input.read(chunk)) != -1) {
-                        output.write(chunk, 0, read);
-                        total += read;
-                        if (total > 80_000_000) {
-                            reportUpdate(100, "The update package is too large.", true, true);
-                            return;
-                        }
-                        int progress = length > 0 ? Math.min(90, 8 + (int) (80L * total / length)) : 40;
-                        if (progress >= last + 8) {
-                            last = progress;
-                            reportUpdate(progress, "Downloading the update", false, false);
-                        }
-                    }
-                }
-                connection.disconnect();
-                connection = null;
-                if (!apkFile(file)) {
-                    reportUpdate(100, "The download was not an installable package.", true, true);
-                    return;
-                }
-                pendingInstall = file;
-                if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
-                    reportUpdate(92, "Allow Smooth Orion to install updates, then return here.", false, false);
-                    runOnUiThread(() -> allowInstall.launch(new Intent(
-                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:" + getPackageName())
-                    )));
-                    return;
-                }
-                runOnUiThread(() -> launchInstaller(file));
-                return;
-            }
-            reportUpdate(100, "The download did not finish.", true, true);
-        } catch (Exception error) {
-            String message = error.getMessage() == null ? "The update could not be downloaded." : error.getMessage();
-            reportUpdate(100, message, true, true);
-        } finally {
-            if (connection != null) connection.disconnect();
-        }
-    }
-
-    private static boolean apkFile(File file) {
-        try (InputStream input = new FileInputStream(file)) {
-            return input.read() == 'P' && input.read() == 'K' && file.length() > 10_000;
+            URL parsed = new URL(url);
+            if (!"https".equalsIgnoreCase(parsed.getProtocol())) return false;
+            if (parsed.getUserInfo() != null || parsed.getQuery() != null || parsed.getRef() != null) return false;
+            if (!"github.com".equalsIgnoreCase(parsed.getHost())) return false;
+            String path = parsed.getPath();
+            return path != null && path.matches("/kodai-rr/Smooth-oRion/releases/download/v\\d+\\.\\d+\\.\\d+/Smooth-Orion-android-\\d+\\.\\d+\\.\\d+\\.apk");
         } catch (Exception error) {
             return false;
         }
     }
 
-    private static String installFailure(int status, String message) {
-        if (message != null && !message.trim().isEmpty()) return message;
-        if (status == PackageInstaller.STATUS_FAILURE_ABORTED) return "The install was cancelled.";
-        if (status == PackageInstaller.STATUS_FAILURE_BLOCKED) return "The phone blocked the install.";
-        if (status == PackageInstaller.STATUS_FAILURE_CONFLICT) return "This package conflicts with the installed app.";
-        if (status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE) return "This package is not compatible with the phone.";
-        if (status == PackageInstaller.STATUS_FAILURE_INVALID) return "The update package is not valid.";
-        if (status == PackageInstaller.STATUS_FAILURE_STORAGE) return "The phone does not have room for the update.";
-        return "The update did not install.";
-    }
-
-    private void launchInstaller(File file) {
-        try {
-            PackageInstaller installer = getPackageManager().getPackageInstaller();
-            PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-            if (Build.VERSION.SDK_INT >= 26) params.setAppPackageName(getPackageName());
-            if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
-            int sessionId = installer.createSession(params);
-            PackageInstaller.Session session = installer.openSession(sessionId);
-            try {
-                try (OutputStream out = session.openWrite("base.apk", 0, file.length()); InputStream in = new FileInputStream(file)) {
-                    byte[] chunk = new byte[16384];
-                    int read;
-                    while ((read = in.read(chunk)) != -1) out.write(chunk, 0, read);
-                    session.fsync(out);
-                }
-                Intent callback = new Intent(INSTALL_STATUS);
-                callback.setPackage(getPackageName());
-                int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-                if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
-                PendingIntent pending = PendingIntent.getBroadcast(this, sessionId, callback, flags);
-                session.commit(pending.getIntentSender());
-                reportUpdate(94, "Opening the installer.", false, false);
-            } catch (Exception error) {
-                session.abandon();
-                throw error;
-            } finally {
-                session.close();
-            }
-        } catch (Exception error) {
-            String message = error.getMessage() == null ? "The installer did not open." : error.getMessage();
-            reportUpdate(100, message, true, true);
-        }
+    private static boolean allowedPost(String host) {
+        if (host == null) return false;
+        String name = host.toLowerCase(Locale.US);
+        return "api.x.ai".equals(name)
+            || "openrouter.ai".equals(name)
+            || "api.groq.com".equals(name)
+            || "generativelanguage.googleapis.com".equals(name)
+            || "api.openai.com".equals(name)
+            || "api.anthropic.com".equals(name)
+            || "api.kartaview.org".equals(name);
     }
 
     private void reportUpdate(int progress, String log, boolean error, boolean done) {

@@ -527,7 +527,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
             }
             if (event.done) {
               setInstallPhase("done");
-              setUpdateInfo((current) => current ? { ...current, current: release.tag, updateAvailable: false, latest: null } : current);
               close("done");
               return;
             }
@@ -695,7 +694,9 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
     : installPhase === "failed"
       ? "Install failed"
       : installPhase === "done"
-        ? "Installed"
+        ? shell === "android"
+          ? "Opened in the browser"
+          : "Installed"
         : checking
           ? "Checking releases"
           : updateInfo?.error

@@ -256,7 +256,7 @@ async function installUpdate(init?: RequestInit) {
     const message = error instanceof Error ? error.message : "The update did not apply.";
     return json({ error: message }, 500);
   }
-  return json({ started: true, log: `Downloading ${tag}` });
+  return json({ started: true, log: `Opening the official ${tag} package in the browser` });
 }
 
 async function grok(data: SessionData, init?: RequestInit) {
