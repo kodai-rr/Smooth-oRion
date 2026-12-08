@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInstaller;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -33,6 +34,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
@@ -45,6 +47,7 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import org.json.JSONObject;
 import androidx.webkit.WebViewAssetLoader;
 
@@ -61,6 +64,8 @@ public class MainActivity extends AppCompatActivity {
     private int safeBottom;
     private int safeLeft;
     private File pendingInstall;
+    private boolean wideRequested;
+    private volatile boolean studioPage;
 
     private final BroadcastReceiver installResult = new BroadcastReceiver() {
         @Override
@@ -143,13 +148,11 @@ public class MainActivity extends AppCompatActivity {
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             Insets tap = insets.getInsets(WindowInsetsCompat.Type.tappableElement());
             Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
-            float density = getResources().getDisplayMetrics().density;
-            int breath = Math.round(12 * density);
-            safeTop = Math.max(bars.top, tap.top) + breath;
+            safeTop = Math.max(bars.top, tap.top);
             safeLeft = Math.max(bars.left, tap.left);
             safeRight = Math.max(bars.right, tap.right);
             int bottom = Math.max(bars.bottom, tap.bottom);
-            safeBottom = ime.bottom > bottom ? ime.bottom : bottom + breath;
+            safeBottom = ime.bottom > bottom ? ime.bottom : bottom;
             applySafeArea();
             return WindowInsetsCompat.CONSUMED;
         });
@@ -170,8 +173,15 @@ public class MainActivity extends AppCompatActivity {
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
         settings.setTextZoom(Math.round(100 * textScale()));
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setGeolocationEnabled(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        if (Build.VERSION.SDK_INT >= 26) settings.setSafeBrowsingEnabled(true);
         settings.setUserAgentString(BROWSER_AGENT);
+        WebView.setWebContentsDebuggingEnabled(false);
         web.setBackgroundColor(Color.parseColor("#07131c"));
         web.addJavascriptInterface(new ShellBridge(), "SmoothOrion");
         web.setWebViewClient(new WebViewClient() {
@@ -185,7 +195,15 @@ public class MainActivity extends AppCompatActivity {
                     return local;
                 }
                 String scheme = uri.getScheme();
-                if (!"https".equals(scheme) && !"http".equals(scheme)) return null;
+                if (!"https".equals(scheme)) {
+                    if ("http".equals(scheme)) return forbidden();
+                    return null;
+                }
+                try {
+                    if (!publicHttps(new URL(uri.toString()))) return forbidden();
+                } catch (Exception error) {
+                    return forbidden();
+                }
                 if ("OPTIONS".equals(request.getMethod())) return emptyCors();
                 if (!"GET".equals(request.getMethod())) return null;
                 String dest = header(request, "Sec-Fetch-Dest");
@@ -197,10 +215,15 @@ public class MainActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                notePage(url);
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (!request.isForMainFrame()) return false;
                 String host = request.getUrl().getHost();
-                if ("appassets.androidplatform.net".equals(host)) return false;
+                if ("appassets.androidplatform.net".equals(host) && "https".equals(request.getUrl().getScheme())) return false;
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, request.getUrl()));
                 } catch (ActivityNotFoundException error) {
@@ -211,7 +234,9 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
+                notePage(url);
                 applySafeArea();
+                applyChrome();
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -234,12 +259,21 @@ public class MainActivity extends AppCompatActivity {
             }
         });
         CookieManager.getInstance().setAcceptCookie(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
+        studioPage = true;
         web.loadUrl(HOME);
+        applyChrome();
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (wideRequested) {
+                    wideRequested = false;
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                    if (web != null) web.evaluateJavascript("window.smoothOrionWide&&window.smoothOrionWide(false)", null);
+                    applyChrome();
+                    return;
+                }
                 if (threadOpen) {
                     web.evaluateJavascript("window.smoothOrionBack && window.smoothOrionBack()", null);
                     return;
@@ -248,6 +282,19 @@ public class MainActivity extends AppCompatActivity {
                 getOnBackPressedDispatcher().onBackPressed();
             }
         });
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyChrome();
+        applySafeArea();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        applyChrome();
     }
 
     @Override
@@ -286,6 +333,10 @@ public class MainActivity extends AppCompatActivity {
         return request.getRequestHeaders().get(name.toLowerCase());
     }
 
+    private WebResourceResponse forbidden() {
+        return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", Collections.singletonMap("Access-Control-Allow-Origin", "*"), new java.io.ByteArrayInputStream(new byte[0]));
+    }
+
     private WebResourceResponse emptyCors() {
         Map<String, String> headers = new HashMap<>();
         headers.put("Access-Control-Allow-Origin", "*");
@@ -299,6 +350,9 @@ public class MainActivity extends AppCompatActivity {
         HttpURLConnection connection = null;
         try {
             URL target = new URL(request.getUrl().toString());
+            if (!publicHttps(target)) {
+                return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", Collections.singletonMap("Access-Control-Allow-Origin", "*"), new java.io.ByteArrayInputStream(new byte[0]));
+            }
             String range = header(request, "Range");
             String accept = header(request, "Accept");
             for (int hop = 0; hop < 6; hop += 1) {
@@ -314,7 +368,7 @@ public class MainActivity extends AppCompatActivity {
                     URL next = new URL(target, connection.getHeaderField("Location"));
                     connection.disconnect();
                     connection = null;
-                    if (!"https".equals(next.getProtocol()) && !"http".equals(next.getProtocol())) break;
+                    if (!publicHttps(next)) break;
                     target = next;
                     continue;
                 }
@@ -353,11 +407,23 @@ public class MainActivity extends AppCompatActivity {
     private final class ShellBridge {
         @android.webkit.JavascriptInterface
         public void setThreadOpen(boolean open) {
+            if (!studioCaller()) return;
             runOnUiThread(() -> threadOpen = open);
         }
 
         @android.webkit.JavascriptInterface
+        public void setWide(boolean on) {
+            if (!studioCaller()) return;
+            runOnUiThread(() -> {
+                wideRequested = on;
+                setRequestedOrientation(on ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                applyChrome();
+            });
+        }
+
+        @android.webkit.JavascriptInterface
         public String version() {
+            if (!studioCaller()) return "";
             try {
                 String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 return name == null ? "" : name;
@@ -368,6 +434,7 @@ public class MainActivity extends AppCompatActivity {
 
         @android.webkit.JavascriptInterface
         public void beginInstall(String url) {
+            if (!studioCaller()) return;
             if (!officialApk(url)) {
                 reportUpdate(100, "That download is not a Smooth Orion release.", true, true);
                 return;
@@ -377,6 +444,7 @@ public class MainActivity extends AppCompatActivity {
 
         @android.webkit.JavascriptInterface
         public void openUrl(String url) {
+            if (!studioCaller()) return;
             if (url == null || !url.startsWith("https://github.com/kodai-rr/Smooth-oRion/")) return;
             runOnUiThread(() -> {
                 try {
@@ -389,10 +457,14 @@ public class MainActivity extends AppCompatActivity {
 
         @android.webkit.JavascriptInterface
         public String httpPost(String url, String body, String contentType, String authorization, String apiKey) {
+            if (!studioCaller()) return "403\ntext/plain\n";
             HttpURLConnection connection = null;
             try {
                 URL target = new URL(url);
-                if (!"https".equals(target.getProtocol())) return "400\ntext/plain\n";
+                if (!publicHttps(target)) {
+                    String encoded = android.util.Base64.encodeToString("That address is not available.".getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                    return "400\ntext/plain\n" + encoded;
+                }
                 connection = (HttpURLConnection) target.openConnection();
                 connection.setRequestMethod("POST");
                 connection.setConnectTimeout(15000);
@@ -436,6 +508,73 @@ public class MainActivity extends AppCompatActivity {
         return buffer.toByteArray();
     }
 
+    private void notePage(String url) {
+        studioPage = url != null && url.startsWith("https://appassets.androidplatform.net/");
+    }
+
+    private boolean studioCaller() {
+        return studioPage;
+    }
+
+    private boolean landscape() {
+        return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    private void applyChrome() {
+        if (web == null) return;
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), web);
+        if (landscape()) {
+            controller.hide(WindowInsetsCompat.Type.systemBars());
+            controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars());
+        }
+        String mode = landscape() ? "landscape" : "portrait";
+        web.evaluateJavascript("document.documentElement.dataset.orient='" + mode + "'", null);
+    }
+
+    private static boolean publicHttps(URL url) {
+        if (url == null || !"https".equalsIgnoreCase(url.getProtocol())) return false;
+        String host = url.getHost();
+        if (host == null || host.isEmpty()) return false;
+        String name = host.toLowerCase(Locale.US);
+        if ("localhost".equals(name) || name.endsWith(".localhost") || name.endsWith(".local")) return false;
+        try {
+            InetAddress[] found = InetAddress.getAllByName(name);
+            if (found.length == 0) return false;
+            for (InetAddress address : found) {
+                if (reserved(address)) return false;
+            }
+            return true;
+        } catch (Exception error) {
+            return false;
+        }
+    }
+
+    private static boolean reserved(InetAddress address) {
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress() || address.isSiteLocalAddress() || address.isMulticastAddress()) return true;
+        byte[] raw = address.getAddress();
+        if (raw.length == 16) {
+            boolean mapped = raw[10] == (byte) 0xff && raw[11] == (byte) 0xff;
+            for (int index = 0; mapped && index < 10; index += 1) if (raw[index] != 0) mapped = false;
+            if (mapped) return reservedV4(raw[12] & 0xff, raw[13] & 0xff);
+            int first = raw[0] & 0xff;
+            return (first & 0xfe) == 0xfc;
+        }
+        if (raw.length != 4) return true;
+        return reservedV4(raw[0] & 0xff, raw[1] & 0xff);
+    }
+
+    private static boolean reservedV4(int a, int b) {
+        if (a == 0 || a == 10 || a == 127 || a >= 224) return true;
+        if (a == 100 && b >= 64 && b <= 127) return true;
+        if (a == 169 && b == 254) return true;
+        if (a == 172 && b >= 16 && b <= 31) return true;
+        if (a == 192 && b == 168) return true;
+        if (a == 192 && b == 0) return true;
+        return a == 198 && (b == 18 || b == 19);
+    }
+
     private void applySafeArea() {
         if (web == null) return;
         web.evaluateJavascript(
@@ -470,7 +609,7 @@ public class MainActivity extends AppCompatActivity {
                     URL next = new URL(target, connection.getHeaderField("Location"));
                     connection.disconnect();
                     connection = null;
-                    if (!"https".equals(next.getProtocol())) {
+                    if (!publicHttps(next)) {
                         reportUpdate(100, "The download left a secure address.", true, true);
                         return;
                     }

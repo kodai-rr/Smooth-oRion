@@ -2240,10 +2240,10 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   box-sizing: border-box;
   grid-template-columns: 1fr;
   grid-template-rows: minmax(0, 1fr) auto;
-  padding-top: max(36px, var(--safe-top, env(safe-area-inset-top, 0px)));
-  padding-right: max(12px, var(--safe-right, env(safe-area-inset-right, 0px)));
-  padding-bottom: max(48px, var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
-  padding-left: max(12px, var(--safe-left, env(safe-area-inset-left, 0px)));
+  padding-top: calc(max(24px, var(--safe-top, env(safe-area-inset-top, 0px))) + 12px);
+  padding-right: calc(var(--safe-right, env(safe-area-inset-right, 0px)) + 16px);
+  padding-bottom: calc(max(24px, var(--safe-bottom, env(safe-area-inset-bottom, 0px))) + 8px);
+  padding-left: calc(var(--safe-left, env(safe-area-inset-left, 0px)) + 16px);
 }
 .app.shell-android .rail {
   position: relative;
@@ -3234,4 +3234,90 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   flex-direction: column;
   min-height: 0;
   height: 100%;
+}
+.app.shell-android .talk { padding-left: 0; padding-right: 0; }
+
+@media (orientation: landscape) {
+  .app.shell-android {
+    grid-template-columns: 72px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    column-gap: 16px;
+    padding-top: calc(max(8px, var(--safe-top, env(safe-area-inset-top, 0px))) + 12px);
+    padding-right: calc(var(--safe-right, env(safe-area-inset-right, 0px)) + 16px);
+    padding-bottom: calc(max(8px, var(--safe-bottom, env(safe-area-inset-bottom, 0px))) + 12px);
+    padding-left: calc(var(--safe-left, env(safe-area-inset-left, 0px)) + 12px);
+  }
+  .app.shell-android .rail {
+    order: 0;
+    height: 100%;
+    width: auto;
+    padding: 0;
+  }
+  .app.shell-android .nav {
+    flex-direction: column;
+    width: 72px;
+    height: 100%;
+    border-radius: 20px;
+    padding: 6px;
+    overflow: auto;
+  }
+  .app.shell-android .nav button {
+    flex: 1 1 auto;
+    min-width: 48px;
+    min-height: 48px;
+    padding: 4px 0;
+  }
+  .app.shell-android .metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .app.shell-android .dash-cats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .app.shell-android .talk.room {
+    grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .app.shell-android .talk.room[data-thread="true"] .chat-list,
+  .app.shell-android .talk.room[data-thread="false"] .chat-main { display: flex; }
+  .app.shell-android .eye-stage.tracker {
+    grid-template-columns: minmax(200px, 280px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .app.shell-android .eye-stage.tracker > .eye-map,
+  .app.shell-android .eye-stage.tracker > .ge {
+    grid-column: 2;
+    grid-row: 1;
+    min-height: 0;
+  }
+  .app.shell-android .tracker-side {
+    grid-column: 1;
+    grid-row: 1;
+    max-height: none;
+  }
+  .app.shell-android .stations[data-float="away"] {
+    bottom: calc(16px + max(8px, var(--safe-bottom, 0px)));
+  }
+  .app.shell-android .stations .air-screen {
+    max-height: calc(100dvh - 148px);
+  }
+}
+
+html[data-wide="on"] .app.shell-android {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+  column-gap: 0;
+}
+html[data-wide="on"] .app.shell-android .rail,
+html[data-wide="on"] .app.shell-android .stage-bar,
+html[data-wide="on"] .app.shell-android .air-dock,
+html[data-wide="on"] .app.shell-android .air-side,
+html[data-wide="on"] .app.shell-android .air-chat { display: none; }
+html[data-wide="on"] .app.shell-android .stations,
+html[data-wide="on"] .app.shell-android .stations .air-cinematic,
+html[data-wide="on"] .app.shell-android .stations .air-feature,
+html[data-wide="on"] .app.shell-android .stations .air-stage-fit {
+  height: 100%;
+  min-height: 0;
+}
+html[data-wide="on"] .app.shell-android .stations .air-screen {
+  height: 100%;
+  max-height: none;
+  aspect-ratio: auto;
+  border-radius: 0;
 }

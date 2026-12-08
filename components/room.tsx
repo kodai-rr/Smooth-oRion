@@ -1529,7 +1529,7 @@ export default function Room({
   }
 
   useEffect(() => {
-    const query = window.matchMedia("(max-width: 720px)");
+    const query = window.matchMedia("(max-width: 720px) and (orientation: portrait)");
     const apply = () => setNarrow(query.matches);
     apply();
     query.addEventListener("change", apply);

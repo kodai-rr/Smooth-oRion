@@ -388,9 +388,17 @@ export default function Broadcast({
   }, []);
 
   useEffect(() => {
-    const onFull = () => setFull(document.fullscreenElement === screenRef.current);
+    const onFull = () => setFull(document.fullscreenElement === screenRef.current || document.documentElement.dataset.wide === "on");
     document.addEventListener("fullscreenchange", onFull);
-    return () => document.removeEventListener("fullscreenchange", onFull);
+    const page = window as Window & { smoothOrionWide?: (on: boolean) => void };
+    page.smoothOrionWide = (on) => {
+      if (!on) document.documentElement.dataset.wide = "off";
+      setFull(on);
+    };
+    return () => {
+      document.removeEventListener("fullscreenchange", onFull);
+      delete page.smoothOrionWide;
+    };
   }, []);
 
   useEffect(() => {
@@ -796,15 +804,29 @@ export default function Broadcast({
     });
   }
 
+  function phoneWide(on: boolean) {
+    const bridge = (window as Window & { SmoothOrion?: { setWide?: (wide: boolean) => void } }).SmoothOrion;
+    bridge?.setWide?.(on);
+  }
+
   function toggleFull() {
     const node = screenRef.current;
     if (!node) return;
-    if (document.fullscreenElement) {
-      void document.exitFullscreen();
+    const wide = document.documentElement.dataset.wide === "on" || document.fullscreenElement === node;
+    if (wide) {
+      document.documentElement.dataset.wide = "off";
+      setFull(false);
+      phoneWide(false);
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
       return;
     }
     if (floating) onFloat?.(false);
-    void node.requestFullscreen().catch(() => undefined);
+    document.documentElement.dataset.wide = "on";
+    setFull(true);
+    phoneWide(true);
+    const screen = node as HTMLElement & { webkitRequestFullscreen?: () => void };
+    const request = screen.requestFullscreen?.bind(screen) || screen.webkitRequestFullscreen?.bind(screen);
+    if (request) void Promise.resolve(request()).catch(() => undefined);
   }
 
   function markShared(where: "public" | "private") {
