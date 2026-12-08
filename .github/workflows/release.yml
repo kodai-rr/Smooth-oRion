@@ -36,6 +36,8 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "$title" \
+              --draft=false \
+              --latest \
               --notes "$notes"
           else
             gh release create "$GITHUB_REF_NAME" \
