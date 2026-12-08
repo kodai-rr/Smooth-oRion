@@ -233,7 +233,12 @@ public class MainActivity extends AppCompatActivity {
 
         @android.webkit.JavascriptInterface
         public String version() {
-            return BuildConfig.VERSION_NAME;
+            try {
+                String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                return name == null ? "" : name;
+            } catch (Exception error) {
+                return "";
+            }
         }
 
         @android.webkit.JavascriptInterface
