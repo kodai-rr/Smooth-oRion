@@ -12,12 +12,25 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
+      - name: Fetch the tag message
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Publish the tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "Smooth Orion ${GITHUB_REF_NAME#v}" \
-            --generate-notes
+          notes="$(git for-each-ref --format='%(contents)' "refs/tags/${GITHUB_REF_NAME}")"
+          if [ -n "$notes" ]; then
+            gh release create "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Smooth Orion ${GITHUB_REF_NAME#v}" \
+              --notes "$notes"
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Smooth Orion ${GITHUB_REF_NAME#v}" \
+              --generate-notes
+          fi

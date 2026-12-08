@@ -1,11 +1,8 @@
-import { execFile } from "node:child_process";
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
+import { inflateRawSync } from "node:zlib";
 import { UPDATE_REPO, UPDATE_REPO_SLUG } from "./update-source";
-
-const exec = promisify(execFile);
 const REPO = UPDATE_REPO_SLUG;
 const REVISION = "orion-revision.json";
 const TAG = /^v?\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?$/;
@@ -110,17 +107,126 @@ function skipName(name: string) {
   return false;
 }
 
-function copyTree(source: string, dest: string) {
+function replaceTarget(to: string, kind: "file" | "dir") {
+  let current: ReturnType<typeof statSync> | null = null;
+  try {
+    current = statSync(to);
+  } catch {
+    current = null;
+  }
+  if (!current) return;
+  if (kind === "dir" && current.isDirectory()) return;
+  if (kind === "file" && current.isFile()) {
+    try { chmodSync(to, 0o666); } catch { /* A new or locked file still gets the copy below. */ }
+    return;
+  }
+  try { chmodSync(to, 0o666); } catch { /* Windows can replace the path without a unix mode. */ }
+  rmSync(to, { recursive: true, force: true });
+}
+
+function placeFile(from: string, to: string) {
+  replaceTarget(to, "file");
+  mkdirSync(path.dirname(to), { recursive: true });
+  try {
+    copyFileSync(from, to);
+  } catch (error) {
+    const code = typeof error === "object" && error && "code" in error ? String(error.code) : "";
+    if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") throw error;
+    const spare = `${to}.orion-new`;
+    copyFileSync(from, spare);
+    rmSync(to, { force: true });
+    renameSync(spare, to);
+  }
+  try { chmodSync(to, statSync(from).mode & 0o777); } catch { /* Windows keeps the file without unix permission bits. */ }
+}
+
+export function copyTree(source: string, dest: string) {
+  mkdirSync(dest, { recursive: true });
   for (const entry of readdirSync(source, { withFileTypes: true })) {
     if (skipName(entry.name)) continue;
     const from = path.join(source, entry.name);
     const to = path.join(dest, entry.name);
     if (entry.isDirectory()) {
+      replaceTarget(to, "dir");
       mkdirSync(to, { recursive: true });
       copyTree(from, to);
     } else if (entry.isFile() && statSync(from).size < 40_000_000) {
-      copyFileSync(from, to);
+      placeFile(from, to);
     }
+  }
+}
+
+function findEocd(bytes: Buffer) {
+  const start = Math.max(0, bytes.length - 22 - 65535);
+  for (let index = bytes.length - 22; index >= start; index -= 1) {
+    if (bytes.readUInt32LE(index) !== 0x06054b50) continue;
+    const comment = bytes.readUInt16LE(index + 20);
+    if (index + 22 + comment === bytes.length) return index;
+  }
+  return -1;
+}
+
+function safePart(part: string) {
+  const stem = part.split(".")[0];
+  if (part === ".." || part === ".") return false;
+  if (part.endsWith(" ") || part.endsWith(".")) return false;
+  if (/[<>:"|?*\u0000-\u001f]/.test(part)) return false;
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(stem)) return false;
+  return true;
+}
+
+export function entryPath(dest: string, name: string, paths: Pick<typeof path, "resolve" | "relative" | "sep" | "isAbsolute"> = path) {
+  const parts = name.replace(/\\/g, "/").split("/").filter((part) => part && part !== ".");
+  if (!parts.length || parts.some((part) => !safePart(part))) throw new Error("The update archive had an unsafe path.");
+  const target = paths.resolve(dest, ...parts);
+  const relative = paths.relative(dest, target);
+  if (!relative || relative === ".." || relative.startsWith(`..${paths.sep}`) || paths.isAbsolute(relative)) {
+    throw new Error("The update archive had an unsafe path.");
+  }
+  return target;
+}
+
+export function unpackZip(bytes: Buffer, dest: string) {
+  if (bytes.length < 22 || bytes.readUInt32LE(0) !== 0x04034b50) throw new Error("The update archive could not be read.");
+  const eocd = findEocd(bytes);
+  if (eocd < 0) throw new Error("The update archive could not be read.");
+  const count = bytes.readUInt16LE(eocd + 10);
+  if (count === 0xffff) throw new Error("The update archive could not be read.");
+  let cursor = bytes.readUInt32LE(eocd + 16);
+  let written = 0;
+  mkdirSync(dest, { recursive: true });
+  for (let index = 0; index < count; index += 1) {
+    if (cursor + 46 > bytes.length || bytes.readUInt32LE(cursor) !== 0x02014b50) throw new Error("The update archive could not be read.");
+    const method = bytes.readUInt16LE(cursor + 10);
+    const compressedSize = bytes.readUInt32LE(cursor + 20);
+    const uncompressedSize = bytes.readUInt32LE(cursor + 24);
+    const nameLength = bytes.readUInt16LE(cursor + 28);
+    const extraLength = bytes.readUInt16LE(cursor + 30);
+    const commentLength = bytes.readUInt16LE(cursor + 32);
+    const external = bytes.readUInt32LE(cursor + 38);
+    const local = bytes.readUInt32LE(cursor + 42);
+    const name = bytes.subarray(cursor + 46, cursor + 46 + nameLength).toString("utf8");
+    cursor += 46 + nameLength + extraLength + commentLength;
+    const directory = name.endsWith("/") || name.endsWith("\\") || ((external & 0x10) !== 0 && compressedSize === 0 && uncompressedSize === 0);
+    if (directory) {
+      mkdirSync(entryPath(dest, name), { recursive: true });
+      continue;
+    }
+    if (((external >>> 16) & 0o170000) === 0o120000) continue;
+    if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff || uncompressedSize > 40_000_000) {
+      throw new Error("The update archive had a file that is too large.");
+    }
+    if (local + 30 > bytes.length || bytes.readUInt32LE(local) !== 0x04034b50) throw new Error("The update archive could not be read.");
+    const dataStart = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
+    const compressed = bytes.subarray(dataStart, dataStart + compressedSize);
+    if (compressed.length !== compressedSize) throw new Error("The update archive could not be read.");
+    const plain = method === 0 ? compressed : method === 8 ? inflateRawSync(compressed) : null;
+    if (!plain || plain.length !== uncompressedSize) throw new Error("The update archive could not be read.");
+    written += plain.length;
+    if (written > 200_000_000) throw new Error("The update archive had a file that is too large.");
+    const file = entryPath(dest, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, plain);
   }
 }
 
@@ -130,7 +236,6 @@ export async function applyRelease(tag: string, report: (event: UpdateEvent) => 
   const releases = await githubReleases();
   if (!releases.some((item) => item.tag === tag)) throw new Error("That tag is not one of the published releases.");
   const folder = path.join(tmpdir(), `smooth-orion-${tag.replace(/[^A-Za-z0-9._-]/g, "")}`);
-  const zip = path.join(folder, "release.zip");
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });
   report({ progress: 18, log: `Downloading ${tag} from ${UPDATE_REPO}` });
@@ -162,10 +267,9 @@ export async function applyRelease(tag: string, report: (event: UpdateEvent) => 
   const bytes = Buffer.concat(chunks);
   if (bytes.length < 32 || bytes.length > 80_000_000) throw new Error("The update archive was an unexpected size.");
   report({ progress: 64, log: "Archive received" });
-  writeFileSync(zip, bytes);
   report({ progress: 74, log: "Unpacking" });
-  await exec("unzip", ["-q", zip, "-d", folder]);
-  const root = readdirSync(folder).find((name) => name !== "release.zip");
+  unpackZip(bytes, folder);
+  const root = readdirSync(folder).find((name) => statSync(path.join(folder, name)).isDirectory());
   if (!root) throw new Error("The update archive was empty.");
   report({ progress: 86, log: "Copying into the app" });
   copyTree(path.join(folder, root), dest);
