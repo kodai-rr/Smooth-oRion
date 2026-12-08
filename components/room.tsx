@@ -536,7 +536,7 @@ export default function Room({
         const lost = relinquishLostName();
         const current = nameRef.current;
         const held = current ? activeHolder(current) : null;
-        if (lost || (held && keptHandle() !== current)) yieldName(held?.name || lost.name || current);
+        if (lost || (held && keptHandle() !== current)) yieldName(held?.name || lost?.name || current);
         else {
           const handle = ensureSmon();
           nameRef.current = handle;

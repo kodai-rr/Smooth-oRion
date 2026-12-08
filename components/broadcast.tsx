@@ -497,7 +497,9 @@ export default function Broadcast({
       if (wantPlay.current) return;
       setPhase((current) => (current === "error" ? current : "paused"));
     };
-    const failed = () => setPhase("error");
+    const failed = () => {
+      if (wantPlay.current) setPhase("error");
+    };
     const tick = () => {
       if (!node.paused && node.readyState >= 3) setPhase((current) => (current === "opening" ? "live" : current));
       const edge = liveEdge(node);
@@ -531,20 +533,25 @@ export default function Broadcast({
       void node.play().catch(() => setPhase("error"));
     };
     node.pause();
-    if (node.canPlayType("application/vnd.apple.mpegurl")) {
-      node.src = stream;
-      node.onloadedmetadata = start;
-    } else {
-      void import("hls.js").then(({ default: Hls }) => {
-        if (cancelled || !node || !Hls.isSupported()) return;
-        const next = new Hls({ enableWorker: true });
+    void import("hls.js").then(({ default: Hls }) => {
+      if (cancelled || !node) return;
+      if (Hls.isSupported()) {
+        const next = new Hls({ enableWorker: true, manifestLoadingMaxRetry: 0, levelLoadingMaxRetry: 0 });
         next.loadSource(stream);
         next.attachMedia(node);
         next.on(Hls.Events.MANIFEST_PARSED, start);
+        next.on(Hls.Events.ERROR, (_event, data) => {
+          if (data.fatal) setPhase("error");
+        });
         player = next;
         hlsRef.current = next;
-      });
-    }
+        return;
+      }
+      if (node.canPlayType("application/vnd.apple.mpegurl")) {
+        node.src = stream;
+        node.onloadedmetadata = start;
+      }
+    });
     return () => {
       cancelled = true;
       if (hlsRef.current === player) hlsRef.current = null;
@@ -712,20 +719,29 @@ export default function Broadcast({
   openQuietRef.current = (card) => { void openCatalog(card, false); };
   useEffect(() => {
     if (liveId) return;
-    const saved = readDefaultTv();
-    if (saved) {
-      openQuietRef.current(saved);
-      return;
-    }
     let cancelled = false;
-    void fetch("/api/stations?source=free&limit=24")
-      .then((response) => (response.ok ? response.json() : null))
-      .then((body: { sections?: Section[] } | null) => {
-        if (cancelled || !body) return;
-        const card = (body.sections || []).flatMap((section) => section.channels).find((item) => item?.id && !blockedDefault(item.id, item.title || ""));
-        if (card) openQuietRef.current(card);
-      })
-      .catch(() => undefined);
+    const plays = async (id: string) => {
+      const response = await fetch(`/api/stations?id=${encodeURIComponent(id)}&check=1`);
+      const body = response.ok ? await response.json().catch(() => null) : null;
+      return Boolean(body?.playable && typeof body.stream === "string" && body.stream.startsWith("https://"));
+    };
+    void (async () => {
+      const saved = readDefaultTv();
+      if (saved && await plays(saved.id)) {
+        if (!cancelled) openQuietRef.current(saved);
+        return;
+      }
+      const response = await fetch("/api/stations?source=free&limit=24");
+      const body = response.ok ? await response.json().catch(() => null) : null;
+      const cards = ((body?.sections || []) as Section[]).flatMap((section) => section.channels).filter((item) => item?.id && !blockedDefault(item.id, item.title || ""));
+      for (const card of cards.slice(0, 8)) {
+        if (cancelled) return;
+        if (await plays(card.id)) {
+          openQuietRef.current(card);
+          return;
+        }
+      }
+    })().catch(() => undefined);
     return () => { cancelled = true; };
   }, [liveId]);
 

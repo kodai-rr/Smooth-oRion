@@ -8,6 +8,21 @@ function sourceOf(value: string | null): CatalogSource {
   return "free";
 }
 
+async function playlistOk(stream: string) {
+  try {
+    const response = await fetch(stream, {
+      redirect: "follow",
+      signal: AbortSignal.timeout(4000),
+      headers: { Range: "bytes=0-512", "User-Agent": "SmoothOrion/1.0" },
+    });
+    if (!response.ok) return false;
+    const text = (await response.text()).slice(0, 512);
+    return text.includes("#EXTM3U");
+  } catch {
+    return false;
+  }
+}
+
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const id = (url.searchParams.get("id") || "").trim();
@@ -15,6 +30,9 @@ export async function GET(request: Request) {
     if (!isCatalogId(id)) return NextResponse.json({ error: "Unknown channel." }, { status: 404 });
     const channel = await resolveChannel(id);
     if (!channel) return NextResponse.json({ error: "That channel is not in the public list." }, { status: 404 });
+    if (url.searchParams.get("check") === "1") {
+      return NextResponse.json({ ...channel, playable: await playlistOk(channel.stream) }, { headers: { "Cache-Control": "no-store" } });
+    }
     return NextResponse.json(channel, { headers: { "Cache-Control": "no-store" } });
   }
   const list = await listChannels(sourceOf(url.searchParams.get("source")), {
