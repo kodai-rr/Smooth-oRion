@@ -102,14 +102,11 @@ let rawKeyboard = 0;
 let closedHeight = 0;
 
 export function visibleAppHeight(base: number, visible: number, raw: number) {
-  const already = Math.max(0, base - visible);
-  const inset = Math.min(Math.max(0, raw), Math.round(base * 0.62));
-  const extra = Math.max(0, inset - already);
-  let height = Math.round(visible - extra);
-  const floor = Math.round(base * 0.42);
-  if (height < floor) height = Math.min(visible, Math.max(floor, base - inset));
-  if (height > base) height = base;
-  return Math.max(1, height);
+  const safeBase = Math.max(base, visible, 1);
+  const already = Math.max(0, safeBase - visible);
+  if (already > 24) return Math.max(1, Math.round(visible));
+  const inset = Math.min(Math.max(0, raw), Math.round(safeBase * 0.5));
+  return Math.max(1, safeBase - inset);
 }
 
 function reveal(doc: Document) {
@@ -130,8 +127,8 @@ function reveal(doc: Document) {
     const scroll = style.overflowY === "auto" || style.overflowY === "scroll";
     if (scroll && node.scrollHeight > node.clientHeight + 1) {
       const rect = target.getBoundingClientRect();
-      if (rect.top < top + 8) node.scrollTop += rect.top - (top + 8);
-      else if (rect.bottom > bottom - 12) node.scrollTop += rect.bottom - (bottom - 12);
+      if (rect.top < top + 8) node.scrollTop += rect.top - (top + 72);
+      else if (rect.bottom > bottom - 20) node.scrollTop += rect.bottom - (bottom - 20);
       if (place()) return;
     }
     node = node.parentElement;
