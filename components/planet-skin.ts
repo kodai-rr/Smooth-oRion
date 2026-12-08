@@ -3,6 +3,57 @@ import { DOSSIER, type WorldId } from "@/lib/solar";
 type Tex = { w: number; h: number; data: Uint8ClampedArray };
 
 const cache = new Map<WorldId, Tex>();
+const maps = new Map<WorldId, Tex>();
+const started = new Set<WorldId>();
+const listeners = new Set<() => void>();
+
+const MAP_SRC: Partial<Record<WorldId, string>> = {
+  Mercury: "/worlds/mercury.jpg",
+  Venus: "/worlds/venus.jpg",
+  Earth: "/worlds/earth.jpg",
+  Moon: "/worlds/moon.jpg",
+  Mars: "/worlds/mars.jpg",
+  Jupiter: "/worlds/jupiter.jpg",
+  Saturn: "/worlds/saturn.jpg",
+  Neptune: "/worlds/neptune.jpg",
+  Pluto: "/worlds/pluto.jpg",
+};
+
+export function worldAtlas(id: WorldId) {
+  if (id === "Moon") return "NASA SVS · LRO";
+  if (id === "Mercury") return "NASA / JPL · Mariner 10";
+  if (MAP_SRC[id]) return "NASA 3D Resources";
+  return "";
+}
+
+export function watchWorldMaps(listener: () => void) {
+  listeners.add(listener);
+  loadWorldMaps();
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function loadWorldMaps() {
+  if (typeof document === "undefined") return;
+  for (const [id, src] of Object.entries(MAP_SRC) as [WorldId, string][]) {
+    if (started.has(id)) continue;
+    started.add(id);
+    const image = new Image();
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      if (!context) return;
+      context.drawImage(image, 0, 0);
+      const frame = context.getImageData(0, 0, canvas.width, canvas.height);
+      maps.set(id, { w: canvas.width, h: canvas.height, data: frame.data });
+      for (const notify of listeners) notify();
+    };
+    image.src = src;
+  }
+}
 
 function noise(x: number, y: number) {
   const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
@@ -128,7 +179,7 @@ export function paintWorld(
     context.arc(x, y, radius * reach, 0, Math.PI * 2);
     context.fill();
   }
-  const tex = texture(id);
+  const tex = maps.get(id) ?? texture(id);
   const span = Math.ceil(radius * 2);
   const off = document.createElement("canvas");
   off.width = span;
@@ -163,10 +214,19 @@ export function paintWorld(
       u = ((u % tex.w) + tex.w) % tex.w;
       v = Math.max(0, Math.min(tex.h - 1, v));
       const index = (Math.floor(v) * tex.w + Math.floor(u)) * 4;
+      let red = tex.data[index];
+      let green = tex.data[index + 1];
+      let blue = tex.data[index + 2];
+      if (id === "Mercury" && red > 242 && green > 242 && blue > 242) {
+        const filled = tone(id, (lon * 180) / Math.PI, (lat * 180) / Math.PI);
+        red = filled[0];
+        green = filled[1];
+        blue = filled[2];
+      }
       const light = id === "Sun" ? 1 : Math.max(0.16, 0.28 + nz * 0.85);
-      const red = Math.min(255, tex.data[index] * light) | 0;
-      const green = Math.min(255, tex.data[index + 1] * light) | 0;
-      const blue = Math.min(255, tex.data[index + 2] * light) | 0;
+      red = Math.min(255, red * light) | 0;
+      green = Math.min(255, green * light) | 0;
+      blue = Math.min(255, blue * light) | 0;
       const ox = Math.round(px + radius);
       const oy = Math.round(py + radius);
       for (let dy = 0; dy < step; dy += 1) {

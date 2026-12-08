@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { activeHolder, claimName, isKeptName, keptHandle, loadChain, localRecovery, normalizeName, releaseName, restoreName } from "@/lib/name-chain";
+import { activeHolder, claimName, connectedPeerHas, isKeptName, keptHandle, loadChain, localRecovery, nameInUse, normalizeName, releaseName, relinquishLostName, restoreName } from "@/lib/name-chain";
 import { ensureSmon } from "@/lib/smon";
 
 const EMOJI = ["🪐", "🌙", "⭐", "🚀", "👁️", "🌊", "🔥", "🦊", "🐉", "🌸", "⚡", "🧿"];
@@ -16,8 +16,6 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
   const [fault, setFault] = useState("");
   const [recovery, setRecovery] = useState("");
   const [recoveryDraft, setRecoveryDraft] = useState("");
-  const [link, setLink] = useState({ on: false, peers: 0 });
-  const [acks, setAcks] = useState<Record<string, string[]>>({});
   const [tick, setTick] = useState(0);
   const fieldRef = useRef<HTMLInputElement>(null);
   const ownedRef = useRef("");
@@ -25,34 +23,31 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
   useEffect(() => {
     const saved = window.localStorage.getItem(AVATAR_KEY);
     if (saved) setEmoji(saved);
-    const onAck = (event: Event) => {
-      const detail = (event as CustomEvent<{ id?: string; peerId?: string }>).detail;
-      if (!detail?.id || !detail.peerId) return;
-      setAcks((current) => ({ ...current, [detail.id!]: [...new Set([...(current[detail.id!] ?? []), detail.peerId!])] }));
-    };
     const onChain = () => setTick((value) => value + 1);
-    const onPublic = (event: Event) => {
-      const detail = (event as CustomEvent<{ on: boolean; peers: number }>).detail;
-      if (detail) setLink(detail);
-    };
-    window.addEventListener("orion-name-ack", onAck);
     window.addEventListener("orion-chain", onChain);
-    window.addEventListener("orion-public", onPublic);
     return () => {
-      window.removeEventListener("orion-name-ack", onAck);
       window.removeEventListener("orion-chain", onChain);
-      window.removeEventListener("orion-public", onPublic);
     };
   }, []);
 
   useEffect(() => {
+    const lost = relinquishLostName();
     const kept = keptHandle() ?? "";
     setOwned(kept);
     setRecovery(localRecovery());
+    if (lost) {
+      setFault("That name is already kept.");
+      setDraft("");
+      setNotice("");
+      ownedRef.current = "";
+      const guest = ensureSmon();
+      onName(guest);
+      window.dispatchEvent(new CustomEvent("orion-name", { detail: guest }));
+      return;
+    }
     if (kept && !ownedRef.current) setDraft(kept);
-    if (!kept && ownedRef.current && localRecovery()) setFault("That name is already kept.");
     ownedRef.current = kept;
-  }, [tick]);
+  }, [tick, onName]);
 
   useEffect(() => {
     if (!pulse) return;
@@ -62,10 +57,11 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
 
   const clean = normalizeName(draft);
   const holder = clean ? activeHolder(clean) : null;
-  const state = owned ? "yours" : !clean ? "empty" : !isKeptName(clean) ? "invalid" : holder ? "taken" : "open";
+  const used = clean ? nameInUse(clean) : false;
+  const state = owned ? "yours" : !clean ? "empty" : !isKeptName(clean) ? "invalid" : holder || used ? "taken" : "open";
   const status = state === "yours" ? "Yours" : state === "open" ? "Open" : state === "taken" ? "Already kept" : state === "invalid" ? "Use letters, numbers, or emoji, up to 16." : "Choose a name";
   const block = owned ? loadChain().find((item) => item.id === (activeHolder(owned)?.id ?? "")) ?? activeHolder(owned) : null;
-  const verified = block ? (acks[block.id]?.length ?? 0) : 0;
+  const peerTaken = owned ? connectedPeerHas(owned) : false;
 
   function publish(name: string) {
     onName(name);
@@ -180,19 +176,12 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
           <div className="identity-record">
             <span>Linked to {block.prev.slice(0, 12)}</span>
             <span>Record {block.id.slice(0, 12)}</span>
-            <span>
-              {link.on
-                ? verified === 1
-                  ? "Verified on 1 peered device"
-                  : `Verified on ${verified} peered devices`
-                : "Waiting for a peered device"}
-              {link.on ? ` · ${link.peers} here` : ""}
-            </span>
+            <span>{peerTaken ? "Already kept" : "Clear among connected peers"}</span>
           </div>
         ) : null}
         {owned ? (
           <div className="row">
-            <button className="primary" type="button" onClick={onSync}>Verify on peered devices</button>
+            <button className="primary" type="button" onClick={onSync}>Check connected peers</button>
             <button className="secondary" type="button" onClick={remove}>Delete name</button>
           </div>
         ) : (

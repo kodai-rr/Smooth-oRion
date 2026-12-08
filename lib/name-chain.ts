@@ -182,6 +182,36 @@ export function reservedNames(chain = loadChain()) {
   return [...new Set(chain.map((block) => block.name))].filter((name) => activeHolder(name, chain));
 }
 
+const liveNames = new Set<string>();
+
+/** Names currently shown by peers on this network. Replaced as people come and go. */
+export function setLiveNames(names: string[]) {
+  liveNames.clear();
+  for (const name of names) {
+    const clean = normalizeName(name);
+    if (isKeptName(clean)) liveNames.add(clean);
+  }
+}
+
+export function takenNames(chain = loadChain()) {
+  return new Set([...reservedNames(chain), ...liveNames]);
+}
+
+/** True when a peer who is connected right now is already using this name. */
+export function connectedPeerHas(name: string) {
+  const clean = normalizeName(name);
+  return isKeptName(clean) && liveNames.has(clean);
+}
+
+/** True when another peer already holds this name, on the chain or live in the room. */
+export function nameInUse(name: string, chain = loadChain()) {
+  const clean = normalizeName(name);
+  if (!isKeptName(clean)) return false;
+  if (keptHandle(chain) === clean) return false;
+  if (activeHolder(clean, chain)) return true;
+  return liveNames.has(clean);
+}
+
 export function ownerBlock(name: string, chain = loadChain()) {
   return activeHolder(name, chain);
 }
@@ -282,7 +312,7 @@ export async function claimName(value: string) {
   if (!isKeptName(name)) return { error: "Use letters, numbers, or emoji, up to 16." } as const;
   const chain = loadChain();
   if (keptHandle(chain)) return { error: "You already keep a name. Restore it with your recovery key." } as const;
-  if (activeHolder(name, chain)) return { error: "That name is already kept." } as const;
+  if (nameInUse(name, chain)) return { error: "That name is already kept." } as const;
   const seed = randomBytes(32);
   const signatureKey = ml_dsa65.keygen(seed);
   seed.fill(0);
@@ -357,6 +387,19 @@ export function releaseName() {
   } finally {
     secret.fill(0);
   }
+}
+
+/** Drop a local claim once a peer on this network is the holder. */
+export function relinquishLostName() {
+  const ownerId = readStorage(OWNER_KEY);
+  const recovery = readStorage(RECOVERY_KEY);
+  if (!ownerId || !recovery.startsWith(RECOVERY_PREFIX)) return null;
+  if (keptHandle()) return null;
+  const chain = loadChain();
+  const block = chain.find((item) => item.id === ownerId);
+  writeStorage(RECOVERY_KEY, "");
+  writeStorage(OWNER_KEY, "");
+  return { name: block?.name ?? "" };
 }
 
 export function localRecovery() {

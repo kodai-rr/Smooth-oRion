@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { DOSSIER, geoPoint, jovianMoons, type WorldId } from "@/lib/solar";
-import { paintWorld } from "./planet-skin";
+import { paintWorld, watchWorldMaps, worldAtlas } from "./planet-skin";
 
 function formatLat(value: number) {
   const side = value >= 0 ? "N" : "S";
@@ -33,6 +33,7 @@ export default function PlanetGlobe({
   const [yaw, setYaw] = useState(0.4);
   const [pitch, setPitch] = useState(0.35);
   const [distance, setDistance] = useState(2.7);
+  const [atlas, setAtlas] = useState(0);
   const dossier = DOSSIER[world];
   const altitude = Math.max(0, (distance - 1) * dossier.radiusKm);
   const close = distance < 1.45;
@@ -122,7 +123,9 @@ export default function PlanetGlobe({
         placeMoon(Math.atan2(moon.y, moon.x) + yaw, Math.max(radius * 1.15, reach), "#f0e2c8", moon.label);
       }
     }
-  }, [size, world, yaw, pitch, distance, date]);
+  }, [size, world, yaw, pitch, distance, date, atlas]);
+
+  useEffect(() => watchWorldMaps(() => setAtlas((value) => value + 1)), []);
 
   const lat = (pitch * 180) / Math.PI;
   const lon = (-yaw * 180) / Math.PI;
@@ -159,7 +162,7 @@ export default function PlanetGlobe({
       {close && world !== "Earth" ? <p className="ge-soon">Surface scan coming soon</p> : null}
       {close && world === "Earth" ? (
         <div className="ge-soon">
-          <button type="button" onClick={onImagery}>Open imagery</button>
+          <button type="button" onClick={onImagery}>Open map</button>
           <button type="button" onClick={onStreet}>Street level</button>
         </div>
       ) : null}
@@ -167,7 +170,7 @@ export default function PlanetGlobe({
         <span>{world}</span>
         <strong>{altitude < 1 ? "At the surface" : `${Math.round(altitude).toLocaleString()} km`}</strong>
         <em>{formatLat(lat)} · {formatLon(lon)}</em>
-        <small>Drag to turn. Scroll to fly closer.</small>
+        <small>{worldAtlas(world) ? `${worldAtlas(world)}. ` : ""}Drag to turn. Scroll to fly closer.</small>
       </div>
     </div>
   );

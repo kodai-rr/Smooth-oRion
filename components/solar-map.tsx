@@ -1,8 +1,74 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DOSSIER, trajectory, worldById, helioPoint, geoPoint, WORLDS, type WorldId } from "@/lib/solar";
-import { paintWorld } from "./planet-skin";
+import { DOSSIER, trajectory, worldById, helioPoint, geoPoint, solarReading, WORLDS, type WorldId } from "@/lib/solar";
+import { paintWorld, watchWorldMaps } from "./planet-skin";
+
+function clockUtc(date: Date) {
+  return date.toLocaleString("en-GB", {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+const LIGHT_MIN_PER_AU = 149_597_870.7 / 299_792.458 / 60;
+
+function lightLabel(minutes: number) {
+  if (minutes < 1) return `${Math.max(1, Math.round(minutes * 60))} s light`;
+  if (minutes < 90) return `${minutes.toFixed(1)} min light`;
+  return `${(minutes / 60).toFixed(1)} h light`;
+}
+
+function chartBriefing(
+  world: WorldId,
+  date: Date,
+  moonLocal: boolean,
+  comets: { name: string; earthAu?: number }[],
+) {
+  const kicker = `${clockUtc(date)} UTC`;
+  if (moonLocal) {
+    const moon = solarReading("Moon", date);
+    return {
+      kicker,
+      title: `Moon ${Math.round(moon.earthKm).toLocaleString("en-US")} km from Earth`,
+      detail: `${lightLabel(moon.lightMinutes)} · ${moon.speed.toFixed(2)} km/s`,
+    };
+  }
+  if (world !== "Sun") {
+    const reading = solarReading(world, date);
+    return {
+      kicker,
+      title: `${reading.label} ${reading.sunAu.toFixed(3)} AU from the Sun`,
+      detail: `${reading.earthAu.toFixed(3)} AU from Earth · ${reading.speed.toFixed(1)} km/s · ${lightLabel(reading.lightMinutes)}`,
+    };
+  }
+  const earth = solarReading("Earth", date);
+  let nearestName = "";
+  let nearestAu = Infinity;
+  for (const planet of WORLDS) {
+    if (planet.id === "Sun" || planet.id === "Earth" || planet.id === "Moon") continue;
+    const au = solarReading(planet.id, date).earthAu;
+    if (au < nearestAu) {
+      nearestAu = au;
+      nearestName = planet.label;
+    }
+  }
+  const comet = comets.reduce<{ name: string; earthAu: number } | null>((closest, item) => {
+    if (typeof item.earthAu !== "number" || !Number.isFinite(item.earthAu)) return closest;
+    if (!closest || item.earthAu < closest.earthAu) return { name: item.name, earthAu: item.earthAu };
+    return closest;
+  }, null);
+  const cometBit = comet ? ` · ${comet.name} ${comet.earthAu.toFixed(2)} AU from Earth` : "";
+  return {
+    kicker,
+    title: `Earth ${earth.sunAu.toFixed(3)} AU from the Sun · ${lightLabel(earth.sunAu * LIGHT_MIN_PER_AU)}`,
+    detail: `Nearest planet ${nearestName} ${nearestAu.toFixed(2)} AU${cometBit}`,
+  };
+}
 
 function placeOf(id: WorldId, date: Date, moonLocal: boolean) {
   if (moonLocal && (id === "Moon" || id === "Earth")) return geoPoint(id === "Earth" ? "Earth" : "Moon", date);
@@ -16,6 +82,7 @@ export default function SolarMap({
   labels,
   trueScale,
   onSelect,
+  comets = [],
 }: {
   world: WorldId;
   date: Date;
@@ -23,15 +90,18 @@ export default function SolarMap({
   labels: boolean;
   trueScale: boolean;
   onSelect: (id: WorldId) => void;
+  comets?: { name: string; x: number; y: number; sunAu?: number; earthAu?: number; orbit: { x: number; y: number }[] }[];
 }) {
   const shell = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 800, height: 560 });
   const [zoom, setZoom] = useState(1);
   const [yaw, setYaw] = useState(0);
+  const [atlas, setAtlas] = useState(0);
   const drag = useRef<{ x: number; yaw: number } | null>(null);
   const focused = world !== "Sun";
   const moonLocal = world === "Moon";
+  const briefing = useMemo(() => chartBriefing(world, date, moonLocal, comets), [world, date, moonLocal, comets]);
 
   const paths = useMemo(() => {
     const ids = focused ? [world] : WORLDS.filter((item) => item.id !== "Sun" && item.id !== "Moon").map((item) => item.id);
@@ -155,8 +225,37 @@ export default function SolarMap({
     };
 
     const hits = (focused ? [world] : WORLDS.filter((item) => item.id !== "Sun").map((item) => item.id)).map((id) => drawBody(id));
+    if (!moonLocal) {
+      for (const comet of comets) {
+        if (trails && !focused && comet.orbit.length > 2) {
+          context.beginPath();
+          comet.orbit.forEach((point, index) => {
+            const placed = project(point.x, point.y);
+            if (index === 0) context.moveTo(placed.x, placed.y);
+            else context.lineTo(placed.x, placed.y);
+          });
+          context.closePath();
+          context.strokeStyle = "rgba(247, 244, 238, 0.28)";
+          context.lineWidth = 1;
+          context.stroke();
+        }
+        const placed = project(comet.x, comet.y);
+        if (placed.x < -30 || placed.y < -30 || placed.x > width + 30 || placed.y > height + 30) continue;
+        context.fillStyle = "#f7f4ee";
+        context.beginPath();
+        context.arc(placed.x, placed.y, 2.4, 0, Math.PI * 2);
+        context.fill();
+        if (labels && !focused) {
+          context.font = "600 11px sans-serif";
+          context.textAlign = "left";
+          context.fillText(comet.name, placed.x + 6, placed.y + 3);
+        }
+      }
+    }
     node.dataset.hits = JSON.stringify(hits);
-  }, [size, paths, date, world, trails, labels, trueScale, zoom, yaw, focused, moonLocal]);
+  }, [size, paths, date, world, trails, labels, trueScale, zoom, yaw, focused, moonLocal, atlas, comets]);
+
+  useEffect(() => watchWorldMaps(() => setAtlas((value) => value + 1)), []);
 
   function hitTest(event: React.PointerEvent<HTMLCanvasElement>) {
     const raw = event.currentTarget.dataset.hits;
@@ -190,9 +289,9 @@ export default function SolarMap({
         }}
       />
       <div className="eye-hud">
-        <span>{moonLocal ? "Earth center" : focused ? `${worldById(world).label} trajectory` : "The Sun stays at the center"}</span>
-        <strong>{trueScale || focused ? "True distance" : "Spread so the inner worlds stay visible"}</strong>
-        <small>Drag turns the chart around the Sun</small>
+        <span>{briefing.kicker}</span>
+        <strong>{briefing.title}</strong>
+        <small>{briefing.detail}</small>
       </div>
     </div>
   );

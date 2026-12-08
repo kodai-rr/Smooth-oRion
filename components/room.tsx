@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { KeyRound, Link2, LogOut, Plus, Radio, Search, Send, Unlink, UserRound, Users } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { KeyRound, Link2, LogOut, Plus, Radio, Search, Send, Sparkles, Unlink, UserRound, Users } from "lucide-react";
+import { isStationRef, stationById } from "@/lib/broadcast";
+import { GIF_BYTES, gifEdge, isReaction, reactionGif, reactionText } from "@/lib/reaction";
 import { browserAddressKey, sealAddresses } from "@/lib/pqc-address";
 import { openChannel, openNote, sealNote, type RoomChannel, type SealedMessage } from "@/lib/room-seal";
-import { acceptBlock, classifyBlock, keptHandle, loadChain, type NameBlock } from "@/lib/name-chain";
+import { acceptBlock, activeHolder, classifyBlock, connectedPeerHas, keptHandle, loadChain, relinquishLostName, setLiveNames, type NameBlock } from "@/lib/name-chain";
 import { addProbe, type Posture } from "@/lib/posture";
-import { burnGuest, ensureSmon, smonHandle } from "@/lib/smon";
+import { assignLinkGuest, burnGuest, clearLinkGuest, ensureSmon, linkGuestName, replaceLinkGuest, smonHandle } from "@/lib/smon";
 
 type Line = { id: string; peerId: string; name: string; text: string; self: boolean; at: number };
 
@@ -24,6 +26,36 @@ type RoomRole = "creator" | "steward" | "member";
 const APP_ID = "smooth-orion";
 const PUBLIC_ROOM = "lobby";
 const PUBLIC_PASS = "smooth-orion-public";
+const STREAM_PASS = "smooth-orion-stream";
+const STAND_IN_KEY = "smooth-orion-standin";
+const REPLY_COLOR_KEY = "smooth-orion-reply-color";
+const REPLY_BLUE = "#3b82f6";
+
+function replyColor(value: string) {
+  return /^#[0-9a-fA-F]{6}$/.test(value) ? value : REPLY_BLUE;
+}
+const LINK_CHOICE = "smooth-orion-link-choice";
+const PUBLIC_LINK = "public";
+
+function linkChoice(link: string) {
+  try {
+    const parsed = JSON.parse(window.sessionStorage.getItem(LINK_CHOICE) || "{}") as Record<string, unknown>;
+    return parsed[link] === "kept" || parsed[link] === "guest" ? parsed[link] : "";
+  } catch {
+    return "";
+  }
+}
+
+function rememberLink(link: string, choice: "kept" | "guest") {
+  let parsed: Record<string, unknown> = {};
+  try {
+    parsed = JSON.parse(window.sessionStorage.getItem(LINK_CHOICE) || "{}") as Record<string, unknown>;
+  } catch {
+    parsed = {};
+  }
+  parsed[link] = choice;
+  window.sessionStorage.setItem(LINK_CHOICE, JSON.stringify(parsed));
+}
 
 function showText(text: string) {
   return text.replace(/orionpqc1\.[A-Za-z0-9_-]+/g, "Sealed address");
@@ -71,16 +103,31 @@ export default function Room({
   onLink,
   onName,
   onOpenAccount,
+  onAir,
+  onRooms,
+  onStation,
+  onLiveChat,
   syncNames = false,
   activity = "",
   invite = null,
+  modelReady = false,
 }: {
   onLink?: (linked: boolean) => void;
   onName?: (name: string) => void;
   onOpenAccount?: () => void;
+  onAir?: (ready: boolean) => void;
+  onRooms?: (rooms: { public: boolean; private: boolean }) => void;
+  onStation?: (id: string, from: string) => void;
+  onLiveChat?: (chat: {
+    lines: Line[];
+    ready: boolean;
+    held: boolean;
+    gifs: Record<string, string>;
+  }) => void;
   syncNames?: boolean;
   activity?: string;
   invite?: { name: string; key: string } | null;
+  modelReady?: boolean;
 }) {
   const [smon, setSmon] = useState("");
   const [tab, setTab] = useState<"public" | "private">(invite ? "private" : "public");
@@ -89,6 +136,11 @@ export default function Room({
   const [publicPeers, setPublicPeers] = useState(0);
   const [publicReady, setPublicReady] = useState(false);
   const [publicOn, setPublicOn] = useState(false);
+  const [streamOn, setStreamOn] = useState(false);
+  const [streamStation, setStreamStation] = useState("");
+  const [streamLines, setStreamLines] = useState<Line[]>([]);
+  const [streamReady, setStreamReady] = useState(false);
+  const [streamGifs, setStreamGifs] = useState<Record<string, string>>({});
   const [posture, setPosture] = useState<Posture>("safe");
   const [roomName, setRoomName] = useState(invite?.name ?? "");
   const [passphrase, setPassphrase] = useState("");
@@ -113,16 +165,35 @@ export default function Room({
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [recoveryMode, setRecoveryMode] = useState(false);
+  const [nameCheck, setNameCheck] = useState("");
   const [blocked, setBlocked] = useState<Record<string, string>>({});
+  const [standIn, setStandIn] = useState(false);
+  const [replyTint, setReplyTint] = useState(REPLY_BLUE);
   const blockedRef = useRef<Record<string, string>>({});
+  const standInRef = useRef(false);
+  const standInBusy = useRef(false);
+  const standInQueued = useRef<{ which: "public" | "private"; line: Line } | null>(null);
+  const standInHold = useRef(false);
+  const standInStreak = useRef(0);
+  const publicLinesRef = useRef<Line[]>([]);
+  const privateLinesRef = useRef<Line[]>([]);
+  const standInReplyRef = useRef<(which: "public" | "private", line: Line) => void>(() => {});
   blockedRef.current = blocked;
   const publicSend = useRef<((payload: SealedMessage, peerId?: string) => Promise<void>) | null>(null);
+  const streamSend = useRef<((payload: SealedMessage) => Promise<void>) | null>(null);
+  const streamGifSend = useRef<((payload: { id: string; i: number; n: number; b64: string }) => Promise<void>) | null>(null);
+  const streamKey = useRef<RoomChannel | null>(null);
+  const streamLinesRef = useRef<Line[]>([]);
+  const streamGifUrls = useRef<Record<string, string>>({});
   const namesSend = useRef<((block: NameBlock) => void) | null>(null);
   const privateSend = useRef<((payload: SealedMessage) => Promise<void>) | null>(null);
   const publicKey = useRef<RoomChannel | null>(null);
   const privateKey = useRef<RoomChannel | null>(null);
   const secretRef = useRef(invite?.key ?? "");
   const nameRef = useRef("");
+  const nameCheckRef = useRef("");
+  const announceRef = useRef<(() => void) | null>(null);
+  const peopleRef = useRef<Person[]>([]);
   const scoreRef = useRef(0);
   const roleRef = useRef<RoomRole | null>(invite?.name && invite.key ? "member" : null);
   const hostRef = useRef("");
@@ -132,9 +203,22 @@ export default function Room({
   const activityRef = useRef(activity);
   const onLinkRef = useRef(onLink);
   const onNameRef = useRef(onName);
+  const onAirRef = useRef(onAir);
+  const onRoomsRef = useRef(onRooms);
+  const onLiveChatRef = useRef(onLiveChat);
+  const onStationRef = useRef(onStation);
+  const shareStationRef = useRef<(id: string, where: "public" | "private") => void>(() => {});
+  const streamSayRef = useRef<(text: string) => void>(() => {});
+  const streamConnectRef = useRef<() => void>(() => {});
+  const streamWatchRef = useRef<(id: string) => void>(() => {});
+  const streamGifRef = useRef<(bytes: Uint8Array) => void>(() => {});
   const threadRef = useRef<HTMLDivElement>(null);
   onLinkRef.current = onLink;
   onNameRef.current = onName;
+  onAirRef.current = onAir;
+  onRoomsRef.current = onRooms;
+  onLiveChatRef.current = onLiveChat;
+  onStationRef.current = onStation;
   roleRef.current = privateRole;
   shareRef.current = shareActivity;
   activityRef.current = activity;
@@ -148,13 +232,24 @@ export default function Room({
   }, []);
 
   useEffect(() => {
-    if (syncNames) setPublicOn(true);
+    setReplyTint(replyColor(window.localStorage.getItem(REPLY_COLOR_KEY) || ""));
+  }, []);
+
+  useEffect(() => {
+    const on = window.localStorage.getItem(STAND_IN_KEY) === "1" && modelReady;
+    standInRef.current = on;
+    setStandIn(on);
+  }, [modelReady]);
+
+  useEffect(() => {
+    if (syncNames) openPublicLink();
   }, [syncNames]);
 
   useEffect(() => {
     const onRename = (event: Event) => {
       const name = (event as CustomEvent<string>).detail;
       if (typeof name !== "string" || !name) return;
+      if (nameCheckRef.current && name === nameCheckRef.current) return;
       nameRef.current = name;
       setSmon(name);
       setOwned(Boolean(keptHandle()));
@@ -180,6 +275,67 @@ export default function Room({
   }, [publicReady]);
 
   useEffect(() => {
+    onAirRef.current?.(publicReady || privateReady);
+    onRoomsRef.current?.({ public: publicReady, private: privateReady });
+  }, [publicReady, privateReady]);
+
+  useEffect(() => {
+    onLiveChatRef.current?.({
+      lines: streamLinesRef.current,
+      ready: streamReady,
+      held: Boolean(nameCheckRef.current),
+      gifs: streamGifUrls.current,
+    });
+  }, [streamReady, streamLines, streamGifs, nameCheck]);
+
+  useEffect(() => {
+    const onShare = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string; where?: string }>).detail;
+      if (detail?.where === "public" || detail?.where === "private") shareStationRef.current(detail.id ?? "", detail.where);
+    };
+    const onJoin = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string; resolve?: (ok: boolean) => void }>).detail;
+      if (!detail || typeof detail.resolve !== "function") return;
+      const ref = detail.id ?? "";
+      const station = stationById(ref);
+      const allowed = isStationRef(ref) && (Boolean(station?.stream?.startsWith("https://")) || ref.includes(":"));
+      if (scoreRef.current >= 5 || !allowed) {
+        if (scoreRef.current >= 5) setFault("This session looks compromised. The public network was disconnected and security was reinforced.");
+        detail.resolve(false);
+        return;
+      }
+      detail.resolve(true);
+    };
+    const onSay = (event: Event) => {
+      const detail = (event as CustomEvent<{ text?: string }>).detail;
+      streamSayRef.current(detail?.text ?? "");
+    };
+    const onConnect = () => streamConnectRef.current();
+    const onWatch = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string }>).detail;
+      streamWatchRef.current(detail?.id ?? "");
+    };
+    const onGif = (event: Event) => {
+      const detail = (event as CustomEvent<{ bytes?: Uint8Array }>).detail;
+      if (detail?.bytes) streamGifRef.current(detail.bytes);
+    };
+    window.addEventListener("orion-share-station", onShare);
+    window.addEventListener("orion-join-station", onJoin);
+    window.addEventListener("orion-stream-say", onSay);
+    window.addEventListener("orion-stream-connect", onConnect);
+    window.addEventListener("orion-stream-watch", onWatch);
+    window.addEventListener("orion-stream-gif", onGif);
+    return () => {
+      window.removeEventListener("orion-share-station", onShare);
+      window.removeEventListener("orion-join-station", onJoin);
+      window.removeEventListener("orion-stream-say", onSay);
+      window.removeEventListener("orion-stream-connect", onConnect);
+      window.removeEventListener("orion-stream-watch", onWatch);
+      window.removeEventListener("orion-stream-gif", onGif);
+    };
+  }, []);
+
+  useEffect(() => {
     onNameRef.current?.(smon);
   }, [smon]);
 
@@ -194,6 +350,7 @@ export default function Room({
     let cancelled = false;
     let leave: (() => Promise<void>) | null = null;
     const joins: number[] = [];
+    const resend: number[] = [];
     const noteProbe = (weight: number) => {
       const next = addProbe(scoreRef.current, weight);
       scoreRef.current = next.score;
@@ -206,6 +363,7 @@ export default function Room({
           setSmon("");
         }
         setPeople([]);
+        publicLinesRef.current = [];
         setPublicLines([]);
         setBlocked({});
         setMenu(null);
@@ -219,9 +377,10 @@ export default function Room({
       const channel = await openChannel(PUBLIC_ROOM, PUBLIC_PASS);
       if (cancelled) return;
       publicKey.current = channel;
-      const { joinRoom } = await import("trystero");
+      const { joinRoom, selfId } = await import("trystero");
       const { sealedPeerConnection } = await import("@/lib/sealed-rtc");
       if (cancelled) return;
+      selfIdRef.current = selfId;
       const room = joinRoom({ appId: APP_ID, password: channel.password, rtcPolyfill: sealedPeerConnection() }, channel.roomId);
       leave = () => room.leave();
       if (cancelled) {
@@ -232,9 +391,57 @@ export default function Room({
       publicSend.current = (payload, peerId) => chat.send(payload, peerId ? { target: peerId } : undefined);
       const names = room.makeAction<NameBlock>("names");
       const acks = room.makeAction<{ id: string }>("nameack");
+      const takenNote = room.makeAction<{ name: string }>("nametaken");
+      const shareChain = () => {
+        for (const block of loadChain()) void names.send(block);
+      };
+      const publishPeople = (next: Person[]) => {
+        peopleRef.current = next;
+        setPeople(next);
+        setLiveNames(next.map((person) => person.name));
+        window.dispatchEvent(new Event("orion-chain"));
+      };
+      const announce = () => {
+        const key = publicKey.current?.key;
+        const send = publicSend.current;
+        if (!key || !send || !nameRef.current) return;
+        void sealNote({ name: nameRef.current, text: "", at: Date.now(), kind: "hello" }, key).then((note) => send(note));
+      };
+      announceRef.current = announce;
+      const yieldName = (blocked?: string) => {
+        relinquishLostName();
+        if (blocked) setLiveNames([...peopleRef.current.map((person) => person.name), blocked]);
+        const handle = linkGuestName() ? replaceLinkGuest() : (burnGuest(), ensureSmon());
+        nameRef.current = handle;
+        setSmon(handle);
+        setOwned(Boolean(keptHandle()));
+        window.dispatchEvent(new CustomEvent("orion-name", { detail: handle }));
+        window.dispatchEvent(new Event("orion-chain"));
+        announce();
+      };
+      const claimClash = (peerId: string, handle: string) => {
+        if (!handle) return;
+        const mine = nameRef.current;
+        if (keptHandle() === handle) {
+          if (mine === handle) void takenNote.send({ name: handle }, { target: peerId });
+          return;
+        }
+        const prior = peopleRef.current.some((person) => person.id !== peerId && person.name === handle);
+        if (mine !== handle && !prior) return;
+        if (activeHolder(handle) || (mine === handle && selfIdRef.current > peerId)) {
+          yieldName(handle);
+          return;
+        }
+        void takenNote.send({ name: handle }, { target: peerId });
+      };
       acks.onMessage = (data, context) => {
         if (!data || typeof data.id !== "string" || !context?.peerId) return;
         window.dispatchEvent(new CustomEvent("orion-name-ack", { detail: { id: data.id, peerId: context.peerId } }));
+      };
+      takenNote.onMessage = (data) => {
+        const name = typeof data?.name === "string" ? smonHandle(data.name) : "";
+        if (!name || name !== nameRef.current || keptHandle() === name) return;
+        yieldName(name);
       };
       const applyNames = (payload: NameBlock, context: { peerId: string }) => {
         if (classifyBlock(payload) === "invalid") {
@@ -248,19 +455,25 @@ export default function Room({
           for (const id of ids) void acks.send({ id }, { target: context.peerId });
         }
         if (!added.length) return;
-        const handle = ensureSmon();
-        nameRef.current = handle;
-        setSmon(handle);
-        setOwned(Boolean(keptHandle()));
-        window.dispatchEvent(new CustomEvent("orion-name", { detail: handle }));
-        window.dispatchEvent(new Event("orion-chain"));
+        const lost = relinquishLostName();
+        const current = nameRef.current;
+        const held = current ? activeHolder(current) : null;
+        if (lost || (held && keptHandle() !== current)) yieldName(held?.name || lost.name || current);
+        else {
+          const handle = ensureSmon();
+          nameRef.current = handle;
+          setSmon(handle);
+          setOwned(Boolean(keptHandle()));
+          window.dispatchEvent(new CustomEvent("orion-name", { detail: handle }));
+          window.dispatchEvent(new Event("orion-chain"));
+        }
         for (const block of added) void names.send(block);
       };
       names.onMessage = applyNames;
       namesSend.current = (block) => {
         void names.send(block);
       };
-      for (const block of loadChain()) void names.send(block);
+      shareChain();
       const hello = await sealNote({ name: nameRef.current || ensureSmon(), text: "", at: Date.now(), kind: "hello" }, channel.key);
       if (!cancelled) await chat.send(hello);
       chat.onMessage = (data, context) => {
@@ -273,10 +486,9 @@ export default function Room({
           }
           const handle = smonHandle(message.name);
           if (message.kind === "hello" || message.kind === "chat") {
-            setPeople((current) => {
-              const next = current.filter((person) => person.id !== context.peerId);
-              return [...next, { id: context.peerId, name: handle }];
-            });
+            claimClash(context.peerId, handle);
+            const next = peopleRef.current.filter((person) => person.id !== context.peerId);
+            publishPeople([...next, { id: context.peerId, name: handle }]);
           }
           if (message.kind === "invite" && message.room && message.pass) {
             if (blockedRef.current[context.peerId]) {
@@ -286,11 +498,16 @@ export default function Room({
             setIncoming({ peerId: context.peerId, from: handle, room: message.room, pass: message.pass });
             return;
           }
+          if (message.kind === "station") {
+            if (handle !== smonHandle(nameRef.current)) onStationRef.current?.(message.text, handle);
+            return;
+          }
           if (message.kind !== "chat") return;
-          setPublicLines((current) => [
-            ...current.slice(-80),
-            { id: crypto.randomUUID(), peerId: context.peerId, name: handle, text: showText(message.text), self: false, at: Date.now() },
-          ]);
+          const line: Line = { id: crypto.randomUUID(), peerId: context.peerId, name: handle, text: showText(message.text), self: false, at: Date.now() };
+          const next = [...publicLinesRef.current.slice(-80), line];
+          publicLinesRef.current = next;
+          setPublicLines(next);
+          standInReplyRef.current("public", line);
         });
       };
       const recount = () => setPublicPeers(Object.keys(room.getPeers()).length);
@@ -300,10 +517,16 @@ export default function Room({
         while (joins.length && now - joins[0] > 10000) joins.shift();
         if (joins.length >= 6) noteProbe(2);
         recount();
+        shareChain();
+        announce();
+        resend.push(window.setTimeout(() => {
+          shareChain();
+          announce();
+        }, 500));
       };
       room.onPeerLeave = (peerId) => {
         recount();
-        setPeople((current) => current.filter((person) => person.id !== peerId));
+        publishPeople(peopleRef.current.filter((person) => person.id !== peerId));
         setBlocked((current) => {
           if (!current[peerId]) return current;
           const next = { ...current };
@@ -319,14 +542,192 @@ export default function Room({
     });
     return () => {
       cancelled = true;
+      for (const timer of resend) window.clearTimeout(timer);
       publicSend.current = null;
       namesSend.current = null;
       publicKey.current = null;
+      peopleRef.current = [];
+      setLiveNames([]);
       setPublicReady(false);
       setPublicPeers(0);
       void leave?.();
     };
   }, [publicOn]);
+
+  useEffect(() => {
+    if (!streamOn || !isStationRef(streamStation)) return;
+    if (scoreRef.current >= 5) {
+      setStreamOn(false);
+      return;
+    }
+    let cancelled = false;
+    let leave: (() => Promise<void>) | null = null;
+    const joins: number[] = [];
+    streamLinesRef.current = [];
+    setStreamLines([]);
+    for (const url of Object.values(streamGifUrls.current)) URL.revokeObjectURL(url);
+    streamGifUrls.current = {};
+    setStreamGifs({});
+    const noteProbe = (weight: number) => {
+      const next = addProbe(scoreRef.current, weight);
+      scoreRef.current = next.score;
+      setPosture(next.posture);
+      if (next.posture === "compromised") {
+        setFault("This session looks compromised. The public network was disconnected and security was reinforced.");
+        if (!keptHandle()) {
+          burnGuest();
+          nameRef.current = "";
+          setSmon("");
+        }
+        setPeople([]);
+        publicLinesRef.current = [];
+        setPublicLines([]);
+        streamLinesRef.current = [];
+        setStreamLines([]);
+        for (const url of Object.values(streamGifUrls.current)) URL.revokeObjectURL(url);
+        streamGifUrls.current = {};
+        setStreamGifs({});
+        setPublicOn(false);
+        setStreamOn(false);
+        return;
+      }
+      setFault("Someone is probing this session. Invalid traffic is being dropped.");
+    };
+    void (async () => {
+      const channel = await openChannel(`stream:${streamStation}`, STREAM_PASS);
+      if (cancelled) return;
+      streamKey.current = channel;
+      const { joinRoom } = await import("trystero");
+      const { sealedPeerConnection } = await import("@/lib/sealed-rtc");
+      if (cancelled) return;
+      const room = joinRoom({ appId: APP_ID, password: channel.password, rtcPolyfill: sealedPeerConnection() }, channel.roomId);
+      leave = () => room.leave();
+      if (cancelled) {
+        void room.leave();
+        return;
+      }
+      const chat = room.makeAction<SealedMessage>("react");
+      streamSend.current = (payload) => chat.send(payload);
+      const gif = room.makeAction<{ id: string; i: number; n: number; b64: string }>("gif");
+      streamGifSend.current = (payload) => gif.send(payload);
+      const parts = new Map<string, { n: number; got: Map<number, string> }>();
+      gif.onMessage = (data) => {
+        const id = data?.id;
+        const index = data?.i;
+        const count = data?.n;
+        const b64 = data?.b64;
+        const blob = typeof id === "string" ? reactionGif(`gif:${id}`) : null;
+        if (!blob || blob.kind !== "blob" || !Number.isInteger(index) || !Number.isInteger(count) || count < 1 || count > 40 || index < 0 || index >= count) {
+          noteProbe(1);
+          return;
+        }
+        if (typeof b64 !== "string" || b64.length > 16000 || !/^[A-Za-z0-9+/=]+$/.test(b64)) {
+          noteProbe(1);
+          return;
+        }
+        let bucket = parts.get(blob.src);
+        if (!bucket) {
+          if (parts.size > 8) return;
+          bucket = { n: count, got: new Map() };
+          parts.set(blob.src, bucket);
+        }
+        if (bucket.n !== count) return;
+        bucket.got.set(index, b64);
+        if (bucket.got.size < count) return;
+        parts.delete(blob.src);
+        let binary = "";
+        for (let piece = 0; piece < count; piece += 1) binary += atob(bucket.got.get(piece) || "");
+        if (binary.length < 6 || binary.length > GIF_BYTES) return;
+        const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+        const head = String.fromCharCode(...bytes.subarray(0, 6));
+        if (head !== "GIF87a" && head !== "GIF89a" || !gifEdge(bytes)) {
+          noteProbe(2);
+          return;
+        }
+        const url = URL.createObjectURL(new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)], { type: "image/gif" }));
+        const next = { ...streamGifUrls.current, [blob.src]: url };
+        const keys = Object.keys(next);
+        while (Object.keys(next).length > 12) {
+          const drop = keys.shift();
+          if (!drop || drop === blob.src || !next[drop]) break;
+          URL.revokeObjectURL(next[drop]);
+          delete next[drop];
+        }
+        if (streamGifUrls.current[blob.src]) URL.revokeObjectURL(streamGifUrls.current[blob.src]);
+        streamGifUrls.current = next;
+        setStreamGifs({ ...next });
+      };
+      chat.onMessage = (data) => {
+        const key = streamKey.current?.key;
+        if (!key) return;
+        void openNote(data, key).then((message) => {
+          if (!message) {
+            noteProbe(2);
+            return;
+          }
+          if (message.kind !== "chat") return;
+          const line: Line = {
+            id: crypto.randomUUID(),
+            peerId: "stream",
+            name: smonHandle(message.name),
+            text: showText(message.text),
+            self: false,
+            at: Date.now(),
+          };
+          const next = [...streamLinesRef.current.slice(-80), line];
+          streamLinesRef.current = next;
+          setStreamLines(next);
+        });
+      };
+      room.onPeerJoin = () => {
+        const now = Date.now();
+        joins.push(now);
+        while (joins.length && now - joins[0] > 10000) joins.shift();
+        if (joins.length >= 6) noteProbe(2);
+      };
+      setStreamReady(true);
+    })().catch(() => {
+      if (!cancelled) setStreamReady(false);
+    });
+    return () => {
+      cancelled = true;
+      streamSend.current = null;
+      streamGifSend.current = null;
+      streamKey.current = null;
+      for (const url of Object.values(streamGifUrls.current)) URL.revokeObjectURL(url);
+      streamGifUrls.current = {};
+      setStreamGifs({});
+      setStreamReady(false);
+      void leave?.();
+    };
+  }, [streamOn, streamStation]);
+
+  useEffect(() => {
+    if (!streamOn) return;
+    const timer = window.setInterval(() => {
+      const cutoff = Date.now() - 60_000;
+      const current = streamLinesRef.current;
+      const kept = current.filter((line) => !isReaction(line.text) || line.at > cutoff);
+      if (kept.length === current.length) return;
+      const still = new Set(kept.flatMap((line) => {
+        const visual = reactionGif(line.text);
+        return visual?.kind === "blob" ? [visual.src] : [];
+      }));
+      const urls = { ...streamGifUrls.current };
+      for (const line of current) {
+        if (!isReaction(line.text) || line.at > cutoff) continue;
+        const visual = reactionGif(line.text);
+        if (visual?.kind !== "blob" || still.has(visual.src) || !urls[visual.src]) continue;
+        URL.revokeObjectURL(urls[visual.src]);
+        delete urls[visual.src];
+      }
+      streamLinesRef.current = kept;
+      streamGifUrls.current = urls;
+      setStreamLines(kept);
+      setStreamGifs(urls);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [streamOn]);
 
   useEffect(() => {
     if (!privateOn) return;
@@ -391,11 +792,16 @@ export default function Room({
             });
             return;
           }
+          if (message.kind === "station") {
+            if (handle !== smonHandle(nameRef.current)) onStationRef.current?.(message.text, handle);
+            return;
+          }
           if (message.kind !== "chat") return;
-          setPrivateLines((current) => [
-            ...current.slice(-80),
-            { id: crypto.randomUUID(), peerId: context.peerId, name: handle, text: showText(message.text), self: false, at: Date.now() },
-          ]);
+          const line: Line = { id: crypto.randomUUID(), peerId: context.peerId, name: handle, text: showText(message.text), self: false, at: Date.now() };
+          const next = [...privateLinesRef.current.slice(-80), line];
+          privateLinesRef.current = next;
+          setPrivateLines(next);
+          standInReplyRef.current("private", line);
         });
       };
       room.onPeerJoin = () => setPrivatePeers(Object.keys(room.getPeers()).length);
@@ -420,6 +826,7 @@ export default function Room({
       privateKey.current = null;
       setPrivateReady(false);
       setPrivatePeers(0);
+      privateLinesRef.current = [];
       setPrivateLines([]);
       setActivities([]);
       void leave?.();
@@ -463,27 +870,150 @@ export default function Room({
     };
   }, [privateReady, privateRole, grants]);
 
+  function rememberLine(which: "public" | "private", line: Line) {
+    if (which === "public") {
+      const next = [...publicLinesRef.current.slice(-80), line];
+      publicLinesRef.current = next;
+      setPublicLines(next);
+      return;
+    }
+    const next = [...privateLinesRef.current.slice(-80), line];
+    privateLinesRef.current = next;
+    setPrivateLines(next);
+  }
+
+  async function deliver(which: "public" | "private", text: string) {
+    const clean = text.replace(/\s+/g, " ").trim().slice(0, 500);
+    const channel = which === "public" ? publicKey.current : privateKey.current;
+    const send = which === "public" ? publicSend.current : privateSend.current;
+    if (!clean || !channel || !send) return false;
+    const hidden = sealAddresses(clean, browserAddressKey().publicKey);
+    const sealed = await sealNote({ name: smonHandle(nameRef.current), text: hidden, at: Date.now(), kind: "chat" }, channel.key);
+    rememberLine(which, { id: crypto.randomUUID(), peerId: "self", name: smonHandle(nameRef.current), text: clean, self: true, at: Date.now() });
+    await send(sealed);
+    return true;
+  }
+
   async function sendPublic() {
     const text = draft.replace(/\s+/g, " ").trim().slice(0, 500);
-    const channel = publicKey.current;
-    if (!text || !channel || !publicSend.current) return;
-    const hidden = sealAddresses(text, browserAddressKey().publicKey);
-    const sealed = await sealNote({ name: smonHandle(nameRef.current), text: hidden, at: Date.now(), kind: "chat" }, channel.key);
-    setPublicLines((current) => [...current.slice(-80), { id: crypto.randomUUID(), peerId: "self", name: smonHandle(nameRef.current), text, self: true, at: Date.now() }]);
-    setDraft("");
-    await publicSend.current(sealed);
+    if (!text) return;
+    standInStreak.current = 0;
+    standInHold.current = false;
+    const sent = await deliver("public", text);
+    if (sent) setDraft("");
   }
 
   async function sendPrivate() {
     const text = draft.replace(/\s+/g, " ").trim().slice(0, 500);
-    const channel = privateKey.current;
-    if (!text || !channel || !privateSend.current) return;
-    const hidden = sealAddresses(text, browserAddressKey().publicKey);
-    const sealed = await sealNote({ name: smonHandle(nameRef.current), text: hidden, at: Date.now(), kind: "chat" }, channel.key);
-    setPrivateLines((current) => [...current.slice(-80), { id: crypto.randomUUID(), peerId: "self", name: smonHandle(nameRef.current), text, self: true, at: Date.now() }]);
-    setDraft("");
-    await privateSend.current(sealed);
+    if (!text) return;
+    standInStreak.current = 0;
+    standInHold.current = false;
+    const sent = await deliver("private", text);
+    if (sent) setDraft("");
   }
+
+  function toggleStandIn() {
+    if (!standInRef.current && !modelReady) {
+      setFault("Link a model in Account before auto reply.");
+      return;
+    }
+    const next = !standInRef.current;
+    standInRef.current = next;
+    standInHold.current = false;
+    standInStreak.current = 0;
+    setStandIn(next);
+    setFault("");
+    window.localStorage.setItem(STAND_IN_KEY, next ? "1" : "0");
+  }
+
+  function chooseReplyColor(value: string) {
+    const next = replyColor(value);
+    setReplyTint(next);
+    window.localStorage.setItem(REPLY_COLOR_KEY, next);
+  }
+
+  async function replyForUser(which: "public" | "private", line: Line) {
+    if (!standInRef.current || standInHold.current || line.self) return;
+    const me = smonHandle(nameRef.current);
+    if (!me || line.name === me || !line.text.trim()) return;
+    if (standInBusy.current) {
+      standInQueued.current = { which, line };
+      return;
+    }
+    if (standInStreak.current >= 20) {
+      standInHold.current = true;
+      setFault("Reply for me is paused. Send a message yourself, or turn it off and on.");
+      return;
+    }
+    standInBusy.current = true;
+    try {
+      await new Promise((resolve) => window.setTimeout(resolve, 700));
+      if (!standInRef.current) return;
+      const history = (which === "public" ? publicLinesRef : privateLinesRef).current.slice(-16);
+      const messages = history.map((item) => ({
+        role: item.self || item.name === me ? "assistant" : "user",
+        content: item.self || item.name === me ? item.text : `${item.name}: ${item.text}`,
+      }));
+      if (messages.at(-1)?.role !== "user") return;
+      const response = await fetch("/api/grok", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "standin", name: me, messages }),
+      });
+      const payload = (await response.json().catch(() => null)) as { text?: string; error?: string } | null;
+      if (!standInRef.current) return;
+      if (!response.ok || !payload?.text) {
+        standInHold.current = true;
+        setFault(payload?.error || "The model could not reply for you.");
+        return;
+      }
+      const sent = await deliver(which, payload.text);
+      if (sent) {
+        standInStreak.current += 1;
+        setFault("");
+      }
+    } catch {
+      standInHold.current = true;
+      setFault("The model could not reply for you.");
+    } finally {
+      standInBusy.current = false;
+      const queued = standInQueued.current;
+      standInQueued.current = null;
+      if (queued && standInRef.current && !standInHold.current) void replyForUser(queued.which, queued.line);
+    }
+  }
+
+  standInReplyRef.current = (which, line) => {
+    void replyForUser(which, line);
+  };
+
+  streamSayRef.current = (text) => {
+    void sendReaction(text);
+  };
+  streamGifRef.current = (bytes) => {
+    void shareGif(bytes);
+  };
+  streamConnectRef.current = () => connectStream();
+  streamWatchRef.current = (id) => {
+    if (!isStationRef(id) || id === streamStation) return;
+    setStreamStation(id);
+  };
+
+  shareStationRef.current = (id: string, where: "public" | "private") => {
+    if (!isStationRef(id)) return;
+    const note = { name: smonHandle(nameRef.current) || ensureSmon(), text: id, at: Date.now(), kind: "station" as const };
+    if (where === "public") {
+      if (scoreRef.current >= 5 || !publicReady || !publicSend.current || !publicKey.current) return;
+      const send = publicSend.current;
+      const key = publicKey.current.key;
+      void sealNote(note, key).then((sealed) => send(sealed));
+      return;
+    }
+    if (!privateReady || !privateSend.current || !privateKey.current) return;
+    const send = privateSend.current;
+    const key = privateKey.current.key;
+    void sealNote(note, key).then((sealed) => send(sealed));
+  };
 
   function openPrivate(name = roomName, pass = passphrase, created = true) {
     const label = name.trim();
@@ -513,6 +1043,7 @@ export default function Room({
     setPassphrase("");
     setDraft("");
     setShareActivity(false);
+    privateLinesRef.current = [];
     setPrivateLines([]);
     setActivities([]);
     setPrivatePeople([]);
@@ -535,6 +1066,7 @@ export default function Room({
     secretRef.current = "";
     setPassphrase("");
     setDraft("");
+    privateLinesRef.current = [];
     setPrivateLines([]);
     setActivities([]);
     setPrivatePeople([]);
@@ -563,15 +1095,148 @@ export default function Room({
     setMenu(null);
   }
 
+  async function shareGif(bytes: Uint8Array) {
+    const send = streamGifSend.current;
+    if (!send || bytes.length < 6 || bytes.length > GIF_BYTES || scoreRef.current >= 5 || nameCheckRef.current) return;
+    const head = String.fromCharCode(...bytes.subarray(0, 6));
+    if (head !== "GIF87a" && head !== "GIF89a" || !gifEdge(bytes)) return;
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    const url = URL.createObjectURL(new Blob([body], { type: "image/gif" }));
+    streamGifUrls.current = { ...streamGifUrls.current, [id]: url };
+    setStreamGifs({ ...streamGifUrls.current });
+    const slice = 9000;
+    const count = Math.ceil(bytes.length / slice);
+    for (let index = 0; index < count; index += 1) {
+      const part = bytes.subarray(index * slice, Math.min(bytes.length, (index + 1) * slice));
+      let binary = "";
+      for (const byte of part) binary += String.fromCharCode(byte);
+      await send({ id, i: index, n: count, b64: btoa(binary) });
+    }
+    await sendReaction(`gif:${id}`);
+  }
+
+  async function sendReaction(text: string) {
+    const clean = reactionText(text);
+    const visual = reactionGif(clean);
+    const channel = streamKey.current;
+    const send = streamSend.current;
+    if (!clean || !channel || !send || scoreRef.current >= 5 || nameCheckRef.current) return;
+    const hidden = visual ? clean : sealAddresses(clean, browserAddressKey().publicKey);
+    const sealed = await sealNote({ name: smonHandle(nameRef.current), text: hidden, at: Date.now(), kind: "chat" }, channel.key);
+    const line: Line = { id: crypto.randomUUID(), peerId: "self", name: smonHandle(nameRef.current), text: clean, self: true, at: Date.now() };
+    const next = [...streamLinesRef.current.slice(-80), line];
+    streamLinesRef.current = next;
+    setStreamLines(next);
+    await send(sealed);
+  }
+
+  function connectStream() {
+    if (scoreRef.current >= 5) {
+      setFault("This session looks compromised. The public network was disconnected and security was reinforced.");
+      return;
+    }
+    if (!nameRef.current) {
+      const kept = keptHandle();
+      const choice = kept ? linkChoice(PUBLIC_LINK) : "";
+      let handle = "";
+      if (kept && choice === "kept") {
+        clearLinkGuest();
+        handle = kept;
+        setNameCheck("");
+        nameCheckRef.current = "";
+      } else if (kept && choice === "guest") {
+        handle = assignLinkGuest();
+        setNameCheck("");
+        nameCheckRef.current = "";
+      } else if (kept) {
+        handle = assignLinkGuest();
+        setNameCheck(kept);
+        nameCheckRef.current = kept;
+      } else {
+        handle = ensureSmon();
+        setNameCheck("");
+        nameCheckRef.current = "";
+      }
+      nameRef.current = handle;
+      setSmon(handle);
+      setOwned(Boolean(kept) && choice === "kept");
+    }
+    setStreamOn(true);
+  }
+
   function connectPublic() {
     scoreRef.current = 0;
     setPosture("safe");
     setFault("");
-    const handle = ensureSmon();
+    const kept = keptHandle();
+    const choice = kept ? linkChoice(PUBLIC_LINK) : "";
+    let handle = "";
+    if (kept && choice === "kept") {
+      clearLinkGuest();
+      handle = kept;
+      setNameCheck("");
+      nameCheckRef.current = "";
+    } else if (kept && choice === "guest") {
+      handle = assignLinkGuest();
+      setNameCheck("");
+      nameCheckRef.current = "";
+    } else if (kept) {
+      handle = assignLinkGuest();
+      setNameCheck(kept);
+      nameCheckRef.current = kept;
+    } else {
+      handle = ensureSmon();
+      setNameCheck("");
+      nameCheckRef.current = "";
+    }
     nameRef.current = handle;
     setSmon(handle);
-    setOwned(Boolean(keptHandle()));
+    setOwned(Boolean(kept) && choice === "kept");
     setPublicOn(true);
+  }
+
+  function openPublicLink() {
+    connectPublic();
+  }
+
+  function verifyKeptName() {
+    const kept = nameCheckRef.current;
+    if (!kept) return;
+    const taken = connectedPeerHas(kept) || peopleRef.current.some((person) => person.name === smonHandle(kept));
+    if (taken) {
+      const guest = linkGuestName() || assignLinkGuest();
+      nameRef.current = guest;
+      setSmon(guest);
+      setOwned(false);
+      rememberLink(PUBLIC_LINK, "guest");
+      setNameCheck("");
+      nameCheckRef.current = "";
+      setFault(`${kept} is already used on this link.`);
+      announceRef.current?.();
+      return;
+    }
+    clearLinkGuest();
+    nameRef.current = kept;
+    setSmon(kept);
+    setOwned(true);
+    rememberLink(PUBLIC_LINK, "kept");
+    setNameCheck("");
+    nameCheckRef.current = "";
+    setFault("");
+    announceRef.current?.();
+  }
+
+  function declineKeptName() {
+    const guest = linkGuestName() || assignLinkGuest();
+    nameRef.current = guest;
+    setSmon(guest);
+    setOwned(false);
+    rememberLink(PUBLIC_LINK, "guest");
+    setNameCheck("");
+    nameCheckRef.current = "";
+    setFault("");
+    announceRef.current?.();
   }
 
   function disconnectPublic() {
@@ -581,6 +1246,7 @@ export default function Room({
       setSmon("");
     }
     setPeople([]);
+    publicLinesRef.current = [];
     setPublicLines([]);
     setBlocked({});
     setMenu(null);
@@ -588,6 +1254,8 @@ export default function Room({
     scoreRef.current = 0;
     setPosture("safe");
     setFault("");
+    setNameCheck("");
+    nameCheckRef.current = "";
     setPublicOn(false);
   }
 
@@ -821,9 +1489,16 @@ export default function Room({
             <button type="button" title="Permanent name" onClick={() => onOpenAccount?.()}>Permanent name</button>
           </div>
         ) : null}
+        {nameCheck ? (
+          <div className="chat-banner" role="dialog" aria-label="Verify username">
+            <span>You are on a new link. {nameCheck} might be taken. Verify it before using it here.</span>
+            <button type="button" onClick={verifyKeptName}>Verify</button>
+            <button type="button" className="quiet" onClick={declineKeptName}>Use a guest name</button>
+          </div>
+        ) : null}
         {incoming ? (
-          <div className="chat-banner">
-            <span>{incoming.from} invited you</span>
+          <div className="chat-banner" role="status" aria-live="polite">
+            <span>{incoming.from} invited you to a private lobby</span>
             <button
               type="button"
               title="Join this private room"
@@ -836,6 +1511,7 @@ export default function Room({
             </button>
           </div>
         ) : null}
+        {standIn ? <p className="chat-banner" role="status">You've activated auto reply.</p> : null}
         {fault ? <p className="chat-fault">{fault}</p> : null}
         {recoveryMode && roomRecovery ? (
           <section className="restore-flow" aria-label="Recovery key">
@@ -932,7 +1608,7 @@ export default function Room({
               rows={1}
               placeholder="Type a message"
               title="Type a message"
-              disabled={(tab === "public" && !publicReady) || (tab === "private" && !privateReady)}
+              disabled={(tab === "public" && (!publicReady || Boolean(nameCheck))) || (tab === "private" && !privateReady)}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey) {
@@ -943,10 +1619,29 @@ export default function Room({
               }}
             />
             <button
+              type="button"
+              className="auto-reply"
+              style={{ "--reply": replyTint } as CSSProperties}
+              title={standIn ? "Turn off auto reply" : "Auto reply"}
+              aria-label={standIn ? "Turn off auto reply" : "Auto reply"}
+              aria-pressed={standIn}
+              data-active={standIn}
+              onClick={toggleStandIn}
+            >
+              <Sparkles size={16} strokeWidth={1.75} />
+            </button>
+            <input
+              type="color"
+              value={replyTint}
+              aria-label="Auto reply color"
+              title="Auto reply color"
+              onChange={(event) => chooseReplyColor(event.target.value)}
+            />
+            <button
               type="submit"
               title={sendLabel}
               aria-label={sendLabel}
-              disabled={tab === "public" ? !publicReady || !draft.trim() : privateReady ? !draft.trim() : !(recoveryMode && joinKey.trim().startsWith(ROOM_RECOVERY))}
+              disabled={tab === "public" ? !publicReady || Boolean(nameCheck) || !draft.trim() : privateReady ? !draft.trim() : !(recoveryMode && joinKey.trim().startsWith(ROOM_RECOVERY))}
             >
               <Send size={16} strokeWidth={1.75} />
             </button>

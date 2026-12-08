@@ -4,14 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import Identity from "./identity";
 import Room from "./room";
 import EyeView from "./eye";
-import { modelLabel, providerById, PROVIDERS, type ProviderId } from "@/lib/models";
+import Broadcast from "./broadcast";
+import { stationById } from "@/lib/broadcast";
+import { modelLabel, PROVIDERS, type ProviderId } from "@/lib/models";
 import pkg from "@/package.json";
 import { keptHandle } from "@/lib/name-chain";
 import { smonHandle } from "@/lib/smon";
 import {
   AlertCircle,
-  AlignLeft,
-  ArrowUp,
   AtSign,
   Check,
   CircleCheck,
@@ -20,31 +20,25 @@ import {
   Eye,
   EyeOff,
   ExternalLink,
-  Flame,
   KeyRound,
   LayoutDashboard,
   Link2,
   LoaderCircle,
-  MessageCircle,
   Music2,
-  PenLine,
   Orbit,
+  Radio,
   PanelLeft,
   PanelLeftClose,
   RefreshCw,
   Smile,
   Sparkles,
-  Square,
-  Sun,
   Unlink,
   Users,
   X,
-  Zap,
   type LucideIcon,
 } from "lucide-react";
 
-type View = "dashboard" | "talk" | "room" | "eye" | "compose" | "account";
-type Message = { role: "user" | "assistant"; content: string };
+type View = "dashboard" | "room" | "stations" | "eye" | "account";
 type XUser = { id: string; name: string; username: string; profileImageUrl?: string };
 type Post = { id: string; text: string; url: string; createdAt: string };
 type DayCount = { replies: number; drafts: number; posts: number };
@@ -60,6 +54,7 @@ type Track = {
   isPlaying: boolean;
 };
 type RecentTrack = { title: string; artists: string; art?: string; url: string; playedAt: string };
+type WatchedStation = { id: string; title: string; group: string; kind: string };
 type Status = {
   grok: boolean;
   grokSource: "saved" | "environment" | null;
@@ -87,25 +82,10 @@ type Status = {
 
 const NAV: { id: View; label: string; icon: LucideIcon }[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { id: "talk", label: "Talk", icon: MessageCircle },
   { id: "room", label: "Room", icon: Users },
+  { id: "stations", label: "Stations", icon: Radio },
   { id: "eye", label: "Sola Skimer", icon: Orbit },
-  { id: "compose", label: "Compose", icon: PenLine },
   { id: "account", label: "Account", icon: KeyRound },
-];
-
-const TONES: { id: string; label: string; icon: LucideIcon }[] = [
-  { id: "plain", label: "Plain", icon: AlignLeft },
-  { id: "sharp", label: "Sharp", icon: Zap },
-  { id: "warm", label: "Warm", icon: Sun },
-  { id: "witty", label: "Witty", icon: Smile },
-  { id: "bold", label: "Bold", icon: Flame },
-];
-
-const STARTERS = [
-  "Help me think this through before I post it.",
-  "What is a sharper way to say this?",
-  "Draft a post about what I am building.",
 ];
 
 const ERRORS: Record<string, string> = {
@@ -121,9 +101,24 @@ const ERRORS: Record<string, string> = {
 
 export default function Studio() {
   const [view, setView] = useState<View>("dashboard");
+  const [tvOn, setTvOn] = useState(false);
+  const [floatTv, setFloatTv] = useState(false);
   const [roomOpen, setRoomOpen] = useState(false);
   const [syncNames, setSyncNames] = useState(false);
   const [roomOn, setRoomOn] = useState(false);
+  const [network, setNetwork] = useState<{ on: boolean; peers: number; since: number | null }>({ on: false, peers: 0, since: null });
+  const [watched, setWatched] = useState<WatchedStation[]>([]);
+  const [shareRooms, setShareRooms] = useState({ public: false, private: false });
+  const [liveChat, setLiveChat] = useState<{
+    lines: { id: string; name: string; text: string; self: boolean; at: number }[];
+    ready: boolean;
+    held: boolean;
+    gifs: Record<string, string>;
+  }>({ lines: [], ready: false, held: false, gifs: {} });
+  const [stationOffer, setStationOffer] = useState<{ id: string; from: string } | null>(null);
+  const [liveStation, setLiveStation] = useState("");
+  const [playToken, setPlayToken] = useState(0);
+  const [livePlay, setLivePlay] = useState<{ stream: string; title: string; kind: "tv" | "radio"; group: string } | null>(null);
   const [policy, setPolicy] = useState<"unknown" | "yes" | "no">("unknown");
   const [smon, setSmon] = useState("");
   const [updateInfo, setUpdateInfo] = useState<{
@@ -145,16 +140,6 @@ export default function Studio() {
   const [planet, setPlanet] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
   const [notice, setNotice] = useState<{ tone: "bad" | "good"; text: string } | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [talk, setTalk] = useState("");
-  const [streaming, setStreaming] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [idea, setIdea] = useState("");
-  const [tone, setTone] = useState("sharp");
-  const [publish, setPublish] = useState(false);
-  const [writing, setWriting] = useState(false);
-  const [posting, setPosting] = useState(false);
-  const [live, setLive] = useState<Post | null>(null);
   const [provider, setProvider] = useState<ProviderId>("xai");
   const [providerKey, setProviderKey] = useState("");
   const [clientId, setClientId] = useState("");
@@ -171,8 +156,6 @@ export default function Studio() {
   const [syncedAt, setSyncedAt] = useState(0);
   const [tick, setTick] = useState(0);
   const [clock, setClock] = useState<Date | null>(null);
-  const threadRef = useRef<HTMLDivElement>(null);
-  const abortRef = useRef<AbortController | null>(null);
   const knownModel = useRef<string | null>(null);
   const knownProvider = useRef<string | null>(null);
   const checkSeq = useRef(0);
@@ -183,7 +166,7 @@ export default function Studio() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const nextView = params.get("view");
-    if (nextView === "dashboard" || nextView === "talk" || nextView === "room" || nextView === "eye" || nextView === "compose" || nextView === "account") {
+    if (nextView === "dashboard" || nextView === "room" || nextView === "stations" || nextView === "eye" || nextView === "account") {
       setView(nextView);
       if (nextView === "room") setRoomOpen(true);
       if (nextView === "eye") setEyeOpen(true);
@@ -191,22 +174,10 @@ export default function Studio() {
     const code = params.get("error");
     const detail = params.get("m");
     if (code) setNotice({ tone: "bad", text: detail || ERRORS[code] || "Something went wrong." });
-    if (params.get("connected") === "1") setNotice({ tone: "good", text: "X is connected. Compose can publish." });
+    if (params.get("connected") === "1") setNotice({ tone: "good", text: "X is connected." });
     if (params.get("spotify") === "1") setNotice({ tone: "good", text: "Spotify is with you. The studio will follow the song." });
     if (params.toString()) window.history.replaceState({}, "", "/");
 
-    const storedTalk = sessionStorage.getItem("kodai-chat");
-    const storedDraft = sessionStorage.getItem("kodai-draft");
-    if (storedTalk) {
-      try {
-        const parsed = JSON.parse(storedTalk) as Message[];
-        if (Array.isArray(parsed)) setMessages(parsed.slice(-40));
-      } catch {
-        sessionStorage.removeItem("kodai-chat");
-      }
-    }
-    if (storedDraft) setDraft(storedDraft);
-    setPublish(localStorage.getItem("kodai-autopost") === "1");
     setPolicy(window.localStorage.getItem("smooth-orion-policy") === "2026-12" ? "yes" : "no");
     setSmon(keptHandle() ?? "");
     void loadStatus();
@@ -214,6 +185,22 @@ export default function Studio() {
       void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
   }, []);
+
+  useEffect(() => {
+    const onPublic = (event: Event) => {
+      const detail = (event as CustomEvent<{ on?: boolean; peers?: number }>).detail;
+      const on = Boolean(detail?.on);
+      const peers = typeof detail?.peers === "number" ? detail.peers : 0;
+      setNetwork((current) => ({ on, peers, since: on ? current.since ?? Date.now() : null }));
+    };
+    window.addEventListener("orion-public", onPublic);
+    return () => window.removeEventListener("orion-public", onPublic);
+  }, []);
+
+  useEffect(() => {
+    if (view !== "dashboard") return;
+    setWatched(readWatched());
+  }, [view, liveStation, playToken]);
 
   useEffect(() => {
     setAutoOn(true);
@@ -244,15 +231,6 @@ export default function Studio() {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
-
-  useEffect(() => {
-    sessionStorage.setItem("kodai-chat", JSON.stringify(messages.slice(-40)));
-    threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages, streaming]);
-
-  useEffect(() => {
-    sessionStorage.setItem("kodai-draft", draft);
-  }, [draft]);
 
   useEffect(() => {
     if (!guideOpen) return;
@@ -342,136 +320,6 @@ export default function Studio() {
     return () => window.clearInterval(timer);
   }, [now?.isPlaying, now?.title, syncedAt]);
 
-  async function ask(text: string) {
-    const content = text.trim();
-    if (!content || streaming) return;
-    const history = [...messages, { role: "user" as const, content }].slice(-20);
-    setMessages([...history, { role: "assistant", content: "" }]);
-    setTalk("");
-    setNotice(null);
-    setStreaming(true);
-    const controller = new AbortController();
-    abortRef.current = controller;
-    try {
-      const response = await fetch("/api/grok", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({ mode: "chat", messages: history }),
-      });
-      if (!response.ok || !response.body) {
-        const payload = await response.json().catch(() => ({ error: "The model could not reply." }));
-        throw new Error(payload.error || "The model could not reply.");
-      }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const chunks = buffer.split("\n\n");
-        buffer = chunks.pop() ?? "";
-        for (const chunk of chunks) {
-          const line = chunk.split("\n").find((item) => item.startsWith("data:"));
-          if (!line) continue;
-          const event = JSON.parse(line.slice(5).trim()) as { delta?: string; error?: string };
-          if (event.error) throw new Error(event.error);
-          if (event.delta) {
-            const delta = event.delta;
-            setMessages((current) => {
-              const next = [...current];
-              const last = next[next.length - 1];
-              if (!last || last.role !== "assistant") return current;
-              next[next.length - 1] = { ...last, content: last.content + delta };
-              return next;
-            });
-          }
-        }
-      }
-    } catch (error) {
-      const aborted = error instanceof DOMException && error.name === "AbortError";
-      if (!aborted) setNotice({ tone: "bad", text: error instanceof Error ? error.message : "The model stopped." });
-      setMessages((current) => {
-        const next = [...current];
-        const last = next[next.length - 1];
-        if (last?.role === "assistant" && !last.content) next.pop();
-        return next;
-      });
-    } finally {
-      setStreaming(false);
-      abortRef.current = null;
-      void loadStatus();
-    }
-  }
-
-  async function writeWithGrok() {
-    if (writing) return;
-    setWriting(true);
-    setLive(null);
-    setNotice(null);
-    try {
-      const response = await fetch("/api/grok", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "draft",
-          idea,
-          tone,
-          existing: draft,
-          publish: publish && status?.xConnected,
-        }),
-      });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "The model could not write that.");
-      setDraft(payload.text || "");
-      if (payload.post) {
-        setLive(payload.post);
-        setStatus((current) => (current ? { ...current, posts: [payload.post, ...current.posts].slice(0, 8) } : current));
-      } else if (payload.postError) {
-        setNotice({ tone: "bad", text: payload.postError });
-      }
-    } catch (error) {
-      setNotice({ tone: "bad", text: error instanceof Error ? error.message : "The model could not write that." });
-    } finally {
-      setWriting(false);
-      void loadStatus();
-    }
-  }
-
-  async function publishText(text: string) {
-    const content = text.trim();
-    if (!content || posting) return;
-    if (!status?.xConnected) {
-      setView("account");
-      setNotice({ tone: "bad", text: "Connect X to publish this." });
-      return;
-    }
-    setPosting(true);
-    setNotice(null);
-    try {
-      const response = await fetch("/api/x/post", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: content }),
-      });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "X rejected the post.");
-      setLive(payload.post);
-      setStatus((current) => (current ? { ...current, posts: [payload.post, ...current.posts].slice(0, 8) } : current));
-      setNotice({ tone: "good", text: "Posted to X." });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not post.";
-      if (/connect/i.test(message)) {
-        setStatus((current) => (current ? { ...current, xConnected: false, user: null } : current));
-      }
-      setNotice({ tone: "bad", text: message });
-    } finally {
-      setPosting(false);
-      void loadStatus();
-    }
-  }
-
   async function saveSettings(event?: { preventDefault: () => void }) {
     event?.preventDefault();
     setSaving(true);
@@ -531,6 +379,27 @@ export default function Studio() {
     window.location.href = "/api/spotify/connect";
   }
 
+  async function openWatched(id: string) {
+    const station = stationById(id);
+    if (station?.stream?.startsWith("https://") && (station.kind === "tv" || station.kind === "radio")) {
+      setLivePlay(null);
+      setLiveStation(station.id);
+      setPlayToken((value) => value + 1);
+      go("stations");
+      return;
+    }
+    const response = await fetch(`/api/stations?id=${encodeURIComponent(id)}`);
+    const body = response.ok ? await response.json().catch(() => null) : null;
+    if (body?.stream?.startsWith("https://") && (body.kind === "tv" || body.kind === "radio")) {
+      setLivePlay({ stream: body.stream, title: body.title || "Channel", kind: body.kind, group: body.group || "" });
+      setLiveStation(id);
+      setPlayToken((value) => value + 1);
+      go("stations");
+      return;
+    }
+    go("stations");
+  }
+
   async function disconnectSpotify() {
     const response = await fetch("/api/spotify/logout", { method: "POST" });
     if (response.ok) {
@@ -553,7 +422,7 @@ export default function Studio() {
     const response = await fetch("/api/x/logout", { method: "POST" });
     if (response.ok) {
       setStatus(await response.json());
-      setNotice({ tone: "good", text: "Disconnected from X. Chat still works." });
+      setNotice({ tone: "good", text: "Disconnected from X." });
     }
   }
 
@@ -623,7 +492,6 @@ export default function Studio() {
     }
   }
 
-  const count = [...draft].length;
   const voice = modelLabel(provider, model).trim() || "the model";
   const titles: Record<View, { kicker: string; title: string; lede: string }> = {
     dashboard: {
@@ -631,24 +499,19 @@ export default function Studio() {
       title: "Dashboard",
       lede: "",
     },
-    talk: {
-      kicker: providerById(provider).label,
-      title: voice,
-      lede: "",
-    },
     room: {
       kicker: "Community",
       title: "Room",
       lede: "",
     },
+    stations: {
+      kicker: "Public",
+      title: "Stations",
+      lede: "Free public television and radio.",
+    },
     eye: {
       kicker: "System",
       title: "Sola Skimer",
-      lede: "",
-    },
-    compose: {
-      kicker: "X",
-      title: "Compose",
       lede: "",
     },
     account: {
@@ -668,6 +531,14 @@ export default function Studio() {
     document.addEventListener("fullscreenchange", sync);
     return () => document.removeEventListener("fullscreenchange", sync);
   }, []);
+
+  function go(next: View) {
+    if (next !== "stations" && view === "stations" && tvOn) setFloatTv(true);
+    if (next === "stations") setFloatTv(false);
+    setView(next);
+    if (next === "room") setRoomOpen(true);
+    if (next === "eye") setEyeOpen(true);
+  }
 
   function watchPlanet(next: boolean) {
     setPlanet(next);
@@ -729,11 +600,7 @@ export default function Studio() {
               key={item.id}
               type="button"
               data-active={view === item.id}
-              onClick={() => {
-                setView(item.id);
-                if (item.id === "room") setRoomOpen(true);
-                if (item.id === "eye") setEyeOpen(true);
-              }}
+              onClick={() => go(item.id)}
             >
               <span className="nav-label">
                 <item.icon size={18} strokeWidth={1.75} />
@@ -791,7 +658,7 @@ export default function Studio() {
         </button>
       </aside>
 
-      <main className="stage">
+      <main className={view === "stations" ? "stage stage-scroll" : "stage"}>
         {view === "eye" || view === "room" ? (
           <button className="float-help" type="button" title="How to connect" aria-label="How to connect" aria-expanded={guideOpen} onClick={() => setGuideOpen(true)}>
             <CircleHelp size={18} strokeWidth={1.75} />
@@ -816,12 +683,6 @@ export default function Studio() {
               <CircleHelp size={16} strokeWidth={1.75} />
               How to connect
             </button>
-            {view !== "account" && status?.xConnected ? (
-              <button className="ghost" type="button" onClick={() => setView("compose")}>
-                <PenLine size={16} strokeWidth={1.75} />
-                New post
-              </button>
-            ) : null}
           </div>
         </header>
 
@@ -834,6 +695,58 @@ export default function Studio() {
             <button className="primary" type="button" disabled={applying} onClick={() => void applyStudioUpdate()}>
               {applying ? "Applying" : "Apply update"}
             </button>
+          </div>
+        ) : null}
+
+        {stationOffer ? (
+          <div className="banner air" role="status">
+            <Radio size={18} strokeWidth={1.75} />
+            <span>{stationOffer.from} is sharing a broadcast. Would you like to join?</span>
+            <button
+              className="primary"
+              type="button"
+              onClick={() => {
+                const next = stationOffer.id;
+                void (async () => {
+                  const station = stationById(next);
+                  let play: { stream: string; title: string; kind: "tv" | "radio"; group: string } | null = null;
+                  if (station?.stream?.startsWith("https://") && (station.kind === "tv" || station.kind === "radio")) {
+                    play = { stream: station.stream, title: station.title, kind: station.kind, group: station.credit };
+                  } else {
+                    const response = await fetch(`/api/stations?id=${encodeURIComponent(next)}`);
+                    const body = response.ok ? await response.json().catch(() => null) : null;
+                    if (body?.stream?.startsWith("https://") && (body.kind === "tv" || body.kind === "radio")) {
+                      play = { stream: body.stream, title: body.title || "Channel", kind: body.kind, group: body.group || "" };
+                    }
+                  }
+                  if (!play) {
+                    setStationOffer(null);
+                    setNotice({ tone: "bad", text: "That broadcast could not be joined." });
+                    return;
+                  }
+                  const joined = play;
+                  let settled = false;
+                  const finish = (ok: boolean) => {
+                    if (settled) return;
+                    settled = true;
+                    if (!ok) {
+                      setNotice({ tone: "bad", text: "That broadcast could not be joined." });
+                      return;
+                    }
+                    setLivePlay(station ? null : joined);
+                    setLiveStation(next);
+                    setPlayToken((value) => value + 1);
+                    go("stations");
+                    setStationOffer(null);
+                  };
+                  window.setTimeout(() => finish(false), 800);
+                  window.dispatchEvent(new CustomEvent("orion-join-station", { detail: { id: next, resolve: finish } }));
+                })();
+              }}
+            >
+              Join
+            </button>
+            <button className="ghost" type="button" onClick={() => setStationOffer(null)}>Decline</button>
           </div>
         ) : null}
 
@@ -855,209 +768,65 @@ export default function Studio() {
             recent={recentTracks}
             syncedAt={syncedAt}
             tick={tick}
+            network={network}
+            watched={watched}
             onConnect={() => void connectSpotify()}
+            onOpen={(next) => go(next)}
+            onWatch={(id) => void openWatched(id)}
           />
         ) : null}
 
-        {roomOpen ? (
+        {roomOpen || view === "stations" ? (
           <div className="room-slot" hidden={view !== "room"}>
             <Room
               onLink={setRoomOn}
               onName={setSmon}
-              onOpenAccount={() => setView("account")}
+              onRooms={setShareRooms}
+              onLiveChat={setLiveChat}
+              onStation={(id, from) => setStationOffer({ id, from })}
+              onOpenAccount={() => go("account")}
+              modelReady={Boolean(status?.llm)}
               syncNames={syncNames}
               activity={[heading.title, now?.title].filter(Boolean).join(" · ")}
             />
           </div>
         ) : null}
 
+        {view === "stations" || floatTv ? (
+          <section className="stations" data-float={floatTv ? (view === "stations" ? "dock" : "away") : "off"}>
+            <Broadcast
+              kinds={["tv", "radio"]}
+              liveId={liveStation}
+              playToken={playToken}
+              livePlay={livePlay}
+              rooms={shareRooms}
+              liveChat={liveChat}
+              floating={floatTv}
+              onAir={setTvOn}
+              onFloat={setFloatTv}
+              onOpenStations={() => go("stations")}
+              onTogether={(id, where) => {
+                const open = where === "private" ? shareRooms.private : shareRooms.public;
+                if (!open) {
+                  setRoomOpen(true);
+                  go("room");
+                  setNotice({
+                    tone: "bad",
+                    text: where === "private" ? "Open a private room, then share the station there." : "Connect in Room, then share the station with the people there.",
+                  });
+                  return;
+                }
+                window.dispatchEvent(new CustomEvent("orion-share-station", { detail: { id, where } }));
+                setNotice({ tone: "good", text: where === "private" ? "Shared with the private room." : "Shared with the public room. People there can join or decline." });
+              }}
+            />
+          </section>
+        ) : null}
+
         {eyeOpen ? (
           <div className="room-slot" hidden={view !== "eye"}>
             <EyeView planet={planet} onPlanet={watchPlanet} />
           </div>
-        ) : null}
-
-        {view === "talk" ? (
-          <section className="talk">
-            <div className="thread" ref={threadRef}>
-              {messages.length === 0 ? (
-                <div className="empty">
-                  <div className="chips">
-                    {STARTERS.map((prompt) => (
-                      <button key={prompt} type="button" onClick={() => setTalk(prompt)}>
-                        {prompt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                messages.map((message, index) => (
-                  <article key={`${message.role}-${index}`} className={`bubble ${message.role}`}>
-                    {message.role === "assistant" ? (
-                      <div className="kicker">
-                        <Sparkles size={14} strokeWidth={1.75} />
-                        {voice}
-                      </div>
-                    ) : (
-                      <div className="kicker">You</div>
-                    )}
-                    <div className="body">
-                      {message.content}
-                      {streaming && index === messages.length - 1 && message.role === "assistant" ? (
-                        <span className="caret" />
-                      ) : null}
-                    </div>
-                    {message.role === "assistant" && message.content && !streaming ? (
-                      <div className="actions">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDraft(message.content);
-                            setView("compose");
-                          }}
-                        >
-                          <PenLine size={15} strokeWidth={1.75} />
-                          Use in Compose
-                        </button>
-                        <button type="button" onClick={() => publishText(message.content)} disabled={posting}>
-                          {status?.xConnected ? <ArrowUp size={15} strokeWidth={1.75} /> : <Link2 size={15} strokeWidth={1.75} />}
-                          {status?.xConnected ? "Post to X" : "Connect X to post"}
-                        </button>
-                      </div>
-                    ) : null}
-                  </article>
-                ))
-              )}
-            </div>
-            <form
-              className="dock"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void ask(talk);
-              }}
-            >
-              <textarea
-                value={talk}
-                placeholder={status?.llm ? `Ask ${voice}` : "Message"}
-                rows={2}
-                onChange={(event) => setTalk(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                    event.preventDefault();
-                    void ask(talk);
-                  }
-                }}
-              />
-              <button className="primary" type="submit" disabled={streaming || !talk.trim()}>
-                {streaming ? <LoaderCircle size={16} className="spin" /> : <ArrowUp size={16} strokeWidth={1.75} />}
-                {streaming ? "Thinking" : "Send"}
-              </button>
-              <div className="hint">
-                {streaming ? (
-                  <button
-                    className="texty"
-                    type="button"
-                    onClick={() => abortRef.current?.abort()}
-                  >
-                    <Square size={12} strokeWidth={2} />
-                    Stop
-                  </button>
-                ) : (
-                  "Cmd+Enter to send"
-                )}
-              </div>
-            </form>
-          </section>
-        ) : null}
-
-        {view === "compose" ? (
-          <section className="compose">
-            <div className="sheet">
-              <div className="sheet-top">
-                <span className="mark">
-                  {status?.xConnected ? <CircleCheck size={14} strokeWidth={1.75} /> : <PenLine size={14} strokeWidth={1.75} />}
-                  {status?.xConnected ? "Ready to post" : "Draft"}
-                </span>
-                <span className={count > 280 ? "counter over" : "counter"}>{count} / 280</span>
-              </div>
-              <textarea
-                value={draft}
-                placeholder="The post itself."
-                onChange={(event) => setDraft(event.target.value)}
-              />
-              <div className="sheet-bottom">
-                <button className="secondary" type="button" disabled={!draft.trim() || posting} onClick={() => publishText(draft)}>
-                  {posting ? <LoaderCircle size={16} className="spin" /> : status?.xConnected ? <ArrowUp size={16} strokeWidth={1.75} /> : <Link2 size={16} strokeWidth={1.75} />}
-                  {posting ? "Posting" : status?.xConnected ? "Post to X" : "Connect X to post"}
-                </button>
-              </div>
-              {live ? (
-                <div className="live">
-                  <CircleCheck size={16} strokeWidth={1.75} />
-                  Live on X.
-                  <a href={live.url} target="_blank" rel="noreferrer">
-                    Open the post
-                    <ExternalLink size={14} strokeWidth={1.75} />
-                  </a>
-                </div>
-              ) : null}
-            </div>
-            <aside className="panel">
-              <h2>
-                <Sparkles size={22} strokeWidth={1.75} />
-                Write
-              </h2>
-              <div className="tones">
-                {TONES.map((item) => (
-                  <button key={item.id} type="button" data-active={tone === item.id} onClick={() => setTone(item.id)}>
-                    <item.icon size={14} strokeWidth={1.75} />
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-              <label htmlFor="idea">Idea or instruction</label>
-              <textarea
-                id="idea"
-                className="field"
-                rows={5}
-                value={idea}
-                placeholder="Idea"
-                onChange={(event) => setIdea(event.target.value)}
-              />
-              <label className="switch">
-                <input
-                  type="checkbox"
-                  checked={publish}
-                  onChange={(event) => {
-                    setPublish(event.target.checked);
-                    localStorage.setItem("kodai-autopost", event.target.checked ? "1" : "0");
-                  }}
-                />
-                <span>
-                  Post automatically when the draft is ready
-                  <br />
-                  <span className="note">{status?.xConnected ? "X is connected." : "Connect X in Account first."}</span>
-                </span>
-              </label>
-              <button
-                className="primary"
-                type="button"
-                disabled={writing || (!idea.trim() && !draft.trim())}
-                onClick={() => void writeWithGrok()}
-              >
-                {writing ? (
-                  <LoaderCircle size={16} className="spin" />
-                ) : publish && status?.xConnected ? (
-                  <ArrowUp size={16} strokeWidth={1.75} />
-                ) : draft.trim() ? (
-                  <RefreshCw size={16} strokeWidth={1.75} />
-                ) : (
-                  <Sparkles size={16} strokeWidth={1.75} />
-                )}
-                {writing ? "Writing" : publish && status?.xConnected ? "Write and post" : draft.trim() ? "Refine" : "Write"}
-              </button>
-            </aside>
-          </section>
         ) : null}
 
         {view === "account" ? (
@@ -1436,6 +1205,69 @@ export default function Studio() {
   );
 }
 
+const TILES = ["#243056", "#234e45", "#3d3457", "#591b17", "#334cb9", "#1d4a3c"];
+
+function tileWash(id: string) {
+  let n = 0;
+  for (const char of id) n += char.charCodeAt(0);
+  return TILES[n % TILES.length];
+}
+
+function MixRing({ parts }: { parts: { label: string; value: number; color: string }[] }) {
+  const total = parts.reduce((sum, part) => sum + part.value, 0);
+  const radius = 42;
+  const circumference = 2 * Math.PI * radius;
+  let offset = 0;
+  return (
+    <svg className="dash-ring" viewBox="0 0 120 120" aria-hidden="true">
+      <circle cx="60" cy="60" r={radius} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="14" />
+      {total ? parts.map((part) => {
+        const length = (part.value / total) * circumference;
+        const slice = (
+          <circle
+            key={part.label}
+            cx="60"
+            cy="60"
+            r={radius}
+            fill="none"
+            stroke={part.color}
+            strokeWidth="14"
+            strokeDasharray={`${length} ${circumference - length}`}
+            strokeDashoffset={-offset}
+            transform="rotate(-90 60 60)"
+          />
+        );
+        offset += length;
+        return slice;
+      }) : null}
+    </svg>
+  );
+}
+
+function readWatched(): WatchedStation[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem("smooth-orion-recent") || "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((item) => {
+      if (!item || typeof item.id !== "string" || typeof item.title !== "string") return [];
+      return [{ id: item.id, title: item.title, group: typeof item.group === "string" ? item.group : "", kind: typeof item.kind === "string" ? item.kind : "" }];
+    }).slice(0, 6);
+  } catch {
+    return [];
+  }
+}
+
+function connectedFor(since: number, moment: number) {
+  const seconds = Math.max(0, Math.floor((moment - since) / 1000));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+  if (hours) return `${hours}h ${minutes}m`;
+  if (minutes) return `${minutes}m ${rest}s`;
+  return `${rest}s`;
+}
+
 function greetingFor(date: Date) {
   const hour = date.getHours();
   if (hour < 5 || hour >= 22) return "Good night";
@@ -1444,20 +1276,35 @@ function greetingFor(date: Date) {
   return "Good evening";
 }
 
+const FEATURES: { id: View; title: string; text: string; icon: LucideIcon }[] = [
+  { id: "room", title: "Room", text: "Talk on the public network, or open a private room. Messages stay sealed.", icon: Users },
+  { id: "stations", title: "Stations", text: "Live TV and radio. Reactions sit beside the picture, apart from the lobby.", icon: Radio },
+  { id: "eye", title: "Sola Skimer", text: "Flights, ships, storms, and launches on one map.", icon: Orbit },
+  { id: "account", title: "Account", text: "Your name, keys, and the services this studio uses.", icon: KeyRound },
+];
+
 function Dashboard({
   status,
   now,
   recent,
   syncedAt,
   tick,
+  network,
+  watched,
   onConnect,
+  onOpen,
+  onWatch,
 }: {
   status: Status | null;
   now: Track | null;
   recent: RecentTrack[];
   syncedAt: number;
   tick: number;
+  network: { on: boolean; peers: number; since: number | null };
+  watched: WatchedStation[];
   onConnect: () => void;
+  onOpen: (view: View) => void;
+  onWatch: (id: string) => void;
 }) {
   const stats = status?.stats ?? { replies: 0, drafts: 0, posts: 0, days: {} };
   const days = lastDays(stats);
@@ -1465,87 +1312,168 @@ function Dashboard({
   const elapsed = now
     ? Math.min(now.durationMs || 0, now.progressMs + (now.isPlaying ? Date.now() - syncedAt : 0))
     : 0;
+  const [moment, setMoment] = useState(() => Date.now());
+  useEffect(() => {
+    if (!network.since) return;
+    const timer = window.setInterval(() => setMoment(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [network.since]);
   void tick;
+  const peers = network.on ? (network.peers === 0 ? "Just you" : network.peers === 1 ? "1 peer" : `${network.peers} peers`) : "Not connected";
+  const tvCount = watched.filter((station) => station.kind === "tv").length;
+  const radioCount = watched.filter((station) => station.kind === "radio").length;
+  const otherCount = Math.max(0, watched.length - tvCount - radioCount);
+  const mix = watched.length
+    ? [
+        { label: "TV", value: tvCount, color: "#e14b1b" },
+        { label: "Radio", value: radioCount, color: "#3dbe9a" },
+        { label: "Other", value: otherCount, color: "#334cb9" },
+      ].filter((part) => part.value > 0)
+    : [
+        { label: "Replies", value: stats.replies, color: "#334cb9" },
+        { label: "Drafts", value: stats.drafts, color: "#3dbe9a" },
+        { label: "Posts", value: stats.posts, color: "#e14b1b" },
+      ].filter((part) => part.value > 0);
+  const mixTotal = mix.reduce((sum, part) => sum + part.value, 0);
 
   return (
-    <section className="dashboard">
-      <article className={`now card${now ? "" : " idle"}`}>
-        {now ? (
-          now.art ? <img src={now.art} alt="" /> : <div className="art-fallback"><Music2 size={28} /></div>
-        ) : null}
-        <div>
-          <p className="listening-label">
-            <Music2 size={14} strokeWidth={1.75} />
-            {now ? (now.isPlaying ? "Now playing" : "Paused") : "Listening"}
-          </p>
-          {now ? (
-            <>
-              <h2>{now.title}</h2>
-              <p>
-                {now.artists}
-                {now.album ? ` · ${now.album}` : ""}
-              </p>
-              <div className="progress" aria-hidden="true">
+    <section className="dashboard dash">
+      <div className="dash-top">
+        <article className="dash-hero">
+          {now?.art ? <img src={now.art} alt="" /> : <div className="dash-hero-wash" />}
+          <div className="dash-hero-copy">
+            <p className="dash-kicker">
+              <i data-on={network.on ? "true" : "false"} />
+              {now ? (now.isPlaying ? "Now playing" : "Paused") : network.on ? "Live" : "Studio"}
+            </p>
+            <h2>{now ? now.title : network.on ? peers : "Smooth Orion"}</h2>
+            <p>
+              {now
+                ? `${now.artists}${now.album ? ` · ${now.album}` : ""}`
+                : network.since
+                  ? `Connected ${connectedFor(network.since, moment)}`
+                  : "Room, stations, and the sky, in one place."}
+            </p>
+            {now ? (
+              <div className="dash-progress" aria-hidden="true">
                 <span style={{ width: `${now.durationMs ? (elapsed / now.durationMs) * 100 : 0}%` }} />
               </div>
-              <div className="times">
-                <span>{clock(elapsed)}</span>
-                <span>{clock(now.durationMs)}</span>
-              </div>
-              <a href={now.url} target="_blank" rel="noreferrer">
-                Open in Spotify
-                <ExternalLink size={14} strokeWidth={1.75} />
-              </a>
-            </>
-          ) : status?.spotifyConnected ? null : (
-            <>
-              <button className="primary" type="button" onClick={onConnect}>
-                <Music2 size={16} strokeWidth={1.75} />
-                Link Spotify
-              </button>
-            </>
-          )}
-        </div>
-      </article>
-
-      <div className="metrics">
-        <div className="metric">
-          <Sparkles size={16} />
-          <strong>{stats.replies}</strong>
-          <span>Replies</span>
-        </div>
-        <div className="metric">
-          <PenLine size={16} />
-          <strong>{stats.drafts}</strong>
-          <span>Drafts written</span>
-        </div>
-        <div className="metric">
-          <ArrowUp size={16} />
-          <strong>{stats.posts}</strong>
-          <span>Posts on X</span>
-        </div>
-        <div className="metric">
-          <Music2 size={16} />
-          <strong>{status?.spotifyConnected ? "Live" : "Off"}</strong>
-          <span>{status?.spotifyUser ? status.spotifyUser.name : "Spotify"}</span>
+            ) : null}
+            <div className="dash-hero-actions">
+              {now ? (
+                <a className="dash-play" href={now.url} target="_blank" rel="noreferrer">Open</a>
+              ) : (
+                <button className="dash-play" type="button" onClick={() => onOpen("stations")}>Stations</button>
+              )}
+              <button className="dash-ghost" type="button" onClick={() => onOpen("room")}>{network.on ? "Room" : "Open Room"}</button>
+              {now || status?.spotifyConnected ? null : (
+                <button className="dash-ghost" type="button" onClick={onConnect}>Link Spotify</button>
+              )}
+            </div>
+          </div>
+        </article>
+        <div className="dash-cats" aria-label="Studio">
+          {FEATURES.map((feature, index) => (
+            <button key={feature.id} type="button" title={feature.text} style={{ background: TILES[index % TILES.length] }} onClick={() => onOpen(feature.id)}>
+              <feature.icon size={16} strokeWidth={1.75} />
+              <strong>{feature.title}</strong>
+            </button>
+          ))}
         </div>
       </div>
 
-      <article className="card">
-        <h2>Last 7 days</h2>
-        <div className="bars">
-          {days.map((day) => (
-            <div className="bar" key={day.key} title={`${day.replies} replies, ${day.drafts} drafts, ${day.posts} posts`}>
-              <i style={{ height: day.total ? `${Math.max(8, (day.total / max) * 100)}%` : "4px" }} />
-              <span>{day.label}</span>
-            </div>
-          ))}
-        </div>
+      <div className="dash-kpis">
+        <article>
+          <span>Public network</span>
+          <strong>{network.on ? network.peers : "Off"}</strong>
+          <em>{peers}</em>
+        </article>
+        <article>
+          <span>Connected</span>
+          <strong>{network.since ? connectedFor(network.since, moment) : "—"}</strong>
+          <em>{network.on ? "This session" : "Not connected"}</em>
+        </article>
+        <article>
+          <span>Stations watched</span>
+          <strong>{watched.length}</strong>
+          <em>{watched.length ? `${tvCount} TV · ${radioCount} radio` : "None yet"}</em>
+        </article>
+        <article>
+          <span>Replies</span>
+          <strong>{stats.replies}</strong>
+          <em>{stats.drafts} drafts · {stats.posts} posts</em>
+        </article>
+      </div>
+
+      <div className="dash-charts">
+        <article className="dash-panel">
+          <header>
+            <h2>Last 7 days</h2>
+            <span>{days.reduce((sum, day) => sum + day.total, 0)} in the studio</span>
+          </header>
+          <div className="dash-bars">
+            {days.map((day) => (
+              <div className="dash-bar" key={day.key} title={`${day.replies} replies, ${day.drafts} drafts, ${day.posts} posts`}>
+                <i style={{ height: day.total ? `${Math.max(8, (day.total / max) * 100)}%` : "4px" }}>
+                  {day.total ? (
+                    <>
+                      <b style={{ flex: day.posts, background: "#e14b1b" }} />
+                      <b style={{ flex: day.drafts, background: "#3dbe9a" }} />
+                      <b style={{ flex: day.replies, background: "#334cb9" }} />
+                    </>
+                  ) : null}
+                </i>
+                <span>{day.label}</span>
+              </div>
+            ))}
+          </div>
+          <p className="dash-note"><i style={{ background: "#334cb9" }} /> Replies <i style={{ background: "#3dbe9a" }} /> Drafts <i style={{ background: "#e14b1b" }} /> Posts</p>
+        </article>
+        <article className="dash-panel">
+          <header>
+            <h2>{watched.length ? "Station mix" : "Studio mix"}</h2>
+            <span>{mixTotal ? `${mixTotal} total` : "Empty"}</span>
+          </header>
+          <div className="dash-mix">
+            <MixRing parts={mix} />
+            <ul>
+              {mix.length ? mix.map((part) => (
+                <li key={part.label}>
+                  <i style={{ background: part.color }} />
+                  <span>{part.label}</span>
+                  <strong>{mixTotal ? Math.round((part.value / mixTotal) * 100) : 0}%</strong>
+                </li>
+              )) : <li><span>Activity shows up here.</span></li>}
+            </ul>
+          </div>
+        </article>
+      </div>
+
+      <article className="dash-panel">
+        <header>
+          <h2>Continue watching</h2>
+          <button type="button" onClick={() => onOpen("stations")}>Stations</button>
+        </header>
+        {watched.length ? (
+          <div className="dash-row">
+            {watched.map((station) => (
+              <button key={station.id} type="button" className="dash-show" style={{ background: tileWash(station.id) }} onClick={() => onWatch(station.id)}>
+                <strong>{station.title}</strong>
+                <span>{station.group || station.kind || "Live"}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="dash-note">Stations you open are kept here.</p>
+        )}
       </article>
 
-      <div className="split">
-        <article className="card">
-          <h2>Recent posts</h2>
+      <div className="dash-split">
+        <article className="dash-panel">
+          <header>
+            <h2>Recent posts</h2>
+            <span>{status?.posts.length ? `${status.posts.length}` : "None"}</span>
+          </header>
           {status?.posts.length ? (
             <ul className="posts">
               {status.posts.map((post) => (
@@ -1558,10 +1486,15 @@ function Dashboard({
                 </li>
               ))}
             </ul>
-          ) : null}
+          ) : (
+            <p className="dash-note">Posts you send from the studio land here.</p>
+          )}
         </article>
-        <article className="card">
-          <h2>Recently played</h2>
+        <article className="dash-panel">
+          <header>
+            <h2>Recently played</h2>
+            <span>{recent.length ? `${recent.length}` : status?.spotifyConnected ? "Quiet" : "Spotify"}</span>
+          </header>
           {recent.length ? (
             <ul className="tracks">
               {recent.map((track) => (
@@ -1574,7 +1507,9 @@ function Dashboard({
                 </li>
               ))}
             </ul>
-          ) : null}
+          ) : (
+            <p className="dash-note">{status?.spotifyConnected ? "Nothing recent from Spotify yet." : "Link Spotify to see what you have been playing."}</p>
+          )}
         </article>
       </div>
     </section>
@@ -1594,11 +1529,6 @@ function lastDays(stats: Stats) {
       ...row,
     };
   });
-}
-
-function clock(ms: number) {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 function when(iso: string) {

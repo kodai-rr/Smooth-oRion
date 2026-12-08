@@ -22,8 +22,8 @@ Open http://127.0.0.1:3001. `127.0.0.1` and `localhost` are different callback a
 
 ## What it does
 
-- Talk with xAI, OpenRouter, Groq, Gemini, OpenAI, or Anthropic. Keys are encrypted in the local database.
-- Draft a post, then publish it to X after you connect.
+- Choose a model in Account. Keys are encrypted in the local database.
+- Connect X in Account.
 - Follow the current Spotify track.
 - Open a sealed peer-to-peer room when you choose Connect. It stays off until then.
 - Use Sola Skimer for the live solar system, each world's trajectory, and the Earth's public signals.

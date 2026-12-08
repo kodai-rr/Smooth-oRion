@@ -8,7 +8,7 @@ import { LEGEND, LegendMark, SignalIcon, drawFa, iconFor, iconTurn, inkFor } fro
 const TILE = 256;
 const OSM = "https://tile.openstreetmap.org";
 
-export type MapMode = "map" | "satellite" | "scan" | "globe" | "street";
+export type MapMode = "map" | "scan" | "globe" | "street";
 
 const MIN_ZOOM = 2;
 const MAX_ZOOM = 18;
@@ -316,7 +316,7 @@ export default function EyeMap({
       const wrapped = ((x % count) + count) % count;
       tiles.push({
         key: `${tileZ}-${wrapped}-${y}-${x}`,
-        href: `/api/tile?kind=${atlas ? "street" : "satellite"}&z=${tileZ}&x=${wrapped}&y=${y}`,
+        href: `/api/tile?kind=street&z=${tileZ}&x=${wrapped}&y=${y}`,
         fallback: `${OSM}/${tileZ}/${wrapped}/${y}.png`,
         left: x * span - left,
         top: y * span - top,
@@ -566,7 +566,7 @@ export default function EyeMap({
       </div>
       {atlas ? <p className="map-credit">© Esri, HERE, OpenStreetMap</p> : null}
       {atlas ? null : <div className="eye-hud">
-        <span>{mode === "scan" ? "Earth scan" : mode === "street" ? "Street level" : "Satellite"} · {view.zoom.toFixed(1)} · {groundPixel(view.zoom)} · double-click zooms</span>
+        <span>{mode === "scan" ? "Earth scan" : mode === "street" ? "Street level" : "Map"} · {view.zoom.toFixed(1)} · {groundPixel(view.zoom)} · double-click zooms</span>
         <strong>{readout ? readout.decimal : "Move across the map"}</strong>
         <em>{readout ? readout.dms : "The crosshair is the locked coordinate"}</em>
         <small>Powered by Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community</small>

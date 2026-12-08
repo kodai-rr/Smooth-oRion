@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { BROADCASTS, type FeedKind } from "@/lib/broadcast";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { ChevronLeft, Maximize2, Minimize2, PanelRightClose, PanelRightOpen, Pause, PictureInPicture2, Play, Radio, Star, Tv, Volume2, VolumeX, X } from "lucide-react";
+import { BROADCASTS, isStationRef, stationById, type FeedKind } from "@/lib/broadcast";
+import { GIF_BYTES, GIF_EDGE, REACTION_GIFS, TEXT_LIMIT, gifEdge, reactionGif } from "@/lib/reaction";
 
 const KINDS: { id: FeedKind; label: string }[] = [
   { id: "tv", label: "TV" },
@@ -9,13 +11,317 @@ const KINDS: { id: FeedKind; label: string }[] = [
   { id: "camera", label: "Cameras" },
 ];
 
-export default function Broadcast() {
-  const [kind, setKind] = useState<FeedKind>("tv");
-  const [id, setId] = useState("nasa-tv");
+const WASH: Record<string, string> = {
+  "nasa-tv": "linear-gradient(145deg, #1a4d66 0%, #0b1c2c 58%, #12324a 100%)",
+  dw: "linear-gradient(145deg, #243056 0%, #0b1220 55%, #1a2744 100%)",
+  npr: "linear-gradient(145deg, #2a3a48 0%, #101820 58%, #1c2430 100%)",
+  soma: "linear-gradient(145deg, #1d4a3c 0%, #0c1a16 58%, #12332c 100%)",
+  fip: "linear-gradient(145deg, #3a2a4a 0%, #140e1c 55%, #2a2038 100%)",
+};
+
+type Guide = {
+  id: string;
+  kind: "tv" | "radio";
+  title: string;
+  detail: string;
+  stream: string;
+  credit: string;
+};
+
+type Card = { id: string; title: string; group: string; country: string; logo: string };
+type Section = { name: string; total: number; channels: Card[] };
+type Saved = Card & { kind: "tv" | "radio" };
+type Lane = "all" | "fav" | "recent";
+
+const FAV_KEY = "smooth-orion-favs";
+const RECENT_KEY = "smooth-orion-recent";
+
+const QUICK = ["🔥", "👏", "😂", "♥", "😮"];
+const EMOTES = ["😭", "😍", "🤣", "👍", "👎", "🎉", "💯", "🙏", "😎", "🤯", "😴", "😬", "🤝", "👀", "💪", "✨", "💀", "🥳", "😢", "😡", "🤔", "🙌", "💖", "⭐", "🚀", "🎵", "👋", "😅", "🫶", "🫡"];
+
+function LiveChat({
+  title,
+  draft,
+  onDraft,
+  chat,
+  log,
+}: {
+  title: string;
+  draft: string;
+  onDraft: (value: string) => void;
+  chat: {
+    lines: { id: string; name: string; text: string; self: boolean; at: number }[];
+    ready: boolean;
+    held: boolean;
+    gifs: Record<string, string>;
+  };
+  log: { current: HTMLDivElement | null };
+}) {
+  const ready = chat.ready && !chat.held;
+  const file = useRef<HTMLInputElement>(null);
+  const [tray, setTray] = useState<"emotes" | "gifs" | null>(null);
+  const [gifNote, setGifNote] = useState("");
+  const [gifLink, setGifLink] = useState("");
+  const [gifQuery, setGifQuery] = useState("");
+  const [openGifs, setOpenGifs] = useState<{ url: string; label: string; source: string }[]>([]);
+  useEffect(() => {
+    const node = log.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [chat.lines, log]);
+  useEffect(() => {
+    if (tray !== "gifs") return;
+    const query = gifQuery.trim() || "reaction";
+    const timer = window.setTimeout(() => {
+      void fetch(`/api/reactions?q=${encodeURIComponent(query)}`)
+        .then((response) => response.ok ? response.json() : { gifs: [] })
+        .then((body) => setOpenGifs(Array.isArray(body?.gifs) ? body.gifs : []))
+        .catch(() => setOpenGifs([]));
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [tray, gifQuery]);
+  function say(text: string) {
+    const visual = reactionGif(text);
+    const clean = visual ? `gif:${visual.src}` : text.replace(/\s+/g, " ").trim().slice(0, TEXT_LIMIT);
+    if (!clean || !ready) return;
+    window.dispatchEvent(new CustomEvent("orion-stream-say", { detail: { text: clean } }));
+    onDraft("");
+    setGifLink("");
+    setGifNote("");
+  }
+  return (
+    <section className="air-chat" aria-label="Stream chat">
+      <header>
+        <strong>Chat</strong>
+        <span>{chat.ready ? title : "This stream"}</span>
+      </header>
+      <div className="air-chat-log" ref={log}>
+        {chat.lines.length === 0 ? (
+          <p>{chat.held ? "Verify your name in Room before chatting." : chat.ready ? "Say something, or send a reaction." : "Connect to talk with people watching this station."}</p>
+        ) : (
+          chat.lines.map((line) => {
+            const visual = reactionGif(line.text);
+            const src = visual?.kind === "blob" ? chat.gifs[visual.src] : visual?.src;
+            return (
+              <article key={line.id} data-self={line.self ? "true" : "false"}>
+                {line.self ? null : <strong>{line.name}</strong>}
+                {visual && src ? <img className="air-gif" src={src} alt="GIF reaction" referrerPolicy="no-referrer" /> : <p>{visual ? "GIF" : line.text}</p>}
+              </article>
+            );
+          })
+        )}
+      </div>
+      <div className="air-react" role="group" aria-label="Quick reactions">
+        {QUICK.map((mark) => (
+          <button key={mark} type="button" disabled={!ready} onClick={() => say(mark)}>{mark}</button>
+        ))}
+        <button type="button" data-active={tray === "emotes"} disabled={!ready} onClick={() => setTray((current) => current === "emotes" ? null : "emotes")}>Emotes</button>
+        <button type="button" data-active={tray === "gifs"} disabled={!ready} onClick={() => setTray((current) => current === "gifs" ? null : "gifs")}>GIFs</button>
+      </div>
+      {tray === "emotes" ? (
+        <div className="air-emotes" role="group" aria-label="More emotes">
+          {EMOTES.map((mark) => (
+            <button key={mark} type="button" onClick={() => say(mark)}>{mark}</button>
+          ))}
+        </div>
+      ) : null}
+      {tray === "gifs" ? (
+        <div className="air-gif-tray">
+          <input
+            value={gifQuery}
+            placeholder="Search open GIFs"
+            aria-label="Search open GIFs"
+            onChange={(event) => setGifQuery(event.target.value.slice(0, 40))}
+          />
+          <div className="air-gif-grid" role="group" aria-label="Reaction GIFs">
+            {REACTION_GIFS.map((item) => (
+              <button key={item.id} type="button" aria-label={item.label} onClick={() => say(`gif:/reactions/${item.id}.gif`)}>
+                <img src={`/reactions/${item.id}.gif`} alt="" />
+              </button>
+            ))}
+            {openGifs.map((item) => (
+              <button key={item.url} type="button" title={`${item.label} · ${item.source}`} aria-label={item.label} onClick={() => say(`gif:${item.url}`)}>
+                <img src={item.url} alt="" referrerPolicy="no-referrer" />
+              </button>
+            ))}
+          </div>
+          <div className="air-gif-share">
+            <input
+              value={gifLink}
+              placeholder="Paste a GIF link"
+              aria-label="GIF link"
+              onChange={(event) => { setGifLink(event.target.value); setGifNote(""); }}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                const visual = reactionGif(`gif:${gifLink.trim()}`);
+                if (!visual || visual.kind === "blob") { setGifNote("Use a GIF link from Wikimedia, Tenor, Giphy, Imgur, or Gifer."); return; }
+                say(`gif:${visual.src}`);
+              }}
+            />
+            <button type="button" onClick={() => file.current?.click()}>Share GIF</button>
+            <input
+              ref={file}
+              type="file"
+              accept="image/gif,.gif"
+              hidden
+              onChange={(event) => {
+                const picked = event.target.files?.[0];
+                event.target.value = "";
+                if (!picked) return;
+                if (picked.size > GIF_BYTES) { setGifNote("GIFs need to be under 96KB."); return; }
+                void picked.arrayBuffer().then((buffer) => {
+                  const bytes = new Uint8Array(buffer);
+                  const head = String.fromCharCode(...bytes.subarray(0, 6));
+                  if (head !== "GIF87a" && head !== "GIF89a" || !gifEdge(bytes)) { setGifNote(`Use a GIF up to ${GIF_EDGE}px and 96KB.`); return; }
+                  window.dispatchEvent(new CustomEvent("orion-stream-gif", { detail: { bytes } }));
+                  setGifNote("");
+                });
+              }}
+            />
+          </div>
+          {gifNote ? <p>{gifNote}</p> : null}
+        </div>
+      ) : null}
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!chat.ready) {
+            window.dispatchEvent(new Event("orion-stream-connect"));
+            return;
+          }
+          say(draft);
+        }}
+      >
+        <input
+          value={draft}
+          maxLength={TEXT_LIMIT}
+          placeholder={chat.ready ? "Message" : "Connect to chat"}
+          aria-label="Stream message"
+          disabled={chat.ready && !ready}
+          onChange={(event) => onDraft(event.target.value.slice(0, TEXT_LIMIT))}
+        />
+        <button type="submit" disabled={chat.ready && (!ready || !draft.trim())}>{chat.ready ? "Send" : "Connect"}</button>
+      </form>
+    </section>
+  );
+}
+
+function StationIcon({ logo, kind }: { logo: string; kind: "tv" | "radio" }) {
+  const [failed, setFailed] = useState(false);
+  const Icon = kind === "radio" ? Radio : Tv;
+  if (!logo || failed) {
+    return (
+      <span className="air-mark" aria-hidden="true">
+        <Icon size={22} strokeWidth={1.75} />
+      </span>
+    );
+  }
+  return <img src={logo} alt="" onError={() => setFailed(true)} />;
+}
+
+function readSaved(key: string): Saved[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(key) || "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item) => item && typeof item.id === "string" && typeof item.title === "string");
+  } catch {
+    return [];
+  }
+}
+
+export default function Broadcast({
+  kinds = ["tv", "radio", "camera"],
+  liveId = "",
+  playToken = 0,
+  livePlay = null,
+  rooms = { public: false, private: false },
+  liveChat = { lines: [], ready: false, held: false, gifs: {} },
+  onTogether,
+  floating = false,
+  onFloat,
+  onAir,
+  onOpenStations,
+}: {
+  kinds?: FeedKind[];
+  liveId?: string;
+  playToken?: number;
+  livePlay?: { stream: string; title: string; kind: "tv" | "radio"; group: string } | null;
+  rooms?: { public: boolean; private: boolean };
+  liveChat?: {
+    lines: { id: string; name: string; text: string; self: boolean; at: number }[];
+    ready: boolean;
+    held: boolean;
+    gifs: Record<string, string>;
+  };
+  onTogether?: (id: string, where: "public" | "private") => void;
+  floating?: boolean;
+  onFloat?: (on: boolean) => void;
+  onAir?: (on: boolean) => void;
+  onOpenStations?: () => void;
+}) {
+  const available = KINDS.filter((item) => kinds.includes(item.id));
+  const [kind, setKind] = useState<FeedKind>(available[0]?.id ?? "tv");
+  const [id, setId] = useState(liveId || BROADCASTS.find((item) => item.kind === (available[0]?.id ?? "tv"))?.id || "dw");
   const [stamp, setStamp] = useState(0);
+  const [phase, setPhase] = useState<"idle" | "opening" | "live" | "paused" | "error">("idle");
+  const [behind, setBehind] = useState(false);
+  const [shared, setShared] = useState<"" | "public" | "private">("");
+  const [guide, setGuide] = useState<Guide | null>(null);
+  const [catalogSource, setCatalogSource] = useState<"free" | "org">("free");
+  const [query, setQuery] = useState("");
+  const [group, setGroup] = useState("");
+  const [sections, setSections] = useState<Section[]>([]);
+  const [groups, setGroups] = useState<string[]>([]);
+  const [groupTotal, setGroupTotal] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [catalogNote, setCatalogNote] = useState("");
+  const [lane, setLane] = useState<Lane>("all");
+  const [sidebar, setSidebar] = useState(true);
+  const [favs, setFavs] = useState<Saved[]>(() => readSaved(FAV_KEY));
+  const [recent, setRecent] = useState<Saved[]>(() => readSaved(RECENT_KEY));
+  const [before, setBefore] = useState<Saved | null>(null);
+  const [muted, setMuted] = useState(false);
+  const [full, setFull] = useState(false);
+  const [cursor, setCursor] = useState(0);
+  const [chatDraft, setChatDraft] = useState("");
+  const shell = useRef<HTMLDivElement>(null);
+  const chatLog = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
-  const feed = BROADCASTS.find((item) => item.id === id) ?? BROADCASTS[0];
-  const choices = BROADCASTS.filter((item) => item.kind === kind);
+  const audio = useRef<HTMLAudioElement>(null);
+  const hlsRef = useRef<{ destroy: () => void; startLoad: (startPosition?: number) => void; readonly liveSyncPosition: number | null } | null>(null);
+  const wantPlay = useRef(false);
+  const sharedTimer = useRef(0);
+  const feed = useMemo(() => {
+    if (guide) return { ...guide, still: undefined as string | undefined };
+    return BROADCASTS.find((item) => item.id === id) ?? BROADCASTS[0];
+  }, [guide, id]);
+  const choices = BROADCASTS.filter((item) => item.kind === kind && kinds.includes(item.kind));
+
+  const kindKey = kinds.join(",");
+  useEffect(() => {
+    if (!liveId) return;
+    const station = stationById(liveId);
+    if (station && kindKey.split(",").includes(station.kind)) {
+      setGuide(null);
+      setKind(station.kind);
+      setId(station.id);
+      wantPlay.current = playToken > 0;
+      return;
+    }
+    if (livePlay?.stream?.startsWith("https://") && (livePlay.kind === "tv" || livePlay.kind === "radio")) {
+      setGuide({
+        id: liveId,
+        kind: livePlay.kind,
+        title: livePlay.title || "Channel",
+        detail: livePlay.group || "Public stream",
+        stream: livePlay.stream,
+        credit: livePlay.group || "Public list",
+      });
+      setKind(livePlay.kind);
+      wantPlay.current = playToken > 0;
+    }
+  }, [liveId, playToken, kindKey, livePlay]);
 
   useEffect(() => {
     if (kind !== "camera") return;
@@ -23,65 +329,655 @@ export default function Broadcast() {
     return () => window.clearInterval(timer);
   }, [kind, id]);
 
+  useEffect(() => () => {
+    window.clearTimeout(sharedTimer.current);
+  }, []);
+
+  useEffect(() => {
+    setFavs(readSaved(FAV_KEY));
+    setRecent(readSaved(RECENT_KEY));
+  }, []);
+
+  useEffect(() => {
+    const onFull = () => setFull(document.fullscreenElement === shell.current);
+    document.addEventListener("fullscreenchange", onFull);
+    return () => document.removeEventListener("fullscreenchange", onFull);
+  }, []);
+
+  useEffect(() => {
+    if (!onTogether || (kind !== "tv" && kind !== "radio")) return;
+    const src = kind === "radio" ? "radio" : catalogSource;
+    let cancelled = false;
+    const handle = window.setTimeout(() => {
+      const params = new URLSearchParams({ source: src, q: query, group, offset: String(offset), limit: "48" });
+      fetch(`/api/stations?${params}`)
+        .then((response) => (response.ok ? response.json() : Promise.reject(new Error("list"))))
+        .then((body: { groups?: string[]; groupTotal?: number; sections?: Section[] }) => {
+          if (cancelled) return;
+          setGroups(Array.isArray(body.groups) ? body.groups : []);
+          setGroupTotal(Number(body.groupTotal) || 0);
+          const next = Array.isArray(body.sections) ? body.sections : [];
+          setSections((current) => {
+            if (offset === 0) return next;
+            if (group && current[0]?.name === group && next[0]) {
+              return [{ ...current[0], channels: [...current[0].channels, ...next[0].channels] }];
+            }
+            return [...current, ...next];
+          });
+          setCatalogNote("");
+        })
+        .catch(() => {
+          if (cancelled) return;
+          if (offset === 0) setSections([]);
+          setCatalogNote("The public list did not load.");
+        });
+    }, 160);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(handle);
+    };
+  }, [onTogether, kind, catalogSource, query, group, offset]);
+
+  useEffect(() => {
+    const node = feed.kind === "tv" ? video.current : feed.kind === "radio" ? audio.current : null;
+    if (!node) return;
+    const opening = () => {
+      if (!node.paused && node.readyState >= 3) return;
+      setPhase((current) => (current === "live" || current === "paused" || current === "error" ? current : "opening"));
+    };
+    const live = () => setPhase("live");
+    const paused = () => {
+      if (wantPlay.current) return;
+      setPhase((current) => (current === "error" ? current : "paused"));
+    };
+    const failed = () => setPhase("error");
+    const tick = () => {
+      if (!node.paused && node.readyState >= 3) setPhase((current) => (current === "opening" ? "live" : current));
+      const edge = liveEdge(node);
+      const next = edge != null && Number.isFinite(node.currentTime) && edge - node.currentTime > 3;
+      setBehind((current) => (current === next ? current : next));
+    };
+    node.addEventListener("waiting", opening);
+    node.addEventListener("playing", live);
+    node.addEventListener("pause", paused);
+    node.addEventListener("error", failed);
+    node.addEventListener("timeupdate", tick);
+    return () => {
+      node.removeEventListener("waiting", opening);
+      node.removeEventListener("playing", live);
+      node.removeEventListener("pause", paused);
+      node.removeEventListener("error", failed);
+      node.removeEventListener("timeupdate", tick);
+    };
+  }, [feed]);
+
   useEffect(() => {
     const node = video.current;
     if (!node || feed.kind !== "tv" || !feed.stream) return;
     const stream = feed.stream;
     let player: { destroy: () => void } | null = null;
     let cancelled = false;
+    hlsRef.current = null;
+    const start = () => {
+      if (!wantPlay.current) return;
+      setPhase("opening");
+      void node.play().catch(() => setPhase("error"));
+    };
     node.pause();
     if (node.canPlayType("application/vnd.apple.mpegurl")) {
       node.src = stream;
+      node.onloadedmetadata = start;
     } else {
       void import("hls.js").then(({ default: Hls }) => {
         if (cancelled || !node || !Hls.isSupported()) return;
         const next = new Hls({ enableWorker: true });
         next.loadSource(stream);
         next.attachMedia(node);
+        next.on(Hls.Events.MANIFEST_PARSED, start);
         player = next;
+        hlsRef.current = next;
       });
     }
     return () => {
       cancelled = true;
+      if (hlsRef.current === player) hlsRef.current = null;
       player?.destroy();
+      node.onloadedmetadata = null;
       node.removeAttribute("src");
       node.load();
     };
   }, [feed]);
 
+  useEffect(() => {
+    if (feed.kind !== "radio" || !wantPlay.current || !feed.stream) return;
+    const node = audio.current;
+    if (!node) return;
+    if (node.src !== feed.stream) node.src = feed.stream;
+    setPhase("opening");
+    void node.play().catch(() => setPhase("error"));
+  }, [feed]);
+
+  function openStation(nextId: string) {
+    const station = BROADCASTS.find((item) => item.id === nextId);
+    if (!station) return;
+    setGuide(null);
+    setKind(station.kind);
+    setId(station.id);
+    if (station.kind === "camera") {
+      wantPlay.current = false;
+      setPhase("idle");
+      return;
+    }
+    const node = station.kind === "radio" ? audio.current : video.current;
+    if (station.id === id && node) {
+      if (!node.paused) {
+        setPhase("live");
+        return;
+      }
+      setPhase("paused");
+      return;
+    }
+    wantPlay.current = true;
+    setPhase("opening");
+    setBehind(false);
+    if (station.kind === "radio" && station.stream && node && id === station.id) {
+      if (node.src !== station.stream) node.src = station.stream;
+      void node.play().catch(() => setPhase("error"));
+    }
+    if (station.kind === "tv" && node && id === station.id) {
+      void node.play().catch(() => setPhase("error"));
+    }
+  }
+
+  function mediaNode() {
+    if (feed.kind === "tv") return video.current;
+    if (feed.kind === "radio") return audio.current;
+    return null;
+  }
+
+  function liveEdge(node: HTMLMediaElement) {
+    const sync = hlsRef.current?.liveSyncPosition;
+    if (typeof sync === "number" && Number.isFinite(sync)) return sync;
+    try {
+      if (node.seekable.length > 0) {
+        const end = node.seekable.end(node.seekable.length - 1);
+        if (Number.isFinite(end)) return end;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function playFrom(where: "here" | "live") {
+    if (feed.kind !== "tv" && feed.kind !== "radio") return;
+    const node = mediaNode();
+    if (!node) {
+      openStation(feed.id);
+      return;
+    }
+    const already = !node.paused && node.readyState >= 2;
+    wantPlay.current = true;
+    if (!already) setPhase("opening");
+    if (where === "live") {
+      const edge = liveEdge(node);
+      const late = edge != null && Number.isFinite(node.currentTime) && edge - node.currentTime > 1;
+      if (late && edge != null) {
+        try {
+          node.currentTime = edge;
+        } catch {
+          hlsRef.current?.startLoad(-1);
+        }
+      }
+      if (hlsRef.current && (late || edge == null)) hlsRef.current.startLoad(-1);
+      else if (!hlsRef.current && !late && feed.stream) {
+        node.src = feed.stream;
+        node.load();
+      }
+      setBehind(false);
+      if (already) setPhase("live");
+    } else if (feed.kind === "radio" && feed.stream && node.src !== feed.stream) {
+      node.src = feed.stream;
+    }
+    void node.play().catch(() => setPhase("error"));
+  }
+
+  function togglePlayback() {
+    const node = mediaNode();
+    if (!node || node.paused) {
+      playFrom("here");
+      return;
+    }
+    wantPlay.current = false;
+    node.pause();
+  }
+
+  function moveStation(step: number) {
+    const index = choices.findIndex((item) => item.id === feed.id);
+    const next = choices[(index + step + choices.length) % choices.length];
+    if (next) openStation(next.id);
+  }
+
+  async function openCatalog(card: Card) {
+    if (card.id === feed.id) {
+      const node = mediaNode();
+      if (node && !node.paused) {
+        setPhase("live");
+        return;
+      }
+      if (node?.paused) {
+        setPhase("paused");
+        return;
+      }
+    }
+    setCatalogNote("");
+    setPhase("opening");
+    setBehind(false);
+    const response = await fetch(`/api/stations?id=${encodeURIComponent(card.id)}`);
+    const body = response.ok ? await response.json().catch(() => null) : null;
+    if (!body?.stream?.startsWith("https://")) {
+      setPhase("error");
+      setCatalogNote("That channel is not in the public list.");
+      return;
+    }
+    const nextKind = body.kind === "radio" ? "radio" : "tv";
+    setKind(nextKind);
+    setGuide({
+      id: body.id,
+      kind: nextKind,
+      title: body.title || card.title,
+      detail: card.group || "Public stream",
+      stream: body.stream,
+      credit: card.group || "Public list",
+    });
+    wantPlay.current = true;
+    setPhase("opening");
+  }
+
+  function asSaved(row: { id: string; title: string; group?: string; country?: string; logo?: string; kind?: "tv" | "radio" }): Saved {
+    return {
+      id: row.id,
+      title: row.title,
+      group: row.group || "",
+      country: row.country || "",
+      logo: row.logo || "",
+      kind: row.kind === "radio" ? "radio" : "tv",
+    };
+  }
+
+  function toggleFav(row: Saved, event?: { stopPropagation: () => void }) {
+    event?.stopPropagation();
+    setFavs((current) => {
+      const next = current.some((item) => item.id === row.id) ? current.filter((item) => item.id !== row.id) : [row, ...current];
+      window.localStorage.setItem(FAV_KEY, JSON.stringify(next));
+      return next;
+    });
+  }
+
+  function choose(row: Saved) {
+    if (row.id !== feed.id) {
+      setBefore(asSaved({ id: feed.id, title: feed.title, group: feed.credit, kind: feed.kind === "radio" ? "radio" : "tv" }));
+    }
+    setRecent((current) => {
+      const next = [row, ...current.filter((item) => item.id !== row.id)].slice(0, 12);
+      window.localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+      return next;
+    });
+    if (BROADCASTS.some((item) => item.id === row.id)) openStation(row.id);
+    else void openCatalog(row);
+  }
+
+  function goBack() {
+    if (!before) return;
+    const prior = before;
+    setBefore(asSaved({ id: feed.id, title: feed.title, group: feed.credit, kind: feed.kind === "radio" ? "radio" : "tv" }));
+    if (BROADCASTS.some((item) => item.id === prior.id)) openStation(prior.id);
+    else void openCatalog(prior);
+  }
+
+  function toggleMute() {
+    const node = feed.kind === "radio" ? audio.current : video.current;
+    if (!node) return;
+    node.muted = !node.muted;
+    setMuted(node.muted);
+  }
+
+  function toggleFull() {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void shell.current?.requestFullscreen();
+  }
+
+  function markShared(where: "public" | "private") {
+    onTogether?.(feed.id, where);
+    setShared(where);
+    window.clearTimeout(sharedTimer.current);
+    sharedTimer.current = window.setTimeout(() => setShared(""), 1600);
+  }
+
+  const phaseLabel = phase === "live" ? "Playing" : phase === "opening" ? "Opening" : phase === "paused" ? "Paused" : phase === "error" ? "This stream did not open" : "Ready";
+
+  const cinematic = Boolean(onTogether);
+  const onAirRef = useRef(onAir);
+  onAirRef.current = onAir;
+  useEffect(() => {
+    onAirRef.current?.(feed.kind === "tv" && (phase === "live" || phase === "paused" || phase === "opening"));
+  }, [feed.kind, phase]);
+  useEffect(() => {
+    if (!cinematic || !isStationRef(feed.id)) return;
+    window.dispatchEvent(new CustomEvent("orion-stream-watch", { detail: { id: feed.id } }));
+  }, [cinematic, feed.id]);
+  const canShare = cinematic && (feed.kind === "tv" || feed.kind === "radio");
+  const playing = phase === "live";
+  const shownCards = sections.flatMap((section) => section.channels);
+  const activeSection = group ? sections.find((section) => section.name === group) ?? null : null;
+
+  function onListKey(event: KeyboardEvent) {
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      event.preventDefault();
+      moveStation(1);
+    }
+    if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      event.preventDefault();
+      moveStation(-1);
+    }
+    if (event.key === " " || event.key === "Enter") {
+      event.preventDefault();
+      togglePlayback();
+    }
+  }
+
+  const list = (
+    <div className="air-list" role="listbox" aria-label="Stations" tabIndex={0} onKeyDownCapture={onListKey}>
+      {choices.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          role="option"
+          aria-selected={item.id === feed.id}
+          data-active={item.id === feed.id}
+          data-playing={item.id === feed.id && playing}
+          style={{ "--wash": WASH[item.id] ?? "linear-gradient(145deg, #1a3344, #071018)" } as CSSProperties}
+          onClick={() => openStation(item.id)}
+        >
+          <strong>{item.title}</strong>
+          <span>{item.id === feed.id && item.kind !== "camera" ? phaseLabel : item.detail}</span>
+        </button>
+      ))}
+    </div>
+  );
+
+  const player = (
+    <>
+      {feed.kind === "tv" ? <video ref={video} controls={!cinematic} playsInline /> : null}
+      {feed.kind === "radio" && feed.stream ? <audio ref={audio} controls src={feed.stream} preload="none" /> : null}
+      {feed.kind === "camera" && feed.still ? <img src={stamp ? `${feed.still}?t=${stamp}` : feed.still} alt={feed.title} /> : null}
+    </>
+  );
+
+  const share = canShare ? (
+    <div className="air-share" role="group" aria-label="Share to">
+      {rooms.public || rooms.private ? (
+        <>
+          <button type="button" disabled={!rooms.public} onClick={() => markShared("public")}>{shared === "public" ? "Shared" : "Public room"}</button>
+          <button type="button" disabled={!rooms.private} onClick={() => markShared("private")}>{shared === "private" ? "Shared" : "Private room"}</button>
+        </>
+      ) : (
+        <button type="button" onClick={() => onTogether?.(feed.id, "public")}>Connect in Room to share</button>
+      )}
+    </div>
+  ) : null;
+
+  if (!cinematic) {
+    return (
+      <div className="air">
+        <div className="air-kinds">
+          {available.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className="ghost"
+              data-active={kind === item.id}
+              onClick={() => {
+                const first = BROADCASTS.find((entry) => entry.kind === item.id);
+                if (first) openStation(first.id);
+                else setKind(item.id);
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        {list}
+        {player}
+        <p className="note">{feed.credit}</p>
+      </div>
+    );
+  }
+
+  const studioRows: Saved[] = choices.map((item) => asSaved({
+    id: item.id,
+    title: item.title,
+    group: item.detail,
+    kind: item.kind === "radio" ? "radio" : "tv",
+  }));
+  const catalogRows: Saved[] = shownCards.map((card) => asSaved({ ...card, kind: kind === "radio" ? "radio" : "tv" }));
+  const library = lane === "fav" ? favs : lane === "recent" ? recent : [];
+  const rows = lane === "all"
+    ? ((group || query) ? catalogRows : studioRows)
+    : library.filter((item) => !query || `${item.title} ${item.group} ${item.country}`.toLowerCase().includes(query.toLowerCase()));
+  const topicNames = ["News", "Sports", "Movies", "Entertainment"].filter((name) => groups.some((item) => item.toLowerCase() === name.toLowerCase()));
+
+  function onGuideKey(event: KeyboardEvent) {
+    if (!rows.length) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setCursor((current) => Math.min(rows.length - 1, current + 1));
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setCursor((current) => Math.max(0, current - 1));
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const row = rows[Math.min(cursor, rows.length - 1)];
+      if (row) choose(row);
+    }
+  }
+
   return (
-    <div className="air">
-      <div className="air-kinds">
-        {KINDS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="ghost"
-            data-active={kind === item.id}
-            onClick={() => {
-              setKind(item.id);
-              const first = BROADCASTS.find((entry) => entry.kind === item.id);
-              if (first) setId(first.id);
-            }}
+    <div className="air air-cinematic" data-sidebar={sidebar ? "open" : "closed"} ref={shell}>
+      <div className="air-feature">
+        <div className="air-stage-fit">
+          <article
+            className="air-screen"
+            style={{ "--wash": WASH[feed.id] ?? "linear-gradient(145deg, #1a3344, #071018)" } as CSSProperties}
           >
-            {item.label}
-          </button>
-        ))}
+            {feed.kind === "radio" ? (
+              <div className="air-bars" data-live={playing ? "true" : "false"} aria-hidden="true">
+                <i /><i /><i /><i /><i />
+              </div>
+            ) : null}
+            {player}
+            {feed.kind === "tv" || feed.kind === "radio" ? (
+              <span className="air-live-badge" data-phase={phase}>{phase === "live" ? "Live" : phase === "opening" ? "Opening" : phase === "error" ? "Unavailable" : phase === "paused" ? "Paused" : "Ready"}</span>
+            ) : null}
+            {floating && feed.kind === "tv" ? (
+              <div className="air-pip">
+                <strong>{feed.title}</strong>
+                <div>
+                  {phase === "paused" ? (
+                    <button type="button" onClick={() => playFrom("here")}>Resume</button>
+                  ) : (
+                    <button type="button" onClick={togglePlayback}>{playing ? "Pause" : "Play"}</button>
+                  )}
+                  <button type="button" onClick={() => onOpenStations?.()}>Stations</button>
+                  <button type="button" aria-label="Close picture in picture" onClick={() => { wantPlay.current = false; video.current?.pause(); onFloat?.(false); }}>
+                    <X size={14} strokeWidth={1.75} />
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </article>
+        </div>
+        <div className="air-dock">
+          <div className="air-dock-copy">
+            <p className="eyebrow">Now playing · {feed.credit}</p>
+            <h2>{feed.title}</h2>
+          </div>
+          <div className="air-hero-actions">
+            <button type="button" className="ghost icon" aria-label="Previous channel" disabled={!before} onClick={goBack}>
+              <ChevronLeft size={16} strokeWidth={1.75} />
+            </button>
+            {feed.kind === "tv" || feed.kind === "radio" ? (
+              phase === "paused" ? (
+                <>
+                  <button type="button" className="primary" onClick={() => playFrom("here")}>
+                    <Play size={16} strokeWidth={1.75} />
+                    Resume
+                  </button>
+                  <button type="button" className="ghost" onClick={() => playFrom("live")}>
+                    Live
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button type="button" className="primary" onClick={togglePlayback}>
+                    {playing ? <Pause size={16} strokeWidth={1.75} /> : <Play size={16} strokeWidth={1.75} />}
+                    {playing ? "Pause" : "Play"}
+                  </button>
+                  {behind ? (
+                    <button type="button" className="ghost" onClick={() => playFrom("live")}>Live</button>
+                  ) : null}
+                </>
+              )
+            ) : null}
+            <button type="button" className="ghost icon" aria-label={muted ? "Unmute" : "Mute"} aria-pressed={muted} onClick={toggleMute}>
+              {muted ? <VolumeX size={16} strokeWidth={1.75} /> : <Volume2 size={16} strokeWidth={1.75} />}
+            </button>
+            {feed.kind === "tv" && phase !== "idle" && phase !== "error" ? (
+              <button type="button" className="ghost icon" aria-label="Picture in picture" aria-pressed={floating} onClick={() => onFloat?.(!floating)}>
+                <PictureInPicture2 size={16} strokeWidth={1.75} />
+              </button>
+            ) : null}
+            <button type="button" className="ghost icon" aria-label={full ? "Leave fullscreen" : "Fullscreen"} onClick={toggleFull}>
+              {full ? <Minimize2 size={16} strokeWidth={1.75} /> : <Maximize2 size={16} strokeWidth={1.75} />}
+            </button>
+            <button type="button" className="ghost icon" aria-label={sidebar ? "Hide channels" : "Show channels"} aria-pressed={sidebar} onClick={() => setSidebar((open) => !open)}>
+              {sidebar ? <PanelRightClose size={16} strokeWidth={1.75} /> : <PanelRightOpen size={16} strokeWidth={1.75} />}
+            </button>
+            {share}
+            <span className="air-phase">{phaseLabel}</span>
+          </div>
+        </div>
+        {cinematic ? (
+          <LiveChat
+            title={feed.title}
+            draft={chatDraft}
+            onDraft={setChatDraft}
+            chat={liveChat}
+            log={chatLog}
+          />
+        ) : null}
       </div>
-      <div className="air-list">
-        {choices.map((item) => (
-          <button key={item.id} type="button" data-active={item.id === feed.id} onClick={() => setId(item.id)}>
-            <strong>{item.title}</strong>
-            <span>{item.detail}</span>
+      <aside className="air-side">
+        <div className="air-side-head">
+          <h3>Channels</h3>
+          <button type="button" className="ghost icon" aria-label="Hide channels" onClick={() => setSidebar(false)}>
+            <PanelRightClose size={16} strokeWidth={1.75} />
           </button>
-        ))}
-      </div>
-      {feed.kind === "tv" ? <video ref={video} controls playsInline /> : null}
-      {feed.kind === "radio" && feed.stream ? <audio key={feed.id} controls src={feed.stream} preload="none" /> : null}
-      {feed.kind === "camera" && feed.still ? (
-        <img src={stamp ? `${feed.still}?t=${stamp}` : feed.still} alt={feed.title} />
-      ) : null}
-      <p className="note">{feed.credit}</p>
+        </div>
+        <input
+          value={query}
+          placeholder="Search channels"
+          aria-label="Search channels"
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setOffset(0);
+            if (lane === "all") setGroup("");
+          }}
+        />
+        <div className="air-chips" role="tablist" aria-label="Channel categories">
+          <button type="button" role="tab" data-active={lane === "all" && !group} onClick={() => { setLane("all"); setGroup(""); setQuery(""); setOffset(0); }}>All</button>
+          <button type="button" role="tab" data-active={lane === "fav"} onClick={() => { setLane("fav"); setGroup(""); setOffset(0); }}>Favourites</button>
+          <button type="button" role="tab" data-active={lane === "recent"} onClick={() => { setLane("recent"); setGroup(""); setOffset(0); }}>Recent</button>
+          {topicNames.map((name) => (
+            <button key={name} type="button" role="tab" data-active={lane === "all" && group === name} onClick={() => { setLane("all"); setGroup(name); setQuery(""); setOffset(0); }}>{name}</button>
+          ))}
+        </div>
+        <div className="air-guide-tools">
+          {available.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className="ghost"
+              data-active={kind === item.id}
+              onClick={() => {
+                setLane("all");
+                setGroup("");
+                setQuery("");
+                setOffset(0);
+                const first = BROADCASTS.find((entry) => entry.kind === item.id);
+                if (first) openStation(first.id);
+                else setKind(item.id);
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+          {kind === "tv" ? (
+            <>
+              <button type="button" className="ghost" data-active={catalogSource === "free"} onClick={() => { setCatalogSource("free"); setLane("all"); setGroup(""); setOffset(0); }}>Free-TV</button>
+              <button type="button" className="ghost" data-active={catalogSource === "org"} onClick={() => { setCatalogSource("org"); setLane("all"); setGroup(""); setOffset(0); }}>iptv-org</button>
+            </>
+          ) : null}
+        </div>
+        {lane === "all" ? (
+          <div className="air-chips" role="tablist" aria-label={kind === "radio" ? "Categories" : "Countries"}>
+            {groups.map((name) => (
+              <button key={name} type="button" role="tab" data-active={group === name} onClick={() => { setLane("all"); setGroup(name); setQuery(""); setOffset(0); }}>{name}</button>
+            ))}
+          </div>
+        ) : null}
+        {catalogNote ? <p className="note">{catalogNote}</p> : null}
+        <div className="air-lineup-list" role="listbox" aria-label="Channels" tabIndex={0} onKeyDown={onGuideKey}>
+          {rows.map((row, index) => (
+            <div
+              key={row.id}
+              className="air-channel"
+              role="option"
+              aria-selected={index === cursor}
+              data-active={index === cursor}
+              data-playing={row.id === feed.id}
+              onMouseEnter={() => setCursor(index)}
+            >
+              <button type="button" className="air-channel-main" onClick={() => choose(row)}>
+                <StationIcon logo={row.logo} kind={row.kind} />
+                <span>
+                  <strong>{row.title}</strong>
+                  <span>{row.id === feed.id ? phaseLabel : row.group || row.country || "Live"}</span>
+                </span>
+              </button>
+              <span className="air-row-meta">
+                {row.id === feed.id ? <i className="air-live" data-phase={phase} /> : null}
+                <button
+                  type="button"
+                  aria-label={favs.some((item) => item.id === row.id) ? "Remove favourite" : "Add favourite"}
+                  aria-pressed={favs.some((item) => item.id === row.id)}
+                  onClick={(event) => toggleFav(row, event)}
+                >
+                  <Star size={15} strokeWidth={1.75} fill={favs.some((item) => item.id === row.id) ? "currentColor" : "none"} />
+                </button>
+              </span>
+            </div>
+          ))}
+        </div>
+        {lane === "all" && activeSection && activeSection.channels.length < activeSection.total ? (
+          <button type="button" className="ghost" onClick={() => setOffset(activeSection.channels.length)}>Show more</button>
+        ) : null}
+        {lane === "all" && query && !group && sections.length < groupTotal ? (
+          <button type="button" className="ghost" onClick={() => setOffset(sections.length)}>More results</button>
+        ) : null}
+      </aside>
     </div>
   );
 }

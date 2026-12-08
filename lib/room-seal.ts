@@ -1,3 +1,4 @@
+import { isStationRef } from "./broadcast";
 import { isKeptName, normalizeName } from "./name-chain";
 
 const encoder = new TextEncoder();
@@ -13,7 +14,7 @@ export type RoomNote = {
   name: string;
   text: string;
   at: number;
-  kind: "chat" | "activity" | "invite" | "hello" | "roster" | "close";
+  kind: "chat" | "activity" | "invite" | "hello" | "roster" | "close" | "station";
   on?: boolean;
   room?: string;
   pass?: string;
@@ -72,13 +73,14 @@ export async function openNote(data: unknown, key: CryptoKey): Promise<RoomNote 
     const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64ToBytes(record.iv) }, key, b64ToBytes(record.ct));
     const parsed = JSON.parse(decoder.decode(plain)) as Partial<RoomNote>;
     const kind =
-      parsed.kind === "activity" || parsed.kind === "chat" || parsed.kind === "invite" || parsed.kind === "hello" || parsed.kind === "roster" || parsed.kind === "close"
+      parsed.kind === "activity" || parsed.kind === "chat" || parsed.kind === "invite" || parsed.kind === "hello" || parsed.kind === "roster" || parsed.kind === "close" || parsed.kind === "station"
         ? parsed.kind
         : null;
     if (!kind) return null;
     const raw = typeof parsed.text === "string" ? parsed.text.trim() : "";
     const text = kind === "roster" ? raw.slice(0, 2000) : raw.replace(/\s+/g, " ").slice(0, 500);
     if (kind === "chat" && !text) return null;
+    if (kind === "station" && !isStationRef(text)) return null;
     if (kind === "close" && text !== "end") return null;
     const name = typeof parsed.name === "string" && isKeptName(normalizeName(parsed.name)) ? normalizeName(parsed.name) : "smon";
     const at = typeof parsed.at === "number" && Number.isFinite(parsed.at) ? parsed.at : Date.now();

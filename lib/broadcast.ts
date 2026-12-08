@@ -12,20 +12,20 @@ export type Broadcast = {
 
 export const BROADCASTS: Broadcast[] = [
   {
-    id: "nasa-tv",
-    kind: "tv",
-    title: "NASA TV",
-    detail: "Public mission coverage",
-    stream: "https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8",
-    credit: "NASA",
-  },
-  {
     id: "dw",
     kind: "tv",
     title: "DW",
     detail: "Public international television",
     stream: "https://dwamdstream102.akamaized.net/hls/live/2015525/dwstream102/index.m3u8",
     credit: "Deutsche Welle",
+  },
+  {
+    id: "nasa-tv",
+    kind: "tv",
+    title: "NASA TV",
+    detail: "Public mission coverage",
+    stream: "https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8",
+    credit: "NASA",
   },
   {
     id: "npr",
@@ -76,3 +76,13 @@ export const BROADCASTS: Broadcast[] = [
     credit: "USGS Hawaiian Volcano Observatory",
   },
 ];
+
+export const LIVE_STATIONS = BROADCASTS.filter((item) => item.kind === "tv" || item.kind === "radio");
+
+export function stationById(id: string) {
+  return LIVE_STATIONS.find((item) => item.id === id) ?? null;
+}
+
+export function isStationRef(value: string) {
+  return Boolean(stationById(value)) || /^(free|org|radio):[A-Za-z0-9][A-Za-z0-9._@+-]{0,80}$/.test(value);
+}

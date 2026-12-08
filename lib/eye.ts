@@ -46,8 +46,11 @@ const SAT_GROUPS = [
   { id: "stations", cap: 40 },
   { id: "gps-ops", cap: 40 },
   { id: "visual", cap: 80 },
+  { id: "science", cap: 40 },
   { id: "starlink", cap: 120 },
 ] as const;
+
+const TELESCOPE = /HUBBLE|\bHST\b|CHANDRA|XMM|IXPE|\bTESS\b|FERMI|SWIFT|NUSTAR|INTEGRAL|SPEKTR/i;
 
 export function eyeBox(id: string | null) {
   return EYE_BOXES.find((box) => box.id === id) ?? EYE_BOXES[0];
@@ -178,7 +181,10 @@ function placeSatellites(text: string, cap: number, group: string) {
   const now = new Date();
   const placed: Marker[] = [];
   const steps = group === "starlink" ? 12 : group === "visual" ? 20 : 32;
-  for (const record of sample(tleRecords(text), cap)) {
+  const records = tleRecords(text);
+  const scopes = records.filter((record) => TELESCOPE.test(record.name));
+  const rest = records.filter((record) => !TELESCOPE.test(record.name));
+  for (const record of [...scopes, ...sample(rest, cap)]) {
     try {
       const satrec = twoline2satrec(record.one, record.two);
       if (!satrec.no) continue;
@@ -201,7 +207,7 @@ function placeSatellites(text: string, cap: number, group: string) {
         id: `sat:${group}:${record.two.slice(2, 7).trim()}`,
         layer: "satellite",
         title: record.name,
-        detail: `${group} · ${Math.round(periodMin)} min orbit`,
+        detail: `${TELESCOPE.test(record.name) ? "Telescope" : group} · ${Math.round(periodMin)} min orbit`,
         lat,
         lon,
         orbit,
@@ -213,6 +219,27 @@ function placeSatellites(text: string, cap: number, group: string) {
     }
   }
   return placed;
+}
+
+export function telescopeFixes(text: string) {
+  const now = new Date();
+  const angle = gstime(now);
+  return tleRecords(text).flatMap((record) => {
+    if (!TELESCOPE.test(record.name)) return [];
+    try {
+      const satrec = twoline2satrec(record.one, record.two);
+      const propagated = propagate(satrec, now);
+      if (!propagated || typeof propagated.position === "boolean" || !propagated.position) return [];
+      const geo = eciToGeodetic(propagated.position, angle);
+      const lat = degreesLat(geo.latitude);
+      const lon = degreesLong(geo.longitude);
+      const altKm = geo.height;
+      if (![lat, lon, altKm].every(Number.isFinite)) return [];
+      return [{ name: record.name, lat, lon, altKm: Math.round(altKm) }];
+    } catch {
+      return [];
+    }
+  });
 }
 
 export function satelliteFix(marker: Marker, now = Date.now()) {

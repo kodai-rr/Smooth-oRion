@@ -4,7 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Globe, Orbit, PanelLeft } from "lucide-react";
 import { EYE_BOXES, EYE_LAYERS, type EyePicture, type Marker, type SignalLayer } from "@/lib/eye";
 import { SEA_LANES, laneMarkers } from "@/lib/lanes";
-import { DOSSIER, WORLDS, solarReading, type WorldId } from "@/lib/solar";
+import { cometLoop, cometPlace, span as orbitSpan } from "@/lib/kepler";
+import { helioPoint, DOSSIER, WORLDS, solarReading, type WorldId } from "@/lib/solar";
+import type { SkyFeed } from "@/lib/sky";
 import Broadcast from "./broadcast";
 import EyeMap, { formatFix, type MapMode } from "./eye-map";
 import PlanetGlobe from "./planet-globe";
@@ -26,7 +28,6 @@ const ALL_LAYERS: SignalLayer[] = [...EYE_LAYERS, "lane"];
 
 const MODES: { id: MapMode; label: string }[] = [
   { id: "map", label: "Map" },
-  { id: "satellite", label: "Satellite" },
   { id: "street", label: "Street" },
 ];
 
@@ -57,6 +58,7 @@ export default function Eye({
   const [seeking, setSeeking] = useState(false);
   const [aim, setAim] = useState<{ lat: number; lon: number; zoom?: number } | null>(null);
   const [sheet, setSheet] = useState<"track" | "live" | "facts">("track");
+  const [sky, setSky] = useState<SkyFeed | null>(null);
   const [wait, setWait] = useState(0);
   const region = EYE_BOXES.find((item) => item.id === box) ?? EYE_BOXES[0];
   const [camera, setCamera] = useState({ lat: (region.lamin + region.lamax) / 2, lon: (region.lomin + region.lomax) / 2 });
@@ -144,6 +146,40 @@ export default function Eye({
   const focusText = focus ? formatFix(focus.lat, focus.lon) : null;
   const skyDate = useMemo(() => new Date(tick + when * 86_400_000), [tick, when]);
   const reading = useMemo(() => solarReading(world, skyDate), [world, skyDate]);
+  const cometMarks = useMemo(() => {
+    return (sky?.comets ?? []).flatMap((orbit) => {
+      const place = cometPlace(orbit, skyDate);
+      if (!place) return [];
+      const earth = helioPoint("Earth", skyDate);
+      const earthAu = Math.hypot(place.x - earth.x, place.y - earth.y, place.z - earth.z);
+      return [{
+        name: orbit.name,
+        x: place.x,
+        y: place.y,
+        sunAu: orbitSpan(place),
+        earthAu,
+        orbit: cometLoop(orbit).map((point) => ({ x: point.x, y: point.y })),
+      }];
+    });
+  }, [sky, skyDate]);
+  useEffect(() => {
+    if (scope !== "system") return;
+    let cancelled = false;
+    const pull = () => {
+      void fetch("/api/sky", { cache: "no-store" })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((body: SkyFeed | null) => {
+          if (!cancelled && body) setSky(body);
+        })
+        .catch(() => undefined);
+    };
+    pull();
+    const timer = window.setInterval(pull, 10 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [scope]);
   const span = Math.max(30, Math.round(reading.periodDays || 365));
 
   function toggle(layer: SignalLayer) {
@@ -183,6 +219,7 @@ export default function Eye({
             trails={trails}
             labels={nameLabels}
             trueScale={trueScale}
+            comets={cometMarks}
             onSelect={(id) => {
               setWorld(id);
               setWhen(0);
@@ -193,7 +230,7 @@ export default function Eye({
           <PlanetGlobe
             world={world}
             date={skyDate}
-            onImagery={world === "Earth" ? () => { setScope("ground"); setMode("satellite"); } : undefined}
+            onImagery={world === "Earth" ? () => { setScope("ground"); setMode("map"); } : undefined}
             onStreet={world === "Earth" ? () => { setScope("ground"); setMode("street"); } : undefined}
           />
           )
@@ -309,6 +346,7 @@ export default function Eye({
                     <div><dt>Light time</dt><dd>{reading.id === "Earth" ? "0" : `${reading.lightMinutes.toFixed(1)} min`}</dd></div>
                     <div><dt>Orbit</dt><dd>{reading.periodDays ? `${reading.periodDays.toFixed(1)} d` : "Reference"}</dd></div>
                   </dl>
+                  <SkyWatch sky={sky} comets={cometMarks} satellites={frame?.counts.satellite ?? 0} />
                 </>
               ) : focus && focusText ? (
                 <>
@@ -383,7 +421,7 @@ export default function Eye({
                       </div>
                     ) : world === "Earth" ? (
                       <div className="tracker-pills">
-                        <button type="button" className="ghost" onClick={() => { setScope("ground"); setMode("satellite"); }}>Imagery</button>
+                        <button type="button" className="ghost" onClick={() => { setScope("ground"); setMode("map"); }}>Map</button>
                         <button type="button" className="ghost" onClick={() => { setScope("ground"); setMode("street"); }}>Street level</button>
                       </div>
                     ) : null}
@@ -405,7 +443,8 @@ export default function Eye({
                     <div><dt>Surface</dt><dd>{DOSSIER[world].surface}</dd></div>
                     <div><dt>Ecliptic longitude</dt><dd>{reading.id === "Sun" ? "Held at the center" : `${reading.longitude.toFixed(2)}°`}</dd></div>
                   </dl>
-                  <p className="note">{reading.at.toUTCString()}</p>
+                  <p className="note">{reading.at.toUTCString()}. Planet positions are from Astronomy Engine.</p>
+                  <SkyWatch sky={sky} comets={cometMarks} satellites={frame?.counts.satellite ?? 0} />
                 </>
               ) : (
                 <>
@@ -438,5 +477,54 @@ export default function Eye({
         </button>
       </div>
     </section>
+  );
+}
+
+function SkyWatch({
+  sky,
+  comets,
+  satellites,
+}: {
+  sky: SkyFeed | null;
+  comets: { name: string; sunAu: number; earthAu: number }[];
+  satellites: number;
+}) {
+  const near = comets.filter((comet) => comet.earthAu < 1.5);
+  return (
+    <div className="sky-watch">
+      <h2>Alerts</h2>
+      <section>
+        <h3>Comets</h3>
+        {sky?.approaches.length ? sky.approaches.map((pass) => (
+          <p key={`${pass.name}-${pass.when}`} className="note">{pass.name} passes {pass.distAu.toFixed(3)} AU from Earth on {pass.when}. JPL close-approach data.</p>
+        )) : null}
+        {near.map((comet) => (
+          <p key={comet.name} className="note">{comet.name} is {comet.earthAu.toFixed(2)} AU from Earth and {comet.sunAu.toFixed(2)} AU from the Sun.</p>
+        ))}
+        {comets.length ? (
+          <ul>
+            {comets.map((comet) => (
+              <li key={comet.name}><strong>{comet.name}</strong><span>{comet.sunAu.toFixed(2)} AU from the Sun</span></li>
+            ))}
+          </ul>
+        ) : <p className="note">Comet positions have not arrived.</p>}
+      </section>
+      <section>
+        <h3>Telescopes</h3>
+        {sky?.telescopes.length ? (
+          <ul>
+            {sky.telescopes.map((scope) => (
+              <li key={scope.name}><strong>{scope.name}</strong><span>{scope.altKm.toLocaleString()} km · {scope.lat.toFixed(1)}°, {scope.lon.toFixed(1)}°</span></li>
+            ))}
+          </ul>
+        ) : <p className="note">Telescope elements have not arrived.</p>}
+      </section>
+      <section>
+        <h3>Satellites</h3>
+        <p className="note">{satellites ? `${satellites} satellites are in the ground feed from CelesTrak.` : "Satellite elements have not arrived."}</p>
+      </section>
+      {sky?.note ? <p className="note">{sky.note}</p> : null}
+      <p className="note">Comet paths are a two-body step from JPL elements. Planet paths are Astronomy Engine.</p>
+    </div>
   );
 }

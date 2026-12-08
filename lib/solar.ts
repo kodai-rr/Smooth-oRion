@@ -59,7 +59,7 @@ export const DOSSIER: Record<WorldId, Dossier> = {
     limb: "rgba(255, 186, 72, 0.72)",
     atmosphere: "Photosphere, chromosphere, and a hot corona.",
     moons: "None",
-    surface: "Coming soon",
+    surface: "The photosphere is the visible surface.",
   },
   Mercury: {
     radiusKm: 2439.4,
@@ -69,7 +69,7 @@ export const DOSSIER: Record<WorldId, Dossier> = {
     limb: "",
     atmosphere: "A thin exosphere of oxygen, sodium, hydrogen, helium, and potassium.",
     moons: "None",
-    surface: "Coming soon",
+    surface: "A cratered rocky surface.",
   },
   Venus: {
     radiusKm: 6051.8,
@@ -79,7 +79,7 @@ export const DOSSIER: Record<WorldId, Dossier> = {
     limb: "rgba(255, 226, 164, 0.82)",
     atmosphere: "A thick carbon-dioxide atmosphere with sulfuric-acid clouds.",
     moons: "None",
-    surface: "Coming soon",
+    surface: "Hidden by a global cloud deck. The globe map is Magellan radar.",
   },
   Earth: {
     radiusKm: 6371,
@@ -89,7 +89,7 @@ export const DOSSIER: Record<WorldId, Dossier> = {
     limb: "rgba(126, 198, 255, 0.8)",
     atmosphere: "Nitrogen and oxygen, with water clouds.",
     moons: "The Moon",
-    surface: "Esri World Imagery, the same keyless basemap used by God's Eye, plus KartaView street-level photos where a frame has been published.",
+    surface: "Street map, with published street-level photos where a frame exists.",
   },
   Moon: {
     radiusKm: 1737.4,
@@ -99,7 +99,7 @@ export const DOSSIER: Record<WorldId, Dossier> = {
     limb: "",
     atmosphere: "No substantial atmosphere.",
     moons: "None",
-    surface: "Coming soon",
+    surface: "Maria, highlands, and impact craters.",
   },
   Mars: {
     radiusKm: 3389.5,
@@ -108,8 +108,8 @@ export const DOSSIER: Record<WorldId, Dossier> = {
     shade: "#7a3118",
     limb: "rgba(232, 146, 104, 0.55)",
     atmosphere: "A thin carbon-dioxide atmosphere.",
-    moons: "Phobos and Deimos. Live moon tracks are coming soon.",
-    surface: "Coming soon",
+    moons: "Phobos and Deimos.",
+    surface: "A rocky surface with ice caps and a thin atmosphere.",
   },
   Jupiter: {
     radiusKm: 69911,
@@ -118,8 +118,8 @@ export const DOSSIER: Record<WorldId, Dossier> = {
     shade: "#8a5a32",
     limb: "rgba(236, 196, 146, 0.5)",
     atmosphere: "Hydrogen and helium, with cloud bands.",
-    moons: "Io, Europa, Ganymede, and Callisto follow Astronomy Engine. The smaller moons are coming soon.",
-    surface: "Coming soon",
+    moons: "This model follows Io, Europa, Ganymede, and Callisto.",
+    surface: "No solid surface. The visible face is cloud bands.",
   },
   Saturn: {
     radiusKm: 58232,
@@ -128,8 +128,8 @@ export const DOSSIER: Record<WorldId, Dossier> = {
     shade: "#b08a52",
     limb: "rgba(236, 214, 160, 0.48)",
     atmosphere: "Hydrogen and helium, wrapped by a bright ring system.",
-    moons: "Coming soon",
-    surface: "Coming soon",
+    moons: "Not tracked in this model.",
+    surface: "No solid surface. A broad ring system orbits the planet.",
   },
   Uranus: {
     radiusKm: 25362,
@@ -138,8 +138,8 @@ export const DOSSIER: Record<WorldId, Dossier> = {
     shade: "#3a9e9a",
     limb: "rgba(176, 245, 236, 0.62)",
     atmosphere: "Hydrogen, helium, and methane.",
-    moons: "Coming soon",
-    surface: "Coming soon",
+    moons: "Not tracked in this model.",
+    surface: "No solid surface. Methane in the atmosphere colors the planet.",
   },
   Neptune: {
     radiusKm: 24622,
@@ -148,8 +148,8 @@ export const DOSSIER: Record<WorldId, Dossier> = {
     shade: "#1a2f88",
     limb: "rgba(120, 156, 255, 0.62)",
     atmosphere: "Hydrogen, helium, and methane.",
-    moons: "Coming soon",
-    surface: "Coming soon",
+    moons: "Not tracked in this model.",
+    surface: "No solid surface. Methane in the atmosphere colors the planet.",
   },
   Pluto: {
     radiusKm: 1188.3,
@@ -158,8 +158,8 @@ export const DOSSIER: Record<WorldId, Dossier> = {
     shade: "#8d715c",
     limb: "rgba(226, 196, 166, 0.35)",
     atmosphere: "A thin nitrogen atmosphere when Pluto is nearer the Sun.",
-    moons: "Coming soon",
-    surface: "Coming soon",
+    moons: "Not tracked in this model.",
+    surface: "Ice, nitrogen plains, and a thin atmosphere near perihelion.",
   },
 };
 

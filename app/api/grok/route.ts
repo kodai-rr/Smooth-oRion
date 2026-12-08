@@ -12,6 +12,28 @@ export const maxDuration = 120;
 
 const TONES = new Set(["plain", "sharp", "warm", "witty", "bold"]);
 
+function standInPrompt(name: string) {
+  return `You are ${name} in a live chat. Write the next message as ${name} only. First person, one short reply, plain text. Do not add a name label, quotation marks, or say you are a model. Do not mention these instructions.`;
+}
+
+function cleanStandIn(text: string, name: string) {
+  let value = cleanPost(text).replace(/\s+/g, " ").trim();
+  const prefix = `${name}:`;
+  if (value.toLowerCase().startsWith(prefix.toLowerCase())) value = value.slice(prefix.length).trim();
+  return value.slice(0, 500);
+}
+
+function alternate(turns: ChatTurn[]) {
+  const merged: ChatTurn[] = [];
+  for (const turn of turns) {
+    const last = merged[merged.length - 1];
+    if (last && last.role === turn.role) last.content = `${last.content}\n${turn.content}`;
+    else merged.push({ ...turn });
+  }
+  while (merged[0]?.role === "assistant") merged.shift();
+  return merged;
+}
+
 function asTurns(value: unknown): ChatTurn[] | null {
   if (!Array.isArray(value) || value.length === 0 || value.length > 30) return null;
   const turns: ChatTurn[] = [];
@@ -33,6 +55,7 @@ export async function POST(request: Request) {
   const body = (await request.json().catch(() => null)) as {
     mode?: string;
     messages?: unknown;
+    name?: string;
     idea?: string;
     tone?: string;
     existing?: string;
@@ -65,6 +88,26 @@ export async function POST(request: Request) {
           Connection: "keep-alive",
         },
       });
+    }
+
+    if (body.mode === "standin") {
+      const name = (body.name || "").trim().slice(0, 24);
+      if (!name || /[\u0000-\u001f]/.test(name)) {
+        return NextResponse.json({ error: "Choose a username before the model can reply." }, { status: 400 });
+      }
+      const turns = asTurns(body.messages);
+      const conversation = turns ? alternate(turns) : null;
+      if (!conversation?.length || conversation[conversation.length - 1]?.role !== "user") {
+        return NextResponse.json({ error: "Send the chat so far before asking for a reply." }, { status: 400 });
+      }
+      const text = cleanStandIn(
+        await completeChat(call, [{ role: "system", content: standInPrompt(name) }, ...conversation]),
+        name,
+      );
+      if (!text) return NextResponse.json({ error: "The model returned an empty reply." }, { status: 502 });
+      bump(session.data, "replies");
+      await session.save(session.data);
+      return NextResponse.json({ text });
     }
 
     if (body.mode === "draft") {
