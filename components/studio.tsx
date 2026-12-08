@@ -691,7 +691,7 @@ export default function Studio() {
           <div className="banner">
             <RefreshCw size={18} strokeWidth={1.75} />
             <span>
-              {updateInfo.latest.name || updateInfo.latest.tag} is on GitHub. You are on {updateInfo.current}.
+              {updateInfo.latest.name || updateInfo.latest.tag.slice(0, 7)} is merged on Smooth Orion. You are on {updateInfo.current}.
             </span>
             <button className="primary" type="button" disabled={applying} onClick={() => void applyStudioUpdate()}>
               {applying ? "Applying" : "Apply update"}
@@ -853,9 +853,9 @@ export default function Studio() {
                 <RefreshCw size={22} strokeWidth={1.75} />
                 Updates
               </h2>
-              <p>Current version {version}.</p>
+              <p>Current version {version}. A merged pull request on kodai-rr/Smooth-oRion updates this app.</p>
               {updateInfo?.error ? <p>{updateInfo.error}</p> : null}
-              {updateInfo?.updateAvailable && updateInfo.latest ? <p>{updateInfo.latest.tag} is newer. {updateInfo.latest.notes}</p> : null}
+              {updateInfo?.updateAvailable && updateInfo.latest ? <p>{updateInfo.latest.name} is merged into main. {updateInfo.latest.notes}</p> : null}
               <div className="row">
                 <button className="secondary" type="button" aria-label="Check for updates" data-fresh={fresh ? "true" : "false"} disabled={checking} onClick={() => void checkForUpdates()}>
                   {checkLabel}
@@ -863,7 +863,7 @@ export default function Studio() {
               </div>
               {updateInfo?.latest?.url ? (
                 <a href={updateInfo.latest.url} target="_blank" rel="noreferrer">
-                  View the release
+                  {updateInfo.latest.url.includes("/pull/") ? "View the pull request" : "View the commit"}
                   <ExternalLink size={14} strokeWidth={1.75} />
                 </a>
               ) : null}

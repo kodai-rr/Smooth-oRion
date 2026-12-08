@@ -1,4 +1,5 @@
 node_modules
+orion-revision.json
 .next
 data
 *.sqlite
