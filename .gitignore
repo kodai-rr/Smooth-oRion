@@ -11,3 +11,6 @@ data
 tsconfig.tsbuildinfo
 dist-installers
 desktop/bundle
+android/.gradle/
+android/build/
+android/app/build/

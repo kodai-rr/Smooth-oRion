@@ -46,3 +46,45 @@ jobs:
               --title "$title" \
               --notes "$notes"
           fi
+
+  android:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch the app
+        uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Set up Android
+        uses: android-actions/setup-android@v3
+      - name: Install the Android SDK
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Build the Android release
+        working-directory: android
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          core="${version%%-*}"
+          major="${core%%.*}"
+          rest="${core#*.}"
+          minor="${rest%%.*}"
+          patch="${rest#*.}"
+          code=$((major * 10000 + minor * 100 + patch))
+          gradle assembleRelease -PversionName="$version" -PversionCode="$code"
+          mv app/build/outputs/apk/release/app-release.apk "../Smooth-Orion-android-${version}.apk"
+      - name: Attach the APK to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release upload "$GITHUB_REF_NAME" "Smooth-Orion-android-${version}.apk" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber

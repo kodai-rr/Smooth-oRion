@@ -40,6 +40,8 @@ npm run package:desktop
 
 That writes a Mac disk image and zip under `dist-installers/`. On Windows, run the same command there for a Windows zip. Secrets stay in the app's own data folder and are not copied into the installer.
 
+Each GitHub release also includes `Smooth-Orion-android-<version>.apk`. The phone app opens a studio that is already running, at the address you save. The studio's database stays on that computer.
+
 ## Updates
 
 Branch from `main`. Keep secrets, `data/`, and `.env.local` out of commits. `.env.example` lists the variable names with empty values.

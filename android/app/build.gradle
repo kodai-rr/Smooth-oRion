@@ -1,0 +1,50 @@
+plugins {
+    id "com.android.application"
+}
+
+def keystoreProperties = new Properties()
+keystoreProperties.load(new FileInputStream(rootProject.file("keystore.properties")))
+
+android {
+    namespace "studio.smoothorion.app"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "studio.smoothorion.app"
+        minSdk 24
+        targetSdk 35
+        versionCode project.hasProperty("versionCode") ? project.versionCode.toInteger() : 10000
+        versionName project.hasProperty("versionName") ? project.versionName : "1.0.0"
+    }
+
+    signingConfigs {
+        release {
+            storeFile rootProject.file(keystoreProperties.getProperty("storeFile"))
+            storePassword keystoreProperties.getProperty("storePassword")
+            keyAlias keystoreProperties.getProperty("keyAlias")
+            keyPassword keystoreProperties.getProperty("keyPassword")
+            storeType keystoreProperties.getProperty("storeType")
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+    }
+}
+
+dependencies {
+    implementation "androidx.appcompat:appcompat:1.7.0"
+    implementation "androidx.activity:activity:1.9.3"
+}
