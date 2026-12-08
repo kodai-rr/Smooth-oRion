@@ -134,9 +134,9 @@ export default function Studio() {
   const [checking, setChecking] = useState(false);
   const [autoOn, setAutoOn] = useState(false);
   const [fresh, setFresh] = useState(false);
-  const [updating, setUpdating] = useState(false);
+  const [installPhase, setInstallPhase] = useState<"idle" | "installing" | "done" | "failed">("idle");
   const [updateProgress, setUpdateProgress] = useState(0);
-  const [updateLogs, setUpdateLogs] = useState<string[]>([]);
+  const [updateLogs, setUpdateLogs] = useState<{ id: number; text: string; tone: "info" | "good" | "bad"; at: number }[]>([]);
   const [eyeOpen, setEyeOpen] = useState(false);
   const [aside, setAside] = useState(false);
   const [planet, setPlanet] = useState(false);
@@ -163,7 +163,9 @@ export default function Studio() {
   const knownProvider = useRef<string | null>(null);
   const checkSeq = useRef(0);
   const freshTimer = useRef(0);
+  const logSeq = useRef(0);
   const updateLogRef = useRef<HTMLOListElement>(null);
+  const INSTALL_KEY = "smooth-orion-install";
   const version = updateInfo?.current || pkg.version;
 
   useEffect(() => {
@@ -181,6 +183,12 @@ export default function Studio() {
     if (params.get("spotify") === "1") setNotice({ tone: "good", text: "Spotify is with you. The studio will follow the song." });
     if (params.toString()) window.history.replaceState({}, "", "/");
 
+    const interrupted = window.sessionStorage.getItem("smooth-orion-install");
+    if (interrupted) {
+      window.sessionStorage.removeItem("smooth-orion-install");
+      setInstallPhase("failed");
+      setUpdateLogs((current) => [...current, { id: Date.now(), text: `Install of ${interrupted} stopped when the app reloaded. Check the version, then try again if it is still old.`, tone: "bad", at: Date.now() }]);
+    }
     setPolicy(window.localStorage.getItem("smooth-orion-policy") === "2026-12" ? "yes" : "no");
     setSmon(keptHandle() ?? "");
     void loadStatus();
@@ -429,6 +437,11 @@ export default function Studio() {
     }
   }
 
+  function pushLog(text: string, tone: "info" | "good" | "bad" = "info") {
+    const id = ++logSeq.current;
+    setUpdateLogs((current) => [...current, { id, text, tone, at: Date.now() }]);
+  }
+
   function showUpToDate() {
     setFresh(true);
     window.clearTimeout(freshTimer.current);
@@ -445,9 +458,9 @@ export default function Studio() {
       const body = (await response.json()) as NonNullable<typeof updateInfo>;
       if (seq !== checkSeq.current) return;
       setUpdateInfo(body);
-      if (body.error) setUpdateLogs((current) => [...current, body.error as string]);
-      else if (body.updateAvailable && body.latest) setUpdateLogs((current) => [...current, `${body.latest?.tag} is a newer release.`]);
-      else setUpdateLogs((current) => [...current, `Up to date on ${body.current}.`]);
+      if (body.error) pushLog(body.error, "bad");
+      else if (body.updateAvailable && body.latest) pushLog(`${body.latest.tag} is a newer release.`);
+      else pushLog(`Up to date on ${body.current}.`, "good");
       if (!body.error && !body.updateAvailable) showUpToDate();
     } catch {
       if (seq !== checkSeq.current) return;
@@ -457,7 +470,7 @@ export default function Studio() {
         latest: null,
         error: "Could not reach GitHub",
       }));
-      setUpdateLogs((current) => [...current, "Could not reach GitHub"]);
+      pushLog("Could not reach GitHub", "bad");
     } finally {
       if (seq === checkSeq.current) setChecking(false);
     }
@@ -467,18 +480,23 @@ export default function Studio() {
     const release = updateInfo?.latest;
     if (!release || applying) return;
     setApplying(true);
-    setUpdating(true);
+    setInstallPhase("installing");
     setView("updates");
-    setUpdateProgress(0);
-    setUpdateLogs((current) => [...current, `Applying ${release.tag}`]);
+    setUpdateProgress(4);
+    pushLog(`Installing ${release.tag}`);
+    window.sessionStorage.setItem(INSTALL_KEY, release.tag);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 90_000);
+    let finished = false;
     try {
       const response = await fetch("/api/update", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tag: release.tag }),
+        signal: controller.signal,
       });
       const reader = response.body?.getReader();
-      if (!reader) throw new Error("The update did not apply.");
+      if (!response.ok || !reader) throw new Error(`The update did not apply (${response.status}).`);
       const decoder = new TextDecoder();
       let pending = "";
       while (true) {
@@ -489,14 +507,31 @@ export default function Studio() {
         pending = lines.pop() ?? "";
         for (const line of lines) {
           if (!line.trim()) continue;
-          const event = JSON.parse(line) as { progress?: number; log?: string };
+          const event = JSON.parse(line) as { progress?: number; log?: string; error?: boolean; done?: boolean };
           if (typeof event.progress === "number") setUpdateProgress(Math.max(0, Math.min(100, event.progress)));
-          if (event.log) setUpdateLogs((current) => [...current, event.log as string]);
+          if (event.log) pushLog(event.log, event.error ? "bad" : event.done ? "good" : "info");
+          if (event.error) {
+            finished = true;
+            setInstallPhase("failed");
+          }
+          if (event.done) {
+            finished = true;
+            setInstallPhase("done");
+            setUpdateInfo((current) => current ? { ...current, current: release.tag, updateAvailable: false, latest: null } : current);
+          }
         }
       }
-    } catch {
-      setUpdateLogs((current) => [...current, "The update did not apply."]);
+      if (!finished) {
+        setInstallPhase("failed");
+        pushLog("The install stopped before it finished.", "bad");
+      }
+    } catch (error) {
+      setInstallPhase("failed");
+      const aborted = error instanceof Error && error.name === "AbortError";
+      pushLog(aborted ? "The install took too long and was stopped." : "The update did not apply.", "bad");
     } finally {
+      window.clearTimeout(timer);
+      window.sessionStorage.removeItem(INSTALL_KEY);
       setApplying(false);
     }
   }
@@ -576,15 +611,21 @@ export default function Studio() {
     updateLogRef.current?.scrollTo({ top: updateLogRef.current.scrollHeight });
   }, [updateLogs]);
 
-  const updateStatusText = checking
-    ? "Checking releases"
-    : updateInfo?.error
-      ? updateInfo.error
-      : updateInfo?.updateAvailable && updateInfo.latest
-        ? `${updateInfo.latest.tag} is ready to install`
-        : updateInfo
-          ? "Up to date"
-          : "Not checked yet";
+  const updateStatusText = installPhase === "installing"
+    ? "Installing"
+    : installPhase === "failed"
+      ? "Install failed"
+      : installPhase === "done"
+        ? "Installed"
+        : checking
+          ? "Checking releases"
+          : updateInfo?.error
+            ? updateInfo.error
+            : updateInfo?.updateAvailable && updateInfo.latest
+              ? `${updateInfo.latest.tag} is ready to install`
+              : updateInfo
+                ? "Up to date"
+                : "Not checked yet";
 
   function releaseWhen(iso?: string) {
     if (!iso) return "";
@@ -702,7 +743,7 @@ export default function Studio() {
               {updateInfo.latest.name || updateInfo.latest.tag} is a new release. You are on {updateInfo.current}.
             </span>
             <button className="primary" type="button" disabled={applying} onClick={() => void applyStudioUpdate()}>
-              {applying ? "Applying" : "Apply update"}
+              {applying ? "Installing" : "Apply update"}
             </button>
             <button className="banner-x" type="button" aria-label="Close update alert" onClick={() => setUpdateClosed(updateInfo.latest?.tag || updateInfo.latest?.name || "update")}>
               <X size={16} strokeWidth={1.75} />
@@ -849,20 +890,21 @@ export default function Studio() {
 
         {view === "updates" ? (
           <section className="update-screen" aria-label="Updates">
-            <article className="card">
+            <article className="card update-status" data-phase={installPhase}>
               <h2>
-                <RefreshCw size={22} strokeWidth={1.75} className={checking ? "spin" : ""} />
+                <RefreshCw size={22} strokeWidth={1.75} className={checking || installPhase === "installing" ? "spin" : ""} />
                 {updateStatusText}
               </h2>
               <p>Installed {version}. Releases come from kodai-rr/Smooth-oRion.</p>
+              {updateLogs.length ? <p className="update-now" data-tone={updateLogs[updateLogs.length - 1].tone}>{updateLogs[updateLogs.length - 1].text}</p> : null}
               {updateInfo?.updateAvailable && updateInfo.latest ? <p>{updateInfo.latest.name}. {updateInfo.latest.notes}</p> : null}
               <div className="row">
-                <button className="secondary" type="button" aria-label="Check for updates" data-fresh={fresh ? "true" : "false"} disabled={checking} onClick={() => void checkForUpdates()}>
+                <button className="secondary" type="button" aria-label="Check for updates" data-fresh={fresh ? "true" : "false"} disabled={checking || applying} onClick={() => void checkForUpdates()}>
                   {checkLabel}
                 </button>
                 {updateInfo?.updateAvailable && updateInfo.latest ? (
                   <button className="primary" type="button" disabled={applying} onClick={() => void applyStudioUpdate()}>
-                    {applying ? "Applying" : `Install ${updateInfo.latest.tag}`}
+                    {applying ? "Installing" : installPhase === "failed" ? `Try ${updateInfo.latest.tag} again` : `Install ${updateInfo.latest.tag}`}
                   </button>
                 ) : null}
               </div>
@@ -872,9 +914,12 @@ export default function Studio() {
                   <ExternalLink size={14} strokeWidth={1.75} />
                 </a>
               ) : null}
-              {updating || updateProgress > 0 ? (
-                <div className="update-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={updateProgress}>
-                  <span style={{ width: `${updateProgress}%` }} />
+              {installPhase === "installing" || updateProgress > 0 ? (
+                <div className="update-meter">
+                  <div className="update-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={updateProgress}>
+                    <span style={{ width: `${updateProgress}%` }} />
+                  </div>
+                  <strong>{updateProgress}%</strong>
                 </div>
               ) : null}
             </article>
@@ -894,9 +939,13 @@ export default function Studio() {
             <article className="card">
               <h2>Log</h2>
               <ol className="update-log" ref={updateLogRef}>
-                {updateLogs.length ? updateLogs.map((line, index) => (
-                  <li key={`${index}-${line}`}>{line}</li>
-                )) : <li>No update activity yet.</li>}
+                {updateLogs.length ? updateLogs.map((line) => (
+                  <li key={line.id} data-tone={line.tone}>
+                    <time dateTime={new Date(line.at).toISOString()}>{new Date(line.at).toLocaleTimeString("en-SG", { timeZone: "Asia/Singapore", hour: "2-digit", minute: "2-digit", second: "2-digit" })}</time>
+                    {" "}
+                    {line.text}
+                  </li>
+                )) : <li data-tone="info">No update activity yet.</li>}
               </ol>
             </article>
           </section>

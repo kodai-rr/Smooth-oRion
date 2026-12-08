@@ -40,7 +40,7 @@ const DEFAULT_TV_KEY = "smooth-orion-default-tv";
 
 function blockedDefault(id: string, title: string) {
   const name = title.trim().toLowerCase();
-  return id === "dw" || id === "nasa-tv" || name === "dw" || name === "nasa" || name === "nasa tv";
+  return id === "nasa-tv" || name === "nasa" || name === "nasa tv";
 }
 
 function readDefaultTv(): Saved | null {
@@ -288,7 +288,7 @@ export default function Broadcast({
 }) {
   const available = KINDS.filter((item) => kinds.includes(item.id));
   const [kind, setKind] = useState<FeedKind>(available[0]?.id ?? "tv");
-  const [id, setId] = useState(liveId || "");
+  const [id, setId] = useState(liveId || "dw");
   const [defaultTv, setDefaultTv] = useState<Saved | null>(null);
   const [stamp, setStamp] = useState(0);
   const [phase, setPhase] = useState<"idle" | "opening" | "live" | "paused" | "error">("idle");
@@ -727,20 +727,8 @@ export default function Broadcast({
     };
     void (async () => {
       const saved = readDefaultTv();
-      if (saved && await plays(saved.id)) {
-        if (!cancelled) openQuietRef.current(saved);
-        return;
-      }
-      const response = await fetch("/api/stations?source=free&limit=24");
-      const body = response.ok ? await response.json().catch(() => null) : null;
-      const cards = ((body?.sections || []) as Section[]).flatMap((section) => section.channels).filter((item) => item?.id && !blockedDefault(item.id, item.title || ""));
-      for (const card of cards.slice(0, 8)) {
-        if (cancelled) return;
-        if (await plays(card.id)) {
-          openQuietRef.current(card);
-          return;
-        }
-      }
+      if (!saved || saved.id === "dw") return;
+      if (await plays(saved.id) && !cancelled) openQuietRef.current(saved);
     })().catch(() => undefined);
     return () => { cancelled = true; };
   }, [liveId]);

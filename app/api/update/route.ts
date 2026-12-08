@@ -24,11 +24,13 @@ export async function POST(request: Request) {
         controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
       };
       try {
+        send({ progress: 2, log: tag ? `Starting ${tag}` : "No release was selected." });
+        if (!tag) throw new Error("No release was selected.");
         const result = await applyRelease(tag, send);
         send({ progress: 100, log: `Update ${result.tag} is in place. Restart Smooth Orion to run it.`, done: true });
       } catch (error) {
         const message = error instanceof Error ? error.message : "The update did not apply.";
-        send({ progress: 8, log: message, error: true });
+        send({ progress: 100, log: message, error: true });
       } finally {
         controller.close();
       }
