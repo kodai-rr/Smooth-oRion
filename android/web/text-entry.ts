@@ -99,6 +99,18 @@ export function installTextEntry(doc: Document = document) {
 }
 
 let rawKeyboard = 0;
+let closedHeight = 0;
+
+export function visibleAppHeight(base: number, visible: number, raw: number) {
+  const already = Math.max(0, base - visible);
+  const inset = Math.min(Math.max(0, raw), Math.round(base * 0.62));
+  const extra = Math.max(0, inset - already);
+  let height = Math.round(visible - extra);
+  const floor = Math.round(base * 0.42);
+  if (height < floor) height = Math.min(visible, Math.max(floor, base - inset));
+  if (height > base) height = base;
+  return Math.max(1, height);
+}
 
 function reveal(doc: Document) {
   const target = doc.activeElement;
@@ -129,15 +141,16 @@ function reveal(doc: Document) {
 
 export function fitKeyboard(doc: Document = document) {
   const view = window.visualViewport;
-  const visible = view ? view.height : window.innerHeight;
-  const covered = Math.max(0, window.innerHeight - visible);
-  const extra = Math.max(0, rawKeyboard - covered);
-  const height = Math.max(1, Math.round(visible - extra));
-  const open = rawKeyboard > 80 || covered > 80;
+  const layout = window.innerHeight;
+  const visible = view ? Math.round(view.height) : layout;
+  const open = rawKeyboard > 80 || (closedHeight > 0 && closedHeight - visible > 80);
+  if (!open) closedHeight = Math.max(layout, visible);
+  const height = visibleAppHeight(closedHeight || layout, visible, rawKeyboard);
   const root = doc.documentElement;
   root.style.setProperty("--app-h", `${height}px`);
-  root.style.setProperty("--vv-top", `${Math.round(view ? view.offsetTop : 0)}px`);
+  root.style.setProperty("--vv-top", "0px");
   root.dataset.kb = open ? "open" : "closed";
+  if (open && window.scrollY !== 0) window.scrollTo(0, 0);
   if (open) reveal(doc);
 }
 

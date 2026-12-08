@@ -3700,14 +3700,23 @@ html[data-wide="on"] .air-exit-wide {
   color: #fff;
 }
 
+html[data-kb="open"],
+html[data-kb="open"] body {
+  height: var(--app-h, 100dvh);
+  overflow: hidden;
+}
 html[data-kb="open"] .app.shell-android {
-  position: fixed;
-  top: var(--vv-top, 0px);
-  left: 0;
-  right: 0;
-  width: 100%;
+  position: relative;
+  top: 0;
   height: var(--app-h, 100dvh);
   max-height: var(--app-h, 100dvh);
+}
+html[data-kb="open"] .app.shell-android .talk.room,
+html[data-kb="open"] .app.shell-android .chat-main {
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  grid-template-rows: minmax(0, 1fr);
 }
 html[data-kb="open"] .app.shell-android .rail { display: none; }
 html[data-kb="open"] .app.shell-android .chat-compose {
