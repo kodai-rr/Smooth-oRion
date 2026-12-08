@@ -159,9 +159,15 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
           aria-label="Permanent username"
           placeholder="Name or emoji"
           onChange={(event) => {
-            setDraft(event.target.value);
-            setPulse(true);
+            const field = event.target;
+            const next = field.value;
+            const caret = field.selectionStart ?? next.length;
+            setDraft(next);
             setFault("");
+            requestAnimationFrame(() => {
+              if (document.activeElement !== field) return;
+              if ((field.selectionStart ?? 0) === 0 && caret > 0) field.setSelectionRange(caret, caret);
+            });
           }}
         />
         <div className="identity-emoji-row" role="group" aria-label="Emoji">
@@ -198,7 +204,7 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
               value={recoveryDraft}
               aria-label="Name recovery key"
               placeholder="orionname1…"
-              onChange={(event) => setRecoveryDraft(event.target.value.trim())}
+              onChange={(event) => setRecoveryDraft(event.target.value)}
             />
             <button className="secondary" type="button" disabled={!recoveryDraft.trim()} onClick={restore}>Restore</button>
           </>

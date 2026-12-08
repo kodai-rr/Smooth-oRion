@@ -988,6 +988,7 @@ export default function Broadcast({
             {feed.kind === "tv" || feed.kind === "radio" ? (
               <span className="air-live-badge" data-phase={phase}>{phase === "live" ? "Live" : phase === "opening" ? "Opening" : phase === "error" ? "Unavailable" : phase === "paused" ? "Paused" : "Ready"}</span>
             ) : null}
+            <button type="button" className="air-exit-wide" onPointerDown={(event) => event.stopPropagation()} onClick={toggleFull}>Exit full screen</button>
             {floating && feed.kind === "tv" ? (
               <div className="air-pip">
                 <strong>{feed.title}</strong>

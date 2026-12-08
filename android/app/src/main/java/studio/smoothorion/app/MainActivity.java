@@ -63,6 +63,7 @@ public class MainActivity extends AppCompatActivity {
     private int safeRight;
     private int safeBottom;
     private int safeLeft;
+    private int keyboard;
     private File pendingInstall;
     private boolean wideRequested;
     private volatile boolean studioPage;
@@ -152,7 +153,8 @@ public class MainActivity extends AppCompatActivity {
             safeLeft = Math.max(bars.left, tap.left);
             safeRight = Math.max(bars.right, tap.right);
             int bottom = Math.max(bars.bottom, tap.bottom);
-            safeBottom = ime.bottom > bottom ? ime.bottom : bottom;
+            safeBottom = bottom;
+            keyboard = ime.bottom;
             applySafeArea();
             return WindowInsetsCompat.CONSUMED;
         });
@@ -577,11 +579,14 @@ public class MainActivity extends AppCompatActivity {
 
     private void applySafeArea() {
         if (web == null) return;
+        String typing = keyboard > 0 ? "open" : "closed";
         web.evaluateJavascript(
             "document.documentElement.style.setProperty('--safe-top','" + safeTop + "px');"
                 + "document.documentElement.style.setProperty('--safe-right','" + safeRight + "px');"
                 + "document.documentElement.style.setProperty('--safe-bottom','" + safeBottom + "px');"
-                + "document.documentElement.style.setProperty('--safe-left','" + safeLeft + "px');",
+                + "document.documentElement.style.setProperty('--safe-left','" + safeLeft + "px');"
+                + "document.documentElement.style.setProperty('--ime','" + keyboard + "px');"
+                + "document.documentElement.dataset.kb='" + typing + "';",
             null
         );
     }
