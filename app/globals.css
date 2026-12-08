@@ -3128,12 +3128,110 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .app.shell-android .tracker-side { max-height: 34dvh; }
 
 @media (min-width: 720px) {
-  .app.shell-android .stations .air-cinematic {
+  .app.shell-android .stations[data-float="off"] .air-cinematic,
+  .app.shell-android .stations[data-float="dock"] .air-cinematic {
     display: grid;
     grid-template-columns: minmax(0, 1.4fr) minmax(240px, 0.8fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
-  .app.shell-android .stations .air-feature { grid-column: 1; grid-row: 1 / span 2; }
-  .app.shell-android .stations .air-side { grid-column: 2; grid-row: 1 / span 2; }
-  .app.shell-android .stations .air-screen { max-height: none; }
+  .app.shell-android .stations[data-float="off"] .air-feature,
+  .app.shell-android .stations[data-float="dock"] .air-feature { grid-column: 1; grid-row: 1 / span 2; }
+  .app.shell-android .stations[data-float="off"] .air-side,
+  .app.shell-android .stations[data-float="dock"] .air-side { grid-column: 2; grid-row: 1 / span 2; }
+  .app.shell-android .stations[data-float="off"] .air-screen,
+  .app.shell-android .stations[data-float="dock"] .air-screen { max-height: none; }
+}
+
+.app.shell-android .stage-actions { display: none; }
+.app.shell-android .stage-bar { padding-bottom: 8px; }
+
+.app.shell-android .stations[data-float="away"] {
+  position: fixed;
+  left: auto;
+  top: auto;
+  right: 12px;
+  bottom: calc(76px + max(48px, var(--safe-bottom, 0px)));
+  z-index: 24;
+  width: min(168px, 44vw);
+  height: auto;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  background: transparent;
+  pointer-events: none;
+}
+.app.shell-android .stations[data-float="away"] .air-cinematic,
+.app.shell-android .stations[data-float="away"] .air-feature,
+.app.shell-android .stations[data-float="away"] .air-stage-fit {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  gap: 0;
+  background: transparent;
+}
+.app.shell-android .stations[data-float="away"] .air-dock,
+.app.shell-android .stations[data-float="away"] .air-side,
+.app.shell-android .stations[data-float="away"] .air-chat,
+.app.shell-android .stations[data-float="away"] .air-hero-actions,
+.app.shell-android .stations[data-float="away"] .note { display: none; }
+.app.shell-android .stations[data-float="away"] .air-screen {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: auto;
+  max-height: none;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+}
+.app.shell-android .stations[data-float="off"] .air-screen,
+.app.shell-android .stations[data-float="dock"] .air-screen {
+  background: #000;
+  border: 0;
+}
+.app.shell-android .stations .air-chips { scrollbar-width: none; }
+.app.shell-android .stations .air-side-head h3 { font-size: 1rem; }
+
+.app.shell-android .eye-stage.tracker > .eye-map,
+.app.shell-android .eye-stage.tracker > .ge {
+  background: #0c1c28;
+  border-radius: 18px;
+  min-height: 240px;
+}
+.app.shell-android .tracker-search input,
+.app.shell-android .tracker-list,
+.app.shell-android .tracker-sheet,
+.app.shell-android .track-card,
+.app.shell-android .tracker-toggle,
+.app.shell-android .tracker-screen .eye-zoom,
+.app.shell-android .tracker-screen .eye-zoom button {
+  background: #122433;
+  color: #e7f4fb;
+  border-color: rgba(150, 210, 230, 0.16);
+  box-shadow: none;
+}
+.app.shell-android .tracker-search input { border-radius: 16px; }
+.app.shell-android .track-card strong,
+.app.shell-android .tracker-sheet h2 { color: #e7f4fb; }
+.app.shell-android .tracker-kicker,
+.app.shell-android .track-card small,
+.app.shell-android .track-card em,
+.app.shell-android .tracker-sheet p,
+.app.shell-android .tracker-sheet .note { color: #93a8b8; }
+.app.shell-android .tracker-top .segment,
+.app.shell-android .tracker-sheet .segment { background: #0c1c28; border-color: transparent; }
+.app.shell-android .tracker-sheet .segment button,
+.app.shell-android .tracker-top .segment button { color: #93a8b8; }
+.app.shell-android .tracker-sheet .segment button[data-active="true"],
+.app.shell-android .tracker-top .segment button[data-active="true"] {
+  background: rgba(92, 225, 255, 0.16);
+  color: #5ce1ff;
+}
+.app.shell-android .talk.eye {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
 }
