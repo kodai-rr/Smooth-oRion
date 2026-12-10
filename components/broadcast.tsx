@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { ChevronLeft, Maximize2, MessageSquare, Minimize2, PanelRightClose, PanelRightOpen, Pause, PictureInPicture2, Pin, Play, Radio, RectangleHorizontal, Star, Tv, Volume2, VolumeX, X } from "lucide-react";
+import { ChevronLeft, Clock, Heart, Maximize2, MessageSquare, Minimize2, PanelRightClose, PanelRightOpen, Pause, PictureInPicture2, Pin, Play, Radio, RectangleHorizontal, Star, Tv, Volume2, VolumeX, X } from "lucide-react";
 import { BROADCASTS, isStationRef, stationById, type FeedKind } from "@/lib/broadcast";
 import { GIF_BYTES, GIF_EDGE, REACTION_GIFS, TEXT_LIMIT, gifEdge, reactionGif } from "@/lib/reaction";
 
@@ -992,7 +992,7 @@ export default function Broadcast({
             {floating ? null : (
               <div className="air-overlay" onPointerDown={(event) => event.stopPropagation()}>
                 {feed.kind === "tv" || feed.kind === "radio" ? (
-                  <button type="button" className="air-overlay-btn" aria-label={phase === "paused" ? "Resume" : playing ? "Pause" : "Play"} onClick={() => (phase === "paused" ? playFrom("here") : togglePlayback())}>
+                  <button type="button" className="air-overlay-btn air-overlay-play" aria-label={phase === "paused" ? "Resume" : playing ? "Pause" : "Play"} onClick={() => (phase === "paused" ? playFrom("here") : togglePlayback())}>
                     {playing ? <Pause size={18} strokeWidth={1.75} /> : <Play size={18} strokeWidth={1.75} />}
                   </button>
                 ) : null}
@@ -1119,6 +1119,37 @@ export default function Broadcast({
       </div>
       <aside className="air-side">
         <div className="air-side-tools">
+        <div className="air-library">
+          <button type="button" data-active={lane === "recent"} onClick={() => { setLane("recent"); setGroup(""); setOffset(0); }}>
+            <Clock size={18} strokeWidth={1.75} />
+            <strong>Recent</strong>
+            <em>{recent.length}</em>
+          </button>
+          <button type="button" data-active={lane === "fav"} onClick={() => { setLane("fav"); setGroup(""); setOffset(0); }}>
+            <Heart size={18} strokeWidth={1.75} />
+            <strong>Favourites</strong>
+            <em>{favs.length}</em>
+          </button>
+          {available.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              data-active={lane === "all" && kind === item.id && !group}
+              onClick={() => {
+                setLane("all");
+                setGroup("");
+                setQuery("");
+                setOffset(0);
+                const first = BROADCASTS.find((entry) => entry.kind === item.id);
+                if (first) openStation(first.id);
+                else setKind(item.id);
+              }}
+            >
+              {item.id === "radio" ? <Radio size={18} strokeWidth={1.75} /> : <Tv size={18} strokeWidth={1.75} />}
+              <strong>{item.label}</strong>
+            </button>
+          ))}
+        </div>
         <div className="air-side-head">
           <h3>Channels</h3>
           {defaultTv ? <span>Default · {defaultTv.title}</span> : null}
@@ -1137,9 +1168,9 @@ export default function Broadcast({
           }}
         />
         <div className="air-chips" role="tablist" aria-label="Channel categories">
-          <button type="button" role="tab" data-active={lane === "all" && !group} onClick={() => { setLane("all"); setGroup(""); setQuery(""); setOffset(0); }}>All</button>
-          <button type="button" role="tab" data-active={lane === "fav"} onClick={() => { setLane("fav"); setGroup(""); setOffset(0); }}>Favourites</button>
-          <button type="button" role="tab" data-active={lane === "recent"} onClick={() => { setLane("recent"); setGroup(""); setOffset(0); }}>Recent</button>
+          <button type="button" className="air-lane-skip" role="tab" data-active={lane === "all" && !group} onClick={() => { setLane("all"); setGroup(""); setQuery(""); setOffset(0); }}>All</button>
+          <button type="button" className="air-lane-skip" role="tab" data-active={lane === "fav"} onClick={() => { setLane("fav"); setGroup(""); setOffset(0); }}>Favourites</button>
+          <button type="button" className="air-lane-skip" role="tab" data-active={lane === "recent"} onClick={() => { setLane("recent"); setGroup(""); setOffset(0); }}>Recent</button>
           {topicNames.map((name) => (
             <button key={name} type="button" role="tab" data-active={lane === "all" && group === name} onClick={() => { setLane("all"); setGroup(name); setQuery(""); setOffset(0); }}>{name}</button>
           ))}
