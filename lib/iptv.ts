@@ -11,12 +11,13 @@ export type CatalogChannel = {
 
 const SOURCES: Record<CatalogSource, string> = {
   free: "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
-  org: "https://iptv-org.github.io/iptv/index.m3u",
-  radio: "https://iptv-org.github.io/iptv/index.m3u",
+  org: "https://iptv-org.github.io/iptv/index.country.m3u",
+  radio: "https://iptv-org.github.io/iptv/index.country.m3u",
 };
 
 const ID = /^(free|org|radio):[A-Za-z0-9][A-Za-z0-9._@+-]{0,80}$/;
 const TTL = 15 * 60 * 1000;
+const RADIO_API = "https://de1.api.radio-browser.info/json";
 
 type Cache = { at: number; channels: CatalogChannel[] };
 const buckets = new Map<CatalogSource, Cache>();
@@ -44,7 +45,7 @@ export function parsePlaylist(text: string, source: CatalogSource) {
     if (/youtube\.com|youtu\.be|twitch\.tv/i.test(stream)) continue;
     const group = (attr(line, "group-title") || "Other").slice(0, 48);
     const title = (line.split(",").slice(1).join(",").trim() || attr(line, "tvg-name") || "Channel").slice(0, 80);
-    if (blocked(group) || blocked(title)) continue;
+    if (blocked(group) || blocked(title) || /\[Geo-blocked\]/i.test(title)) continue;
     if (source === "radio" && !/radio/i.test(`${group} ${title}`)) continue;
     const slug = (attr(line, "tvg-id") || title).replace(/[^A-Za-z0-9._@+-]/g, "").slice(0, 80);
     if (!slug) continue;
@@ -56,7 +57,7 @@ export function parsePlaylist(text: string, source: CatalogSource) {
       id,
       title,
       group,
-      country: attr(line, "tvg-country").slice(0, 12),
+      country: (attr(line, "tvg-country") || group).slice(0, 48),
       logo: logo.startsWith("https://") ? logo : "",
       stream,
     });
@@ -78,12 +79,120 @@ async function load(source: CatalogSource) {
   return channels;
 }
 
+type RadioCountry = { name: string; code: string };
+let radioCountryCache: { at: number; rows: RadioCountry[] } | null = null;
+const radioStationCache = new Map<string, { at: number; channels: CatalogChannel[] }>();
+
+async function radioGet(path: string) {
+  const response = await fetch(`${RADIO_API}${path}`, { headers: { "User-Agent": "SmoothOrion/1.0" } });
+  if (!response.ok) return [];
+  const body = await response.json();
+  return Array.isArray(body) ? body as Record<string, unknown>[] : [];
+}
+
+function radioChannel(row: Record<string, unknown>): CatalogChannel | null {
+  const uuid = typeof row.stationuuid === "string" ? row.stationuuid : "";
+  const stream = typeof row.url_resolved === "string" ? row.url_resolved : "";
+  const id = `radio:${uuid}`;
+  if (!uuid || !isCatalogId(id) || !stream.startsWith("https://")) return null;
+  const country = (typeof row.country === "string" && row.country.trim() ? row.country : "Radio").slice(0, 48);
+  const logo = typeof row.favicon === "string" && row.favicon.startsWith("https://") ? row.favicon : "";
+  return {
+    id,
+    title: (typeof row.name === "string" && row.name.trim() ? row.name : "Radio").slice(0, 80),
+    group: country,
+    country,
+    logo,
+    stream,
+  };
+}
+
+async function loadRadioCountries() {
+  if (radioCountryCache && Date.now() - radioCountryCache.at < TTL) return radioCountryCache.rows;
+  const rows = await radioGet("/countries");
+  const next = rows
+    .map((row) => ({
+      name: typeof row.name === "string" ? row.name.trim() : "",
+      code: typeof row.iso_3166_1 === "string" ? row.iso_3166_1.trim() : "",
+      count: typeof row.stationcount === "number" ? row.stationcount : 0,
+    }))
+    .filter((row) => row.name && row.code && row.count > 0)
+    .map(({ name, code }) => ({ name, code }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  radioCountryCache = { at: Date.now(), rows: next };
+  return next;
+}
+
+async function loadRadioStations(code: string) {
+  const hit = radioStationCache.get(code);
+  if (hit && Date.now() - hit.at < TTL) return hit.channels;
+  const rows = await radioGet(`/stations/search?countrycode=${encodeURIComponent(code)}&hidebroken=true&order=votes&reverse=true&limit=24`);
+  const channels = rows.map(radioChannel).filter((item): item is CatalogChannel => Boolean(item));
+  radioStationCache.set(code, { at: Date.now(), channels });
+  return channels;
+}
+
+async function listRadio(query: { q?: string; group?: string; offset?: number; limit?: number }) {
+  const countries = await loadRadioCountries();
+  const needle = (query.q || "").trim().toLowerCase();
+  const group = (query.group || "").trim();
+  const offset = Math.max(0, query.offset || 0);
+  const names = countries.map((item) => item.name);
+  if (group) {
+    const country = countries.find((item) => item.name === group);
+    const items = country ? await loadRadioStations(country.code) : [];
+    const matched = items.filter((item) => !needle || `${item.title} ${item.country}`.toLowerCase().includes(needle));
+    const limit = Math.min(80, Math.max(1, query.limit || 48));
+    return {
+      source: "radio" as const,
+      total: matched.length,
+      groupTotal: names.length,
+      groups: names,
+      sections: [{ name: group, total: matched.length, channels: matched.slice(offset, offset + limit).map(present) }],
+    };
+  }
+  if (needle) {
+    const rows = await radioGet(`/stations/search?name=${encodeURIComponent(needle)}&hidebroken=true&order=votes&reverse=true&limit=48`);
+    const matched = rows.map(radioChannel).filter((item): item is CatalogChannel => Boolean(item));
+    const buckets = new Map<string, CatalogChannel[]>();
+    for (const item of matched) {
+      const bucket = buckets.get(item.group) ?? [];
+      bucket.push(item);
+      buckets.set(item.group, bucket);
+    }
+    const found = [...buckets.keys()].sort((a, b) => a.localeCompare(b));
+    return {
+      source: "radio" as const,
+      total: matched.length,
+      groupTotal: found.length,
+      groups: names,
+      sections: found.slice(offset, offset + 12).map((name) => {
+        const items = buckets.get(name) ?? [];
+        return { name, total: items.length, channels: items.slice(0, 8).map(present) };
+      }),
+    };
+  }
+  const page = countries.slice(offset, offset + 12);
+  const sections = await Promise.all(page.map(async (country) => {
+    const items = await loadRadioStations(country.code);
+    return { name: country.name, total: items.length, channels: items.slice(0, 8).map(present) };
+  }));
+  return {
+    source: "radio" as const,
+    total: countries.length,
+    groupTotal: countries.length,
+    groups: names,
+    sections,
+  };
+}
+
 function present(item: CatalogChannel) {
   const { stream: _stream, ...rest } = item;
   return rest;
 }
 
 export async function listChannels(source: CatalogSource, query: { q?: string; group?: string; offset?: number; limit?: number }) {
+  if (source === "radio") return listRadio(query);
   const channels = await load(source);
   const needle = (query.q || "").trim().toLowerCase();
   const group = (query.group || "").trim();
@@ -132,7 +241,14 @@ export async function listChannels(source: CatalogSource, query: { q?: string; g
 export async function resolveChannel(id: string) {
   const source = id.startsWith("free:") ? "free" : id.startsWith("org:") ? "org" : id.startsWith("radio:") ? "radio" : null;
   if (!source || !isCatalogId(id)) return null;
+  if (source === "radio") {
+    const rows = await radioGet(`/stations/byuuid/${id.slice("radio:".length)}`);
+    const channel = rows.map(radioChannel).find((item) => item?.id === id) ?? null;
+    if (!channel?.stream.startsWith("https://")) return null;
+    return { id: channel.id, title: channel.title, group: channel.group, stream: channel.stream, kind: "radio" as const };
+  }
   const channel = (await load(source)).find((item) => item.id === id);
   if (!channel?.stream.startsWith("https://")) return null;
-  return { id: channel.id, title: channel.title, group: channel.group, stream: channel.stream, kind: source === "radio" ? "radio" as const : "tv" as const };
+  const audio = /\.(mp3|aac|ogg|m4a)(\?|$)/i.test(channel.stream);
+  return { id: channel.id, title: channel.title, group: channel.group, stream: channel.stream, kind: audio ? "radio" as const : "tv" as const };
 }

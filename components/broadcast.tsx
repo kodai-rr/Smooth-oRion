@@ -295,7 +295,7 @@ export default function Broadcast({
   const [behind, setBehind] = useState(false);
   const [shared, setShared] = useState<"" | "public" | "private">("");
   const [guide, setGuide] = useState<Guide | null>(null);
-  const [catalogSource, setCatalogSource] = useState<"free" | "org">("free");
+  const [catalogSource, setCatalogSource] = useState<"free" | "org">("org");
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState("");
   const [sections, setSections] = useState<Section[]>([]);
@@ -1118,20 +1118,24 @@ export default function Broadcast({
         ) : null}
       </div>
       <aside className="air-side">
-        <div className="air-rows">
-          <section className="air-row">
-            <h3>Philippines</h3>
-            <div className="air-posters">
-              {BROADCASTS.filter((item) => item.credit === "Philippines").map((item) => (
-                <button key={item.id} type="button" className="air-poster" data-playing={feed.id === item.id} onClick={() => choose(asSaved({ id: item.id, title: item.title, group: item.detail, kind: "tv" }))}>
-                  <span className="air-poster-art">{item.title}</span>
-                  <strong>{item.title}</strong>
-                  <em>{item.detail.replace("Philippines · ", "")}</em>
-                </button>
-              ))}
-            </div>
-          </section>
-        </div>
+        {lane === "all" && sections.length ? (
+          <div className="air-rows">
+            {sections.map((section) => (
+              <section key={section.name} className="air-row">
+                <h3>{section.name}</h3>
+                <div className="air-posters">
+                  {section.channels.map((card) => (
+                    <button key={card.id} type="button" className="air-poster" data-playing={feed.id === card.id} onClick={() => choose(asSaved({ ...card, kind: kind === "radio" ? "radio" : "tv" }))}>
+                      <span className="air-poster-art">{card.title}</span>
+                      <strong>{card.title}</strong>
+                      <em>{section.name}</em>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+        ) : null}
         <div className="air-side-tools">
         <div className="air-library">
           <button type="button" data-active={lane === "recent"} onClick={() => { setLane("recent"); setGroup(""); setOffset(0); }}>
@@ -1212,7 +1216,7 @@ export default function Broadcast({
           {kind === "tv" ? (
             <>
               <button type="button" className="ghost" data-active={catalogSource === "free"} onClick={() => { setCatalogSource("free"); setLane("all"); setGroup(""); setOffset(0); }}>Free-TV</button>
-              <button type="button" className="ghost" data-active={catalogSource === "org"} onClick={() => { setCatalogSource("org"); setLane("all"); setGroup(""); setOffset(0); }}>iptv-org</button>
+              <button type="button" className="ghost" data-active={catalogSource === "org"} onClick={() => { setCatalogSource("org"); setLane("all"); setGroup(""); setOffset(0); }}>Countries</button>
             </>
           ) : null}
         </div>
@@ -1269,8 +1273,8 @@ export default function Broadcast({
           {lane === "all" && activeSection && activeSection.channels.length < activeSection.total ? (
             <button type="button" className="ghost" onClick={() => setOffset(activeSection.channels.length)}>Show more</button>
           ) : null}
-          {lane === "all" && query && !group && sections.length < groupTotal ? (
-            <button type="button" className="ghost" onClick={() => setOffset(sections.length)}>More results</button>
+          {lane === "all" && !group && sections.length < groupTotal ? (
+            <button type="button" className="ghost" onClick={() => setOffset(sections.length)}>More countries</button>
           ) : null}
         </div>
       </aside>
