@@ -3599,6 +3599,8 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 
 .app.shell-android .stage-actions { display: none; }
 .app.shell-android .stage-bar { padding-bottom: 8px; }
+.app.shell-android .stations [aria-label="Picture in picture"],
+.app.shell-android .stations .air-pip { display: none; }
 
 .app.shell-android .stations[data-float="away"] {
   position: fixed;

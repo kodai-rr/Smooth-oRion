@@ -688,7 +688,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
   }, []);
 
   function go(next: View) {
-    if (next !== "stations" && view === "stations" && tvOn) setFloatTv(true);
+    if (shell !== "android" && next !== "stations" && view === "stations" && tvOn) setFloatTv(true);
     if (next === "stations") setFloatTv(false);
     setView(next);
     if (next === "room") setRoomOpen(true);
@@ -979,9 +979,9 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
               livePlay={livePlay}
               rooms={shareRooms}
               liveChat={liveChat}
-              floating={floatTv}
+              floating={shell === "android" ? false : floatTv}
               onAir={setTvOn}
-              onFloat={setFloatTv}
+              onFloat={shell === "android" ? undefined : setFloatTv}
               onOpenStations={() => go("stations")}
               onTogether={(id, where) => {
                 const open = where === "private" ? shareRooms.private : shareRooms.public;

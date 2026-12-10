@@ -920,7 +920,7 @@ export default function Broadcast({
 
   const player = (
     <>
-      {feed.kind === "tv" ? <video ref={video} controls={!cinematic} playsInline /> : null}
+      {feed.kind === "tv" ? <video ref={video} controls={!cinematic} playsInline disablePictureInPicture={!onFloat} /> : null}
       {feed.kind === "radio" && feed.stream ? <audio ref={audio} controls src={feed.stream} preload="none" /> : null}
       {feed.kind === "camera" && feed.still ? <img src={stamp ? `${feed.still}?t=${stamp}` : feed.still} alt={feed.title} /> : null}
     </>
@@ -1067,8 +1067,8 @@ export default function Broadcast({
                 <button type="button" className="ghost icon" aria-pressed={full} aria-label={full ? "Exit full screen" : "Full screen"} onClick={toggleFull}>
                   {full ? <Minimize2 size={16} strokeWidth={1.75} /> : <Maximize2 size={16} strokeWidth={1.75} />}
                 </button>
-                {feed.kind === "tv" && phase !== "idle" && phase !== "error" ? (
-                  <button type="button" className="ghost icon" aria-label="Picture in picture" aria-pressed={floating} onClick={() => onFloat?.(!floating)}>
+                {onFloat && feed.kind === "tv" && phase !== "idle" && phase !== "error" ? (
+                  <button type="button" className="ghost icon" aria-label="Picture in picture" aria-pressed={floating} onClick={() => onFloat(!floating)}>
                     <PictureInPicture2 size={16} strokeWidth={1.75} />
                   </button>
                 ) : null}

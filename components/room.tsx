@@ -298,6 +298,8 @@ export default function Room({
   const privateNetRef = useRef(false);
   const refreshHereRef = useRef(() => {});
   const connectFriendsRef = useRef<() => void>(() => {});
+  const ensureFriendRef = useRef<(friend: KeptFriend) => void>(() => {});
+  const presenceNames = useRef(new Set<string>());
   const flushFriendRef = useRef<(room: string, key: CryptoKey, send: (payload: SealedMessage) => Promise<void>, peers: () => number) => Promise<void>>(async () => {});
   const friendLinks = useRef(new Map<string, { key: CryptoKey; send: (payload: SealedMessage) => Promise<void>; leave: () => Promise<void>; peers: () => number }>());
   const friendLinkStarting = useRef(new Set<string>());
@@ -1762,6 +1764,61 @@ export default function Room({
   }, [autoPeer, quietPeer]);
 
   useEffect(() => {
+    if (!privateNet) return;
+    let cancelled = false;
+    let leave: (() => Promise<void>) | null = null;
+    let timer = 0;
+    const seen = new Map<string, string>();
+    void (async () => {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("smooth-orion-presence-v1"));
+      const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      if (cancelled) return;
+      const { joinRoom } = await import("trystero");
+      const { sealedPeerConnection } = await import("@/lib/sealed-rtc");
+      const room = joinRoom({ appId: APP_ID, password: hex.slice(32), rtcPolyfill: sealedPeerConnection() }, hex.slice(0, 32));
+      leave = () => room.leave();
+      if (cancelled) {
+        void room.leave();
+        return;
+      }
+      const beacon = room.makeAction<{ peer: string }>("friend-key");
+      const announce = async () => {
+        const key = await myFriendPublic();
+        if (cancelled || !key) return;
+        await beacon.send({ peer: key });
+        connectFriendsRef.current();
+      };
+      beacon.onMessage = (data, context) => {
+        const peer = typeof data?.peer === "string" ? data.peer : "";
+        const id = context?.peerId;
+        if (!peer || !id) return;
+        const friend = friendsRef.current.find((item) => item.peer === peer && !item.blocked);
+        if (!friend) return;
+        seen.set(id, friend.name);
+        presenceNames.current.add(friend.name);
+        refreshHereRef.current();
+        ensureFriendRef.current(friend);
+      };
+      room.onPeerJoin = () => { void announce(); };
+      room.onPeerLeave = (peerId) => {
+        const name = seen.get(peerId);
+        seen.delete(peerId);
+        if (name && ![...seen.values()].includes(name)) presenceNames.current.delete(name);
+        refreshHereRef.current();
+      };
+      await announce();
+      timer = window.setInterval(() => { void announce(); }, 2000);
+    })();
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      presenceNames.current.clear();
+      void leave?.();
+      refreshHereRef.current();
+    };
+  }, [privateNet]);
+
+  useEffect(() => {
     const host = (window as Window & { SmoothOrion?: { setThreadOpen?: (open: boolean) => void } }).SmoothOrion;
     if (host && typeof host.setThreadOpen === "function") host.setThreadOpen(narrow && threadOpen);
     (window as Window & { smoothOrionBack?: () => boolean }).smoothOrionBack = () => {
@@ -1774,10 +1831,11 @@ export default function Room({
   }, [narrow, threadOpen]);
 
   function refreshFriendHere() {
-    const names = friendsRef.current
-      .filter((friend) => (friendLinks.current.get(friend.room)?.peers() || 0) > 0)
-      .map((friend) => friend.name);
-    setFriendHere(names);
+    const names = new Set(presenceNames.current);
+    for (const friend of friendsRef.current) {
+      if ((friendLinks.current.get(friend.room)?.peers() || 0) > 0) names.add(friend.name);
+    }
+    setFriendHere([...names]);
   }
 
   function connectPrivate() {
@@ -1795,6 +1853,7 @@ export default function Room({
 
   function disconnectPrivate() {
     privateNetRef.current = false;
+    presenceNames.current.clear();
     setPrivateNet(false);
     for (const [room, link] of friendLinks.current) {
       if (privateOnRef.current && roomNameRef.current === room) continue;
@@ -2247,6 +2306,7 @@ export default function Room({
 
   flushFriendRef.current = flushFriend;
   connectFriendsRef.current = connectFriends;
+  ensureFriendRef.current = (friend) => { void ensureFriendLink(friend); };
   refreshHereRef.current = refreshFriendHere;
 
   async function copyKey() {
