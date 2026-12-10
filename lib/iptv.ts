@@ -152,24 +152,15 @@ async function listRadio(query: { q?: string; group?: string; offset?: number; l
     };
   }
   if (needle) {
-    const rows = await radioGet(`/stations/search?name=${encodeURIComponent(needle)}&hidebroken=true&order=votes&reverse=true&limit=48`);
+    const rows = await radioGet(`/stations/search?name=${encodeURIComponent(needle)}&hidebroken=true&order=votes&reverse=true&limit=80`);
     const matched = rows.map(radioChannel).filter((item): item is CatalogChannel => Boolean(item));
-    const buckets = new Map<string, CatalogChannel[]>();
-    for (const item of matched) {
-      const bucket = buckets.get(item.group) ?? [];
-      bucket.push(item);
-      buckets.set(item.group, bucket);
-    }
-    const found = [...buckets.keys()].sort((a, b) => a.localeCompare(b));
+    const limit = Math.min(80, Math.max(1, query.limit || 48));
     return {
       source: "radio" as const,
       total: matched.length,
-      groupTotal: found.length,
+      groupTotal: names.length,
       groups: names,
-      sections: found.slice(offset, offset + 12).map((name) => {
-        const items = buckets.get(name) ?? [];
-        return { name, total: items.length, channels: items.slice(0, 8).map(present) };
-      }),
+      sections: [{ name: "Results", total: matched.length, channels: matched.slice(offset, offset + limit).map(present) }],
     };
   }
   const page = countries.slice(offset, offset + 12);
@@ -196,6 +187,14 @@ export async function listChannels(source: CatalogSource, query: { q?: string; g
   const channels = await load(source);
   const needle = (query.q || "").trim().toLowerCase();
   const group = (query.group || "").trim();
+  const allNames: string[] = [];
+  const seenNames = new Set<string>();
+  for (const item of channels) {
+    const name = item.group || "Other";
+    if (seenNames.has(name)) continue;
+    seenNames.add(name);
+    allNames.push(name);
+  }
   const matched = channels.filter((item) => {
     if (group && item.group !== group) return false;
     if (!needle) return true;
@@ -213,7 +212,17 @@ export async function listChannels(source: CatalogSource, query: { q?: string; g
     }
   }
   const offset = Math.max(0, query.offset || 0);
-  const groups = order;
+  const groups = allNames;
+  if (needle) {
+    const limit = Math.min(80, Math.max(1, query.limit || 48));
+    return {
+      source,
+      total: matched.length,
+      groupTotal: groups.length,
+      groups,
+      sections: [{ name: "Results", total: matched.length, channels: matched.slice(offset, offset + limit).map(present) }],
+    };
+  }
   if (group) {
     const items = buckets.get(group) ?? [];
     const limit = Math.min(80, Math.max(1, query.limit || 48));

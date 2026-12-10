@@ -1856,6 +1856,8 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .stations .air-section .air-row-head button { border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .stations .air-guide { width: 100%; display: grid; gap: 18px; margin-top: 18px; }
 .stations .air-guide-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.stations .air-filter { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.78rem; }
+.stations .air-filter select { max-width: 220px; }
 .stations .air-guide-tools input,
 .stations .air-guide-tools select {
   background: transparent;

@@ -301,6 +301,7 @@ export default function Broadcast({
   const [sections, setSections] = useState<Section[]>([]);
   const [groups, setGroups] = useState<string[]>([]);
   const [groupTotal, setGroupTotal] = useState(0);
+  const [matchTotal, setMatchTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [catalogNote, setCatalogNote] = useState("");
   const [lane, setLane] = useState<Lane>("all");
@@ -472,15 +473,16 @@ export default function Broadcast({
       const params = new URLSearchParams({ source: src, q: query, group, offset: String(offset), limit: "48" });
       fetch(`/api/stations?${params}`)
         .then((response) => (response.ok ? response.json() : Promise.reject(new Error("list"))))
-        .then((body: { groups?: string[]; groupTotal?: number; sections?: Section[] }) => {
+        .then((body: { groups?: string[]; groupTotal?: number; total?: number; sections?: Section[] }) => {
           if (cancelled) return;
           setGroups(Array.isArray(body.groups) ? body.groups : []);
           setGroupTotal(Number(body.groupTotal) || 0);
+          setMatchTotal(Number(body.total) || 0);
           const next = Array.isArray(body.sections) ? body.sections : [];
           setSections((current) => {
             if (offset === 0) return next;
-            if (group && current[0]?.name === group && next[0]) {
-              return [{ ...current[0], channels: [...current[0].channels, ...next[0].channels] }];
+            if (next[0] && current[0] && current[0].name === next[0].name && (group || next[0].name === "Results")) {
+              return [{ ...current[0], channels: [...current[0].channels, ...next[0].channels], total: next[0].total }];
             }
             return [...current, ...next];
           });
@@ -1118,7 +1120,7 @@ export default function Broadcast({
         ) : null}
       </div>
       <aside className="air-side">
-        {lane === "all" && sections.length ? (
+        {lane === "all" && !query.trim() && sections.length ? (
           <div className="air-rows">
             {sections.map((section) => (
               <section key={section.name} className="air-row">
@@ -1219,14 +1221,24 @@ export default function Broadcast({
               <button type="button" className="ghost" data-active={catalogSource === "org"} onClick={() => { setCatalogSource("org"); setLane("all"); setGroup(""); setOffset(0); }}>Countries</button>
             </>
           ) : null}
+          <label className="air-filter">
+            Country
+            <select
+              aria-label="Filter by country"
+              value={groups.includes(group) ? group : ""}
+              onChange={(event) => { setLane("all"); setGroup(event.target.value); setOffset(0); }}
+            >
+              <option value="">All countries</option>
+              {groups.map((name) => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </select>
+          </label>
+          {group || query.trim() ? (
+            <button type="button" className="ghost" onClick={() => { setGroup(""); setQuery(""); setOffset(0); }}>Clear</button>
+          ) : null}
         </div>
-        {lane === "all" ? (
-          <div className="air-chips" role="tablist" aria-label={kind === "radio" ? "Categories" : "Countries"}>
-            {groups.map((name) => (
-              <button key={name} type="button" role="tab" data-active={group === name} onClick={() => { setLane("all"); setGroup(name); setQuery(""); setOffset(0); }}>{name}</button>
-            ))}
-          </div>
-        ) : null}
+        {query.trim() ? <p className="note">{matchTotal ? `${matchTotal} stations` : "No stations match"}{group ? ` in ${group}` : ""}</p> : null}
         {catalogNote ? <p className="note">{catalogNote}</p> : null}
         </div>
         <div className="air-lineup-list" role="listbox" aria-label="Channels" tabIndex={0} onKeyDown={onGuideKey}>
@@ -1273,7 +1285,10 @@ export default function Broadcast({
           {lane === "all" && activeSection && activeSection.channels.length < activeSection.total ? (
             <button type="button" className="ghost" onClick={() => setOffset(activeSection.channels.length)}>Show more</button>
           ) : null}
-          {lane === "all" && !group && sections.length < groupTotal ? (
+          {lane === "all" && query.trim() && rows.length < matchTotal ? (
+            <button type="button" className="ghost" onClick={() => setOffset(rows.length)}>More results</button>
+          ) : null}
+          {lane === "all" && !query.trim() && !group && sections.length < groupTotal ? (
             <button type="button" className="ghost" onClick={() => setOffset(sections.length)}>More countries</button>
           ) : null}
         </div>
