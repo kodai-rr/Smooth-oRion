@@ -308,6 +308,7 @@ export default function Broadcast({
   const [sidebar, setSidebar] = useState(true);
   const [chatOn, setChatOn] = useState(true);
   const [theatre, setTheatre] = useState(false);
+  const [controlsOn, setControlsOn] = useState(false);
   const [favs, setFavs] = useState<Saved[]>(() => readSaved(FAV_KEY));
   const [recent, setRecent] = useState<Saved[]>(() => readSaved(RECENT_KEY));
   const [before, setBefore] = useState<Saved | null>(null);
@@ -317,6 +318,7 @@ export default function Broadcast({
   const [cursor, setCursor] = useState(0);
   const [chatDraft, setChatDraft] = useState("");
   const shell = useRef<HTMLDivElement>(null);
+  const controlsTimer = useRef(0);
   const screenRef = useRef<HTMLElement>(null);
   const chatLog = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
@@ -799,6 +801,15 @@ export default function Broadcast({
     setMuted(node.muted);
   }
 
+  function revealControls(hideAfter: number) {
+    setControlsOn(true);
+    window.clearTimeout(controlsTimer.current);
+    if (hideAfter <= 0) return;
+    controlsTimer.current = window.setTimeout(() => setControlsOn(false), hideAfter);
+  }
+
+  useEffect(() => () => window.clearTimeout(controlsTimer.current), []);
+
   function toggleTheatre() {
     setTheatre((on) => {
       if (!on && floating) onFloat?.(false);
@@ -975,11 +986,14 @@ export default function Broadcast({
           <article
             ref={screenRef}
             className="air-screen"
+            data-controls={controlsOn ? "on" : "off"}
+            onPointerEnter={(event) => { if (event.pointerType === "mouse") revealControls(0); }}
+            onPointerLeave={(event) => { if (event.pointerType === "mouse") revealControls(700); }}
             style={{
               "--wash": WASH[feed.id] ?? "linear-gradient(145deg, #1a3344, #071018)",
               ...(floating && pipAt ? { left: pipAt.x, top: pipAt.y, right: "auto", bottom: "auto" } : {}),
             } as CSSProperties}
-            onPointerDown={onPipPointerDown}
+            onPointerDown={(event) => { revealControls(event.pointerType === "mouse" ? 0 : 2600); onPipPointerDown(event); }}
           >
             {feed.kind === "radio" ? (
               <div className="air-bars" data-live={playing ? "true" : "false"} aria-hidden="true">
@@ -992,21 +1006,74 @@ export default function Broadcast({
             ) : null}
             <button type="button" className="air-exit-wide" onPointerDown={(event) => event.stopPropagation()} onClick={toggleFull}>Exit full screen</button>
             {floating ? null : (
-              <div className="air-overlay" onPointerDown={(event) => event.stopPropagation()}>
+              <div className="air-overlay air-hero-actions" onPointerDown={(event) => event.stopPropagation()}>
+                <button type="button" className="ghost icon" aria-label="Previous channel" disabled={!before} onClick={goBack}>
+                  <ChevronLeft size={16} strokeWidth={1.75} />
+                </button>
                 {feed.kind === "tv" || feed.kind === "radio" ? (
-                  <button type="button" className="air-overlay-btn air-overlay-play" aria-label={phase === "paused" ? "Resume" : playing ? "Pause" : "Play"} onClick={() => (phase === "paused" ? playFrom("here") : togglePlayback())}>
-                    {playing ? <Pause size={18} strokeWidth={1.75} /> : <Play size={18} strokeWidth={1.75} />}
-                  </button>
+                  phase === "paused" ? (
+                    <button type="button" className="primary" onClick={() => playFrom("here")}>
+                      <Play size={16} strokeWidth={1.75} />
+                      Resume
+                    </button>
+                  ) : (
+                    <button type="button" className="primary" onClick={togglePlayback}>
+                      {playing ? <Pause size={16} strokeWidth={1.75} /> : <Play size={16} strokeWidth={1.75} />}
+                      {playing ? "Pause" : "Play"}
+                    </button>
+                  )
                 ) : null}
                 {behind || phase === "paused" ? (
-                  <button type="button" className="air-overlay-btn" onClick={() => playFrom("live")}>Live</button>
+                  <button type="button" className="ghost" onClick={() => playFrom("live")}>Live</button>
                 ) : null}
-                <button type="button" className="air-overlay-btn" aria-label={muted ? "Unmute" : "Mute"} onClick={toggleMute}>
-                  {muted ? <VolumeX size={18} strokeWidth={1.75} /> : <Volume2 size={18} strokeWidth={1.75} />}
+                {feed.kind === "tv" || feed.kind === "radio" ? (
+                  <button type="button" className="ghost" aria-pressed={theatre} onClick={toggleTheatre}>
+                    <RectangleHorizontal size={16} strokeWidth={1.75} />
+                    {theatre ? "Exit theatre" : "Theatre"}
+                  </button>
+                ) : null}
+                {feed.kind === "tv" && feed.id && !blockedDefault(feed.id, feed.title) ? (
+                  <button
+                    type="button"
+                    className="ghost"
+                    aria-pressed={defaultTv?.id === feed.id}
+                    aria-label={defaultTv?.id === feed.id ? "Default channel" : "Set as default"}
+                    onClick={() => saveDefault(asSaved({ id: feed.id, title: feed.title, group: feed.credit, kind: "tv" }))}
+                  >
+                    <Pin size={16} strokeWidth={1.75} />
+                    {defaultTv?.id === feed.id ? "Default" : "Set as default"}
+                  </button>
+                ) : null}
+                <button type="button" className="ghost icon" aria-label={muted ? "Unmute" : "Mute"} aria-pressed={muted} onClick={toggleMute}>
+                  {muted ? <VolumeX size={16} strokeWidth={1.75} /> : <Volume2 size={16} strokeWidth={1.75} />}
                 </button>
-                <button type="button" className="air-overlay-btn" aria-label={full ? "Exit full screen" : "Full screen"} onClick={toggleFull}>
-                  {full ? <Minimize2 size={18} strokeWidth={1.75} /> : <Maximize2 size={18} strokeWidth={1.75} />}
+                <button type="button" className="ghost icon" aria-pressed={full} aria-label={full ? "Exit full screen" : "Full screen"} onClick={toggleFull}>
+                  {full ? <Minimize2 size={16} strokeWidth={1.75} /> : <Maximize2 size={16} strokeWidth={1.75} />}
                 </button>
+                {feed.kind === "tv" && phase !== "idle" && phase !== "error" ? (
+                  <button type="button" className="ghost icon" aria-label="Picture in picture" aria-pressed={floating} onClick={() => onFloat?.(!floating)}>
+                    <PictureInPicture2 size={16} strokeWidth={1.75} />
+                  </button>
+                ) : null}
+                <button type="button" className="ghost icon" aria-label={sidebar ? "Hide channels" : "Show channels"} aria-pressed={sidebar} onClick={() => setSidebar((open) => !open)}>
+                  {sidebar ? <PanelRightClose size={16} strokeWidth={1.75} /> : <PanelRightOpen size={16} strokeWidth={1.75} />}
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  aria-label={chatOn ? "Hide stream chat" : "Show stream chat"}
+                  aria-pressed={chatOn}
+                  onClick={() => setChatOn((open) => {
+                    const next = !open;
+                    window.localStorage.setItem(CHAT_KEY, next ? "on" : "off");
+                    return next;
+                  })}
+                >
+                  <MessageSquare size={16} strokeWidth={1.75} />
+                  {chatOn ? "Hide chat" : "Chat"}
+                </button>
+                {share}
+                <span className="air-phase">{phaseLabel}</span>
               </div>
             )}
             {floating && feed.kind === "tv" ? (
@@ -1031,82 +1098,6 @@ export default function Broadcast({
           <div className="air-dock-copy">
             <p className="eyebrow">Now playing · {feed.credit}</p>
             <h2>{feed.title}</h2>
-          </div>
-          <div className="air-hero-actions">
-            <button type="button" className="ghost icon" aria-label="Previous channel" disabled={!before} onClick={goBack}>
-              <ChevronLeft size={16} strokeWidth={1.75} />
-            </button>
-            {feed.kind === "tv" || feed.kind === "radio" ? (
-              phase === "paused" ? (
-                <>
-                  <button type="button" className="primary" onClick={() => playFrom("here")}>
-                    <Play size={16} strokeWidth={1.75} />
-                    Resume
-                  </button>
-                  <button type="button" className="ghost air-on-video" onClick={() => playFrom("live")}>
-                    Live
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button type="button" className="primary" onClick={togglePlayback}>
-                    {playing ? <Pause size={16} strokeWidth={1.75} /> : <Play size={16} strokeWidth={1.75} />}
-                    {playing ? "Pause" : "Play"}
-                  </button>
-                  {behind ? (
-                    <button type="button" className="ghost air-on-video" onClick={() => playFrom("live")}>Live</button>
-                  ) : null}
-                </>
-              )
-            ) : null}
-            <button type="button" className="ghost icon air-on-video" aria-label={muted ? "Unmute" : "Mute"} aria-pressed={muted} onClick={toggleMute}>
-              {muted ? <VolumeX size={16} strokeWidth={1.75} /> : <Volume2 size={16} strokeWidth={1.75} />}
-            </button>
-            {feed.kind === "tv" || feed.kind === "radio" ? (
-              <button type="button" className="ghost" aria-pressed={theatre} onClick={toggleTheatre}>
-                <RectangleHorizontal size={16} strokeWidth={1.75} />
-                {theatre ? "Exit theatre" : "Theatre"}
-              </button>
-            ) : null}
-            <button type="button" className="ghost air-on-video" aria-pressed={full} onClick={toggleFull}>
-              {full ? <Minimize2 size={16} strokeWidth={1.75} /> : <Maximize2 size={16} strokeWidth={1.75} />}
-              {full ? "Exit full screen" : "Full screen"}
-            </button>
-            {feed.kind === "tv" && phase !== "idle" && phase !== "error" ? (
-              <button type="button" className="ghost icon" aria-label="Picture in picture" aria-pressed={floating} onClick={() => onFloat?.(!floating)}>
-                <PictureInPicture2 size={16} strokeWidth={1.75} />
-              </button>
-            ) : null}
-            {feed.kind === "tv" && feed.id && !blockedDefault(feed.id, feed.title) ? (
-              <button
-                type="button"
-                className="ghost"
-                aria-pressed={defaultTv?.id === feed.id}
-                onClick={() => saveDefault(asSaved({ id: feed.id, title: feed.title, group: feed.credit, kind: "tv" }))}
-              >
-                <Pin size={16} strokeWidth={1.75} />
-                {defaultTv?.id === feed.id ? "Default channel" : "Set as default"}
-              </button>
-            ) : null}
-            <button type="button" className="ghost icon" aria-label={sidebar ? "Hide channels" : "Show channels"} aria-pressed={sidebar} onClick={() => setSidebar((open) => !open)}>
-              {sidebar ? <PanelRightClose size={16} strokeWidth={1.75} /> : <PanelRightOpen size={16} strokeWidth={1.75} />}
-            </button>
-            <button
-              type="button"
-              className="ghost"
-              aria-label={chatOn ? "Hide stream chat" : "Show stream chat"}
-              aria-pressed={chatOn}
-              onClick={() => setChatOn((open) => {
-                const next = !open;
-                window.localStorage.setItem(CHAT_KEY, next ? "on" : "off");
-                return next;
-              })}
-            >
-              <MessageSquare size={16} strokeWidth={1.75} />
-              {chatOn ? "Hide chat" : "Chat"}
-            </button>
-            {share}
-            <span className="air-phase">{phaseLabel}</span>
           </div>
         </div>
         {cinematic ? (

@@ -1452,10 +1452,36 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .air-poster strong, .air-poster em { display: block; padding: 6px 8px 0; }
 .air-poster em { color: var(--muted); font-style: normal; font-size: 0.75rem; }
 .air-poster:hover, .air-poster[data-playing="true"] { transform: scale(1.04); }
-.stations .air-screen .air-overlay { opacity: 0; }
+.stations .air-screen .air-overlay {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.45s ease;
+}
 .stations .air-screen:hover .air-overlay,
-.stations .air-screen:focus-within .air-overlay { opacity: 1; }
-.app.shell-android .stations .air-overlay { opacity: 1; }
+.stations .air-screen[data-controls="on"] .air-overlay,
+.stations .air-screen:focus-within .air-overlay {
+  opacity: 1;
+  pointer-events: auto;
+}
+.stations .air-screen .air-hero-actions {
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 8px 10px;
+  scrollbar-width: none;
+}
+.stations .air-screen .air-hero-actions .ghost,
+.stations .air-screen .air-hero-actions .primary,
+.stations .air-screen .air-hero-actions .air-share button {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.stations .air-screen .air-hero-actions .ghost.icon { width: 32px; padding: 0; justify-content: center; }
+.stations .air-screen .air-hero-actions .air-share { display: flex; flex: none; }
+.stations .air-screen .air-phase { display: inline; margin: 0 0 0 auto; flex: none; font-size: 0.75rem; }
 .msg-eye { display: inline-flex; margin-left: 6px; vertical-align: middle; }
 .msg-eye[data-read="open"] { color: var(--accent, #5ce1ff); }
 .msg-eye[data-read="closed"] { color: var(--muted); }
@@ -3266,9 +3292,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   border-radius: 0;
   overflow: hidden;
 }
-.app.shell-android .stations .air-hero-actions .ghost:not(.icon),
-.app.shell-android .stations .air-phase,
-.app.shell-android .stations .air-hero-actions { display: none; }
+.app.shell-android .stations .air-dock .air-hero-actions { display: none; }
 .app.shell-android .stations .air-screen video {
   width: 100%;
   height: 100%;
@@ -3283,12 +3307,12 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   padding: 0;
 }
 .app.shell-android .stations .air-dock-copy h2 { font-size: 1.15rem; }
-.app.shell-android .stations .air-hero-actions {
-  display: none;
+.app.shell-android .stations .air-screen .air-hero-actions {
+  display: flex;
   flex-wrap: nowrap;
-  gap: 8px;
+  gap: 6px;
   overflow-x: auto;
-  padding-bottom: 2px;
+  padding: 8px 10px;
 }
 .app.shell-android .stations .air-hero-actions .ghost,
 .app.shell-android .stations .air-hero-actions .primary {
