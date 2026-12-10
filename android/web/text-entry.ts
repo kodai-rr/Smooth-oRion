@@ -105,35 +105,50 @@ export function visibleAppHeight(base: number, visible: number, raw: number) {
   const safeBase = Math.max(base, visible, 1);
   const already = Math.max(0, safeBase - visible);
   if (already > 24) return Math.max(1, Math.round(visible));
-  const inset = Math.min(Math.max(0, raw), Math.round(safeBase * 0.5));
+  const inset = Math.min(Math.max(0, raw), safeBase - 96);
   return Math.max(1, safeBase - inset);
 }
 
-function reveal(doc: Document) {
-  const target = doc.activeElement;
-  if (!isField(target) && !(target instanceof HTMLSelectElement)) return;
-  const root = doc.documentElement;
-  const top = Number.parseFloat(root.style.getPropertyValue("--vv-top")) || 0;
-  const height = Number.parseFloat(root.style.getPropertyValue("--app-h")) || window.innerHeight;
-  const bottom = top + height;
-  const place = () => {
-    const rect = target.getBoundingClientRect();
-    return rect.height > 0 && rect.top >= top + 8 && rect.bottom <= bottom - 12;
-  };
-  if (place()) return;
-  let node = target.parentElement;
-  while (node && node !== doc.body) {
-    const style = getComputedStyle(node);
-    const scroll = style.overflowY === "auto" || style.overflowY === "scroll";
-    if (scroll && node.scrollHeight > node.clientHeight + 1) {
-      const rect = target.getBoundingClientRect();
-      if (rect.top < top + 8) node.scrollTop += rect.top - (top + 72);
-      else if (rect.bottom > bottom - 20) node.scrollTop += rect.bottom - (bottom - 20);
-      if (place()) return;
-    }
-    node = node.parentElement;
+function scrollParent(node: HTMLElement) {
+  let current = node.parentElement;
+  while (current && current !== document.body) {
+    const style = getComputedStyle(current);
+    if ((style.overflowY === "auto" || style.overflowY === "scroll") && current.scrollHeight > current.clientHeight + 1) return current;
+    current = current.parentElement;
   }
-  target.scrollIntoView({ block: "center", inline: "nearest" });
+  return null;
+}
+
+function clearSeat(doc: Document) {
+  doc.querySelectorAll<HTMLElement>("[data-seat]").forEach((node) => {
+    node.style.marginTop = "";
+    node.removeAttribute("data-seat");
+  });
+}
+
+function reveal(doc: Document) {
+  const field = doc.activeElement;
+  if (!isField(field)) return;
+  const app = doc.querySelector(".app");
+  if (!(app instanceof HTMLElement)) return;
+  clearSeat(doc);
+  const form = field.closest("form");
+  const appBox = app.getBoundingClientRect();
+  const formBox = form?.getBoundingClientRect();
+  const target = form && formBox && formBox.height <= appBox.height - 8 ? form : field;
+  target.style.marginTop = "0px";
+  const seat = app.getBoundingClientRect().bottom - 1;
+  let gap = seat - target.getBoundingClientRect().bottom;
+  if (gap > 1) {
+    target.style.marginTop = `${Math.round(gap)}px`;
+    target.setAttribute("data-seat", "1");
+    gap = seat - target.getBoundingClientRect().bottom;
+  }
+  if (gap < -1) {
+    const scroller = scrollParent(target);
+    if (scroller) scroller.scrollTop += Math.round(-gap);
+    else target.scrollIntoView({ block: "end", inline: "nearest" });
+  }
 }
 
 export function fitKeyboard(doc: Document = document) {
@@ -149,6 +164,7 @@ export function fitKeyboard(doc: Document = document) {
   root.dataset.kb = open ? "open" : "closed";
   if (open && window.scrollY !== 0) window.scrollTo(0, 0);
   if (open) reveal(doc);
+  else clearSeat(doc);
 }
 
 export function installKeyboardFit(doc: Document = document) {
