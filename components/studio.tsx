@@ -82,7 +82,7 @@ type Status = {
 
 const NAV: { id: View; label: string; short: string; icon: LucideIcon }[] = [
   { id: "dashboard", label: "Dashboard", short: "Home", icon: LayoutDashboard },
-  { id: "room", label: "Room", short: "Chat", icon: Users },
+  { id: "room", label: "Chat", short: "Chat", icon: Users },
   { id: "stations", label: "Stations", short: "Live", icon: Radio },
   { id: "eye", label: "Sola Skimer", short: "Sky", icon: Orbit },
   { id: "account", label: "Account", short: "You", icon: KeyRound },
@@ -637,7 +637,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
     },
     room: {
       kicker: "Community",
-      title: "Room",
+      title: "Chat",
       lede: "",
     },
     stations: {
@@ -765,7 +765,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
           </div>
           <div className="status">
             <Users size={16} strokeWidth={1.75} className={roomOn ? "status-icon on" : "status-icon"} />
-            {roomOn ? "Room on" : "Room off"}
+            {roomOn ? "Chat on" : "Chat off"}
           </div>
           <div className="status">
             <Link2 size={16} strokeWidth={1.75} className={status?.xConnected ? "status-icon on" : "status-icon"} />
@@ -967,12 +967,12 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
                   go("room");
                   setNotice({
                     tone: "bad",
-                    text: where === "private" ? "Open a private room, then share the station there." : "Connect in Room, then share the station with the people there.",
+                    text: where === "private" ? "Open a private chat, then share the station there." : "Connect in Chat, then share the station with the people there.",
                   });
                   return;
                 }
                 window.dispatchEvent(new CustomEvent("orion-share-station", { detail: { id, where } }));
-                setNotice({ tone: "good", text: where === "private" ? "Shared with the private room." : "Shared with the public room. People there can join or decline." });
+                setNotice({ tone: "good", text: where === "private" ? "Shared with the private chat." : "Shared with the public chat. People there can join or decline." });
               }}
             />
           </section>
@@ -1610,7 +1610,7 @@ function greetingFor(date: Date) {
 }
 
 const FEATURES: { id: View; title: string; text: string; icon: LucideIcon }[] = [
-  { id: "room", title: "Room", text: "Talk on the public network, or open a private room. Messages stay sealed.", icon: Users },
+  { id: "room", title: "Chat", text: "Talk on the public network, or open a private chat. Messages stay sealed.", icon: Users },
   { id: "stations", title: "Stations", text: "Live TV and radio. Reactions sit beside the picture, apart from the lobby.", icon: Radio },
   { id: "eye", title: "Sola Skimer", text: "Flights, ships, storms, and launches on one map.", icon: Orbit },
   { id: "account", title: "Account", text: "Your name, keys, and the services this studio uses.", icon: KeyRound },
@@ -1685,7 +1685,7 @@ function Dashboard({
                 ? `${now.artists}${now.album ? ` · ${now.album}` : ""}`
                 : network.since
                   ? `Connected ${connectedFor(network.since, moment)}`
-                  : "Room, stations, and the sky, in one place."}
+                  : "Chat, stations, and the sky, in one place."}
             </p>
             {now ? (
               <div className="dash-progress" aria-hidden="true">
@@ -1698,7 +1698,7 @@ function Dashboard({
               ) : (
                 <button className="dash-play" type="button" onClick={() => onOpen("stations")}>Stations</button>
               )}
-              <button className="dash-ghost" type="button" onClick={() => onOpen("room")}>{network.on ? "Room" : "Open Room"}</button>
+              <button className="dash-ghost" type="button" onClick={() => onOpen("room")}>{network.on ? "Chat" : "Open Chat"}</button>
               {now || status?.spotifyConnected ? null : (
                 <button className="dash-ghost" type="button" onClick={onConnect}>Link Spotify</button>
               )}

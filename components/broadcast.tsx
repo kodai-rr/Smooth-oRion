@@ -122,7 +122,7 @@ function LiveChat({
       </header>
       <div className="air-chat-log" ref={log}>
         {chat.lines.length === 0 ? (
-          <p>{chat.held ? "Verify your name in Room before chatting." : chat.ready ? "Say something, or send a reaction." : "Connect to talk with people watching this station."}</p>
+          <p>{chat.held ? "Verify your name in Chat before chatting." : chat.ready ? "Say something, or send a reaction." : "Connect to talk with people watching this station."}</p>
         ) : (
           chat.lines.map((line) => {
             const visual = reactionGif(line.text);
@@ -904,7 +904,7 @@ export default function Broadcast({
           <button type="button" disabled={!rooms.private} onClick={() => markShared("private")}>{shared === "private" ? "Shared" : "Private room"}</button>
         </>
       ) : (
-        <button type="button" onClick={() => onTogether?.(feed.id, "public")}>Connect in Room to share</button>
+        <button type="button" onClick={() => onTogether?.(feed.id, "public")}>Connect in Chat to share</button>
       )}
     </div>
   ) : null;
@@ -1118,6 +1118,20 @@ export default function Broadcast({
         ) : null}
       </div>
       <aside className="air-side">
+        <div className="air-rows">
+          <section className="air-row">
+            <h3>Philippines</h3>
+            <div className="air-posters">
+              {BROADCASTS.filter((item) => item.credit === "Philippines").map((item) => (
+                <button key={item.id} type="button" className="air-poster" data-playing={feed.id === item.id} onClick={() => choose(asSaved({ id: item.id, title: item.title, group: item.detail, kind: "tv" }))}>
+                  <span className="air-poster-art">{item.title}</span>
+                  <strong>{item.title}</strong>
+                  <em>{item.detail.replace("Philippines · ", "")}</em>
+                </button>
+              ))}
+            </div>
+          </section>
+        </div>
         <div className="air-side-tools">
         <div className="air-library">
           <button type="button" data-active={lane === "recent"} onClick={() => { setLane("recent"); setGroup(""); setOffset(0); }}>

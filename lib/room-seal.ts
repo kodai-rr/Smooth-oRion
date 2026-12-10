@@ -20,6 +20,7 @@ export type RoomNote = {
   pass?: string;
   reply?: string;
   replyText?: string;
+  id?: string;
 };
 
 export type RoomChannel = {
@@ -85,15 +86,16 @@ export async function openNote(data: unknown, key: CryptoKey): Promise<RoomNote 
     if (kind === "chat" && !text) return null;
     if (kind === "station" && !isStationRef(text)) return null;
     if (kind === "close" && text !== "end") return null;
-    if (kind === "signal" && text !== "typing" && !/^seen:[0-9a-f-]{8,80}$/i.test(text) && !/^react:[0-9a-f-]{8,80}:(👍|❤️|😂|😮|😢|🙏)$/.test(text)) return null;
+    if (kind === "signal" && text !== "typing" && text !== "call:ask" && text !== "call:accept" && !/^seen:[0-9a-f-]{8,80}$/i.test(text) && !/^react:[0-9a-f-]{8,80}:(👍|❤️|😂|😮|😢|🙏)$/.test(text)) return null;
     const reply = typeof parsed.reply === "string" && /^[0-9a-f-]{8,80}$/i.test(parsed.reply) ? parsed.reply : "";
     const replyText = typeof parsed.replyText === "string" ? parsed.replyText.replace(/\s+/g, " ").trim().slice(0, 140) : "";
     const name = typeof parsed.name === "string" && isKeptName(normalizeName(parsed.name)) ? normalizeName(parsed.name) : "smon";
     const at = typeof parsed.at === "number" && Number.isFinite(parsed.at) ? parsed.at : Date.now();
+    const id = typeof parsed.id === "string" && /^[0-9a-f-]{8,80}$/i.test(parsed.id) ? parsed.id : "";
     const room = typeof parsed.room === "string" ? parsed.room.trim().slice(0, 40) : "";
     const pass = typeof parsed.pass === "string" ? parsed.pass.slice(0, 80) : "";
     if (kind === "invite" && (!room || pass.length < 8)) return null;
-    return { name, text, at, kind, on: parsed.on !== false, room, pass, reply, replyText };
+    return { name, text, at, kind, on: parsed.on !== false, room, pass, reply, replyText, id };
   } catch {
     return null;
   }

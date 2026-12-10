@@ -1426,6 +1426,42 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 }
 .air-hero-actions .air-on-video { display: none; }
 .air-library { display: none; }
+.air-rows { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.air-row h3 { margin: 0; font-size: 0.95rem; letter-spacing: -0.02em; }
+.air-posters { display: flex; gap: 10px; overflow-x: auto; padding: 2px 2px 8px; scroll-snap-type: x mandatory; }
+.air-poster {
+  flex: 0 0 180px;
+  scroll-snap-align: start;
+  border: 0;
+  border-radius: 8px;
+  padding: 0 0 8px;
+  background: color-mix(in srgb, var(--panel, #121820) 88%, #000);
+  color: inherit;
+  text-align: left;
+  transition: transform 160ms ease;
+}
+.air-poster-art {
+  display: grid;
+  align-items: end;
+  aspect-ratio: 16 / 9;
+  padding: 10px;
+  border-radius: 8px 8px 0 0;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent, #5ce1ff) 35%, #10202c), #0b1016 72%);
+  font-weight: 700;
+}
+.air-poster strong, .air-poster em { display: block; padding: 6px 8px 0; }
+.air-poster em { color: var(--muted); font-style: normal; font-size: 0.75rem; }
+.air-poster:hover, .air-poster[data-playing="true"] { transform: scale(1.04); }
+.stations .air-screen .air-overlay { opacity: 0; }
+.stations .air-screen:hover .air-overlay,
+.stations .air-screen:focus-within .air-overlay { opacity: 1; }
+.app.shell-android .stations .air-overlay { opacity: 1; }
+.msg-eye { display: inline-flex; margin-left: 6px; vertical-align: middle; }
+.msg-eye[data-read="open"] { color: var(--accent, #5ce1ff); }
+.msg-eye[data-read="closed"] { color: var(--muted); }
+.call-stage { display: grid; grid-template-columns: 1.4fr 0.6fr auto; gap: 8px; align-items: end; padding: 8px; }
+.call-stage video { width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 12px; object-fit: cover; }
+.chat-typing { min-height: 1.2em; }
 .air-overlay-btn {
   min-width: 44px;
   min-height: 44px;

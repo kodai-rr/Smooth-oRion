@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import { Bell, BellOff, Image, KeyRound, Link2, LogOut, Plus, Radio, Search, Send, Smile, Sparkles, Sticker, Unlink, UserRound, Users, Video, X } from "lucide-react";
+import { Bell, BellOff, Eye, EyeOff, Image, KeyRound, Link2, LogOut, Phone, Plus, Radio, Search, Send, Smile, Sparkles, Sticker, Unlink, UserRound, Users, Video, X } from "lucide-react";
 import { isStationRef, stationById } from "@/lib/broadcast";
 import type { Headline } from "@/lib/news";
 import { filePlays, inspectRoomFile, type RoomFileKind } from "@/lib/room-media";
@@ -40,6 +40,7 @@ const PUBLIC_PASS = "smooth-orion-public";
 const STREAM_PASS = "smooth-orion-stream";
 const STAND_IN_KEY = "smooth-orion-standin";
 const ROOM_NOTIFY = "smooth-orion-room-notify";
+const FRIEND_KEY = "smooth-orion-friends";
 const REPLY_COLOR_KEY = "smooth-orion-reply-color";
 const REPLY_BLUE = "#3b82f6";
 
@@ -206,8 +207,12 @@ export default function Room({
   const [draft, setDraft] = useState("");
   const [quoting, setQuoting] = useState<Quote | null>(null);
   const [reactions, setReactions] = useState<Record<string, Record<string, string[]>>>({});
-  const [typers, setTypers] = useState({ public: "", private: "" });
+  const [typers, setTypers] = useState<{ public: string[]; private: string[] }>({ public: [], private: [] });
   const [seenIds, setSeenIds] = useState<Record<string, true>>({});
+  const [friends, setFriends] = useState<{ name: string; room: string; pass: string }[]>([]);
+  const [localCall, setLocalCall] = useState<MediaStream | null>(null);
+  const [remoteCall, setRemoteCall] = useState<MediaStream | null>(null);
+  const [callAsk, setCallAsk] = useState("");
   const [unread, setUnread] = useState({ public: 0, private: 0 });
   const [reactOpen, setReactOpen] = useState<string | null>(null);
   const pressTimer = useRef(0);
@@ -259,8 +264,10 @@ export default function Room({
   const signalRef = useRef<(which: "public" | "private", name: string, text: string) => void>(() => {});
   const signalSendRef = useRef<(which: "public" | "private", text: string) => void>(() => {});
   const lastType = useRef(0);
-  const lastSeenSent = useRef("");
-  const typeTimers = useRef<{ public: number; private: number }>({ public: 0, private: 0 });
+  const typeTimers = useRef<Record<string, number>>({});
+  const seenSent = useRef(new Set<string>());
+  const callRoomRef = useRef<{ addStream: (stream: MediaStream, options?: { target?: string }) => void; removeStream: (stream: MediaStream, options?: { target?: string }) => void } | null>(null);
+  const localCallRef = useRef<MediaStream | null>(null);
   const streamSend = useRef<((payload: SealedMessage) => Promise<void>) | null>(null);
   const streamGifSend = useRef<((payload: { id: string; i: number; n: number; b64: string }) => Promise<void>) | null>(null);
   const streamKey = useRef<RoomChannel | null>(null);
@@ -294,6 +301,8 @@ export default function Room({
   const streamWatchRef = useRef<(id: string) => void>(() => {});
   const streamGifRef = useRef<(bytes: Uint8Array) => void>(() => {});
   const threadRef = useRef<HTMLDivElement>(null);
+  const localVideo = useRef<HTMLVideoElement>(null);
+  const remoteVideo = useRef<HTMLVideoElement>(null);
   onLinkRef.current = onLink;
   onNameRef.current = onName;
   onAirRef.current = onAir;
@@ -610,7 +619,7 @@ export default function Room({
           }
           if (message.kind !== "chat") return;
           const line: Line = {
-            id: crypto.randomUUID(),
+            id: message.id || crypto.randomUUID(),
             peerId: context.peerId,
             name: handle,
             text: showText(message.text),
@@ -862,6 +871,8 @@ export default function Room({
       if (cancelled) return;
       selfIdRef.current = selfId;
       const room = joinRoom({ appId: APP_ID, password: channel.password, rtcPolyfill: sealedPeerConnection() }, channel.roomId);
+      callRoomRef.current = room;
+      room.onPeerStream = (stream: MediaStream) => setRemoteCall(stream);
       leave = () => room.leave();
       if (cancelled) {
         void room.leave();
@@ -924,7 +935,7 @@ export default function Room({
           }
           if (message.kind !== "chat") return;
           const line: Line = {
-            id: crypto.randomUUID(),
+            id: message.id || crypto.randomUUID(),
             peerId: context.peerId,
             name: handle,
             text: showText(message.text),
@@ -958,6 +969,11 @@ export default function Room({
     });
     return () => {
       cancelled = true;
+      callRoomRef.current = null;
+      localCallRef.current?.getTracks().forEach((track) => track.stop());
+      localCallRef.current = null;
+      setLocalCall(null);
+      setRemoteCall(null);
       privateSend.current = null;
       privateMediaSend.current = null;
       privateKey.current = null;
@@ -1026,15 +1042,17 @@ export default function Room({
     const send = which === "public" ? publicSend.current : privateSend.current;
     if (!clean || !channel || !send) return false;
     const hidden = sealAddresses(clean, browserAddressKey().publicKey);
+    const id = crypto.randomUUID();
     const sealed = await sealNote({
       name: smonHandle(nameRef.current),
       text: hidden,
       at: Date.now(),
       kind: "chat",
+      id,
       reply: quote?.id,
       replyText: quote ? `${quote.name}: ${quote.text}`.slice(0, 140) : "",
     }, channel.key);
-    rememberLine(which, { id: crypto.randomUUID(), peerId: "self", name: smonHandle(nameRef.current), text: clean, self: true, at: Date.now(), quote: quote || undefined });
+    rememberLine(which, { id, peerId: "self", name: smonHandle(nameRef.current), text: clean, self: true, at: Date.now(), quote: quote || undefined });
     await send(sealed);
     return true;
   }
@@ -1050,13 +1068,19 @@ export default function Room({
   signalSendRef.current = sendSignal;
   signalRef.current = (which, name, text) => {
     if (text === "typing") {
-      setTypers((current) => ({ ...current, [which]: name }));
-      window.clearTimeout(typeTimers.current[which]);
-      typeTimers.current[which] = window.setTimeout(() => {
-        setTypers((current) => current[which] === name ? { ...current, [which]: "" } : current);
+      setTypers((current) => ({ ...current, [which]: current[which].includes(name) ? current[which] : [...current[which], name] }));
+      const timerKey = `${which}:${name}`;
+      window.clearTimeout(typeTimers.current[timerKey]);
+      typeTimers.current[timerKey] = window.setTimeout(() => {
+        setTypers((current) => ({ ...current, [which]: current[which].filter((person) => person !== name) }));
       }, 2800);
       return;
     }
+    if (text === "call:ask" && which === "private") {
+      setCallAsk(name);
+      return;
+    }
+    if (text === "call:accept") return;
     const seen = text.match(/^seen:([0-9a-f-]{8,80})$/i);
     if (seen) {
       setSeenIds((current) => ({ ...current, [seen[1]]: true }));
@@ -1076,6 +1100,24 @@ export default function Room({
   };
 
   useEffect(() => {
+    if (localVideo.current) localVideo.current.srcObject = localCall;
+  }, [localCall]);
+
+  useEffect(() => {
+    if (remoteVideo.current) remoteVideo.current.srcObject = remoteCall;
+  }, [remoteCall]);
+
+  useEffect(() => {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(FRIEND_KEY) || "[]");
+      if (!Array.isArray(parsed)) return;
+      setFriends(parsed.filter((item) => item && typeof item.name === "string" && typeof item.room === "string" && typeof item.pass === "string" && item.pass.length >= 8));
+    } catch {
+      setFriends([]);
+    }
+  }, []);
+
+  useEffect(() => {
     if (!draft.trim()) return;
     const which = tabRef.current;
     const ready = which === "public" ? publicReady : privateReady;
@@ -1089,11 +1131,15 @@ export default function Room({
     if (slot instanceof HTMLElement && slot.hidden) return;
     setUnread((current) => current[tab] === 0 ? current : { ...current, [tab]: 0 });
     const list = tab === "public" ? publicLines : privateLines;
-    const lastOther = [...list].reverse().find((line) => !line.self);
     const channel = tab === "public" ? publicKey.current : privateKey.current;
-    if (!channel || !lastOther || lastSeenSent.current === `${tab}:${lastOther.id}`) return;
-    lastSeenSent.current = `${tab}:${lastOther.id}`;
-    signalSendRef.current(tab, `seen:${lastOther.id}`);
+    if (!channel) return;
+    for (const line of list) {
+      if (line.self) continue;
+      const key = `${tab}:${line.id}`;
+      if (seenSent.current.has(key)) continue;
+      seenSent.current.add(key);
+      signalSendRef.current(tab, `seen:${line.id}`);
+    }
   }, [tab, publicLines, privateLines]);
 
   async function sendPublic() {
@@ -1724,6 +1770,65 @@ export default function Room({
     }
   }
 
+  function saveFriend(friend: { name: string; room: string; pass: string }) {
+    setFriends((current) => {
+      const next = [friend, ...current.filter((item) => item.name !== friend.name)].slice(0, 40);
+      window.localStorage.setItem(FRIEND_KEY, JSON.stringify(next));
+      return next;
+    });
+  }
+
+  async function requestFriend(person: Person) {
+    const channel = publicKey.current;
+    if (!channel || !publicSend.current) {
+      setFault("Connect to the public chat before sending a friend request.");
+      setMenu(null);
+      return;
+    }
+    if (blockedRef.current[person.id]) {
+      setFault(`Unblock ${person.name} before sending a friend request.`);
+      setMenu(null);
+      return;
+    }
+    const me = smonHandle(nameRef.current) || ensureSmon();
+    const label = `friends-${freshSecret().slice(0, 6)}`;
+    const secret = `${freshSecret()}k7`;
+    secretRef.current = secret;
+    setRoomName(label);
+    setPrivateRole("creator");
+    hostRef.current = me;
+    setPrivateOn(true);
+    saveFriend({ name: person.name, room: label, pass: secret });
+    const sealed = await sealNote({ name: me, text: "", at: Date.now(), kind: "invite", room: label, pass: secret }, channel.key);
+    await publicSend.current(sealed, person.id);
+    setMenu(null);
+    setTab("private");
+    setThreadOpen(true);
+  }
+
+  async function beginCall(peerId: string) {
+    const room = callRoomRef.current;
+    if (!room) {
+      setFault("Open a private chat before starting a video call.");
+      return;
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+    localCallRef.current?.getTracks().forEach((track) => track.stop());
+    localCallRef.current = stream;
+    setLocalCall(stream);
+    room.addStream(stream, { target: peerId });
+  }
+
+  function hangUp() {
+    const stream = localCallRef.current;
+    if (stream && callRoomRef.current) callRoomRef.current.removeStream(stream);
+    stream?.getTracks().forEach((track) => track.stop());
+    localCallRef.current = null;
+    setLocalCall(null);
+    setRemoteCall(null);
+    setCallAsk("");
+  }
+
   async function copyKey() {
     const secret = secretRef.current;
     const label = roomName.trim();
@@ -1777,8 +1882,8 @@ export default function Room({
   const privatePreview = privateLines.at(-1);
   const sendLabel = tab === "private" && !privateOn && recoveryMode && joinKey.trim().startsWith(ROOM_RECOVERY) ? "Restore room" : "Send";
   const postureTitle = posture === "safe" ? "Network safe" : posture === "probing" ? "Network being probed" : "Network compromised";
-  const lastSelfId = [...lines].reverse().find((line) => line.self)?.id || "";
-  const typingName = typers[tab];
+  const typingNames = typers[tab];
+  const typingLabel = typingNames.length === 0 ? "" : typingNames.length === 1 ? `${typingNames[0]} is typing` : `${typingNames.slice(0, 3).join(", ")} are typing`;
   const youName = smon ? smonHandle(smon) : "You";
   const faces = [
     ...people.map((person) => ({ id: `public:${person.id}`, name: person.name, room: "public" as const })),
@@ -1854,6 +1959,20 @@ export default function Room({
             </button>
           ))}
         </div>
+        {friends.map((friend) => (
+          <button
+            key={friend.room}
+            type="button"
+            className="chat-row"
+            onClick={() => { openPrivate(friend.room, friend.pass, true); setTab("private"); setThreadOpen(true); }}
+          >
+            <span className="chat-avatar" style={{ background: faceColor(friend.name), color: "#fff" }} aria-hidden="true">{initials(friend.name)}</span>
+            <span>
+              <strong>{friend.name}</strong>
+              <em>{people.some((person) => person.name === friend.name) || privatePeople.some((person) => person.name === friend.name) ? "Connected" : "Friend"}</em>
+            </span>
+          </button>
+        ))}
         <button
           type="button"
           className="chat-row"
@@ -1987,16 +2106,17 @@ export default function Room({
         ) : null}
         {incoming ? (
           <div className="chat-banner" role="status" aria-live="polite">
-            <span>{incoming.from} invited you to a private lobby</span>
+            <span>{incoming.room.startsWith("friends-") ? `${incoming.from} sent a friend request` : `${incoming.from} invited you to a private chat`}</span>
             <button
               type="button"
-              title="Join this private room"
+              title={incoming.room.startsWith("friends-") ? "Accept friend request" : "Join this private chat"}
               onClick={() => {
+                if (incoming.room.startsWith("friends-")) saveFriend({ name: incoming.from, room: incoming.room, pass: incoming.pass });
                 openPrivate(incoming.room, incoming.pass, false);
                 setIncoming(null);
               }}
             >
-              Join
+              {incoming.room.startsWith("friends-") ? "Accept" : "Join"}
             </button>
             <button type="button" className="banner-x" aria-label="Close alert" onClick={() => setIncoming(null)}>
               <X size={16} strokeWidth={1.75} />
@@ -2030,6 +2150,26 @@ export default function Room({
         ) : null}
         {recoveryMode && keyNote ? <p className="chat-fault">Recovery key copied</p> : null}
         <div className="chat-stream">
+          {callAsk ? (
+            <div className="chat-banner" role="status">
+              <span>{callAsk} is calling</span>
+              <button type="button" onClick={() => {
+                const peer = privatePeople.find((person) => person.name === callAsk);
+                setCallAsk("");
+                if (!peer) return;
+                void signalSendRef.current("private", "call:accept");
+                void beginCall(peer.id);
+              }}>Accept</button>
+              <button type="button" className="quiet" onClick={() => setCallAsk("")}>Decline</button>
+            </div>
+          ) : null}
+          {localCall || remoteCall ? (
+            <div className="call-stage">
+              <video ref={remoteVideo} autoPlay playsInline />
+              <video ref={localVideo} autoPlay playsInline muted />
+              <button type="button" onClick={hangUp}><Phone size={14} strokeWidth={1.75} /> End</button>
+            </div>
+          ) : null}
           <div className="thread" ref={threadRef}>
             {lines.length === 0 ? (
               tab === "private" && !privateOn && recoveryMode ? (
@@ -2149,7 +2289,11 @@ export default function Room({
                     <button type="button" className="msg-react-open" aria-label="React" onClick={() => setReactOpen((current) => current === line.id ? null : line.id)}>👍</button>
                     <div className="msg-meta">
                       <time>{clockLabel(line.at)}</time>
-                      {line.self && line.id === lastSelfId && seenIds[line.id] ? <span className="msg-seen">Seen</span> : null}
+                      {line.self ? (
+                        <span className="msg-eye" data-read={seenIds[line.id] ? "open" : "closed"} aria-label={seenIds[line.id] ? "Read" : "Not read"}>
+                          {seenIds[line.id] ? <Eye size={12} strokeWidth={1.75} /> : <EyeOff size={12} strokeWidth={1.75} />}
+                        </span>
+                      ) : null}
                     </div>
                   </article>
                 ))}
@@ -2168,7 +2312,8 @@ export default function Room({
               ))}
               {menu && tab === "public" ? (
                 <div className="chat-menu" role="menu" aria-label={menu.name}>
-                  <button type="button" title="Invite to a private room" disabled={Boolean(blocked[menu.id]) || privateRole === "member"} onClick={() => void invitePerson(menu)}>Invite</button>
+                  <button type="button" title="Invite to a private chat" disabled={Boolean(blocked[menu.id]) || privateRole === "member"} onClick={() => void invitePerson(menu)}>Invite</button>
+                  <button type="button" title="Send a friend request" disabled={Boolean(blocked[menu.id])} onClick={() => void requestFriend(menu)}>Friend request</button>
                   {blocked[menu.id] ? (
                     <button type="button" title="Unblock" onClick={() => unblockPerson(menu.id)}>Unblock</button>
                   ) : (
@@ -2178,6 +2323,7 @@ export default function Room({
               ) : null}
               {menu && tab === "private" && privateRole === "creator" ? (
                 <div className="chat-menu" role="menu" aria-label={menu.name}>
+                  <button type="button" title="Start a video call" onClick={() => { const peerId = menu.id; setMenu(null); void signalSendRef.current("private", "call:ask"); void beginCall(peerId); }}>Video call</button>
                   <button type="button" title="Grant steward" onClick={() => grantPerson(menu, "steward")}>Steward</button>
                   <button type="button" title="Grant member" onClick={() => grantPerson(menu, "member")}>Member</button>
                 </div>
@@ -2188,7 +2334,7 @@ export default function Room({
         {tab === "private" && privateOn && activities.length > 0 ? (
           <p className="chat-activity">{activities.map((item) => `${item.name}: ${item.text}`).join(" · ")}</p>
         ) : null}
-        {typingName ? <p className="chat-typing">{typingName} is typing</p> : null}
+        {typingLabel ? <p className="chat-typing">{typingLabel}</p> : null}
         {quoting ? (
           <div className="chat-quote">
             <span>Replying to {quoting.name}</span>
