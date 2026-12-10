@@ -151,6 +151,7 @@ export default function Room({
   invite = null,
   modelReady = false,
   autoPeer = false,
+  quietPeer = false,
   friendRoom = "",
   friendToken = 0,
 }: {
@@ -172,6 +173,8 @@ export default function Room({
   modelReady?: boolean;
   /** Join the public room as this device's own peer as soon as it opens. */
   autoPeer?: boolean;
+  /** Connect without opening the public thread. */
+  quietPeer?: boolean;
   friendRoom?: string;
   friendToken?: number;
 }) {
@@ -210,6 +213,8 @@ export default function Room({
   const [typers, setTypers] = useState<{ public: string[]; private: string[] }>({ public: [], private: [] });
   const [seenIds, setSeenIds] = useState<Record<string, true>>({});
   const [friends, setFriends] = useState<KeptFriend[]>([]);
+  const [privateNet, setPrivateNet] = useState(false);
+  const [friendHere, setFriendHere] = useState<string[]>([]);
   const [previews, setPreviews] = useState<Record<string, { text: string; at: number }>>({});
   const [unreadRooms, setUnreadRooms] = useState<Record<string, number>>({});
   const [prefs, setPrefs] = useState<ChatPrefs>({ display: "", sound: "soft", receipts: true, online: true, requests: true });
@@ -290,6 +295,8 @@ export default function Room({
   const prefsRef = useRef(prefs);
   const friendsRef = useRef<KeptFriend[]>([]);
   const privateOnRef = useRef(false);
+  const privateNetRef = useRef(false);
+  const refreshHereRef = useRef(() => {});
   const connectFriendsRef = useRef<() => void>(() => {});
   const flushFriendRef = useRef<(room: string, key: CryptoKey, send: (payload: SealedMessage) => Promise<void>, peers: () => number) => Promise<void>>(async () => {});
   const friendLinks = useRef(new Map<string, { key: CryptoKey; send: (payload: SealedMessage) => Promise<void>; leave: () => Promise<void>; peers: () => number }>());
@@ -372,8 +379,8 @@ export default function Room({
   }, []);
 
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent("orion-public", { detail: { on: publicOn, peers: publicPeers } }));
-  }, [publicOn, publicPeers]);
+    window.dispatchEvent(new CustomEvent("orion-public", { detail: { on: publicOn, peers: publicOn ? publicPeers : 0, privateNet } }));
+  }, [publicOn, publicPeers, privateNet]);
 
   useEffect(() => {
     onLinkRef.current?.(publicReady);
@@ -1751,10 +1758,8 @@ export default function Room({
   useEffect(() => {
     if (!autoPeer || peerBoot.current) return;
     peerBoot.current = true;
-    connectPublic();
-    setTab("public");
-    setThreadOpen(true);
-  }, [autoPeer]);
+    connectPrivate();
+  }, [autoPeer, quietPeer]);
 
   useEffect(() => {
     const host = (window as Window & { SmoothOrion?: { setThreadOpen?: (open: boolean) => void } }).SmoothOrion;
@@ -1767,6 +1772,37 @@ export default function Room({
       return true;
     };
   }, [narrow, threadOpen]);
+
+  function refreshFriendHere() {
+    const names = friendsRef.current
+      .filter((friend) => (friendLinks.current.get(friend.room)?.peers() || 0) > 0)
+      .map((friend) => friend.name);
+    setFriendHere(names);
+  }
+
+  function connectPrivate() {
+    if (!nameRef.current) {
+      const kept = keptHandle();
+      const handle = kept || ensureSmon();
+      nameRef.current = handle;
+      setSmon(handle);
+      setOwned(Boolean(kept));
+    }
+    privateNetRef.current = true;
+    setPrivateNet(true);
+    connectFriendsRef.current();
+  }
+
+  function disconnectPrivate() {
+    privateNetRef.current = false;
+    setPrivateNet(false);
+    for (const [room, link] of friendLinks.current) {
+      if (privateOnRef.current && roomNameRef.current === room) continue;
+      friendLinks.current.delete(room);
+      void link.leave();
+    }
+    setFriendHere([]);
+  }
 
   function connectPublic() {
     scoreRef.current = 0;
@@ -2161,6 +2197,7 @@ export default function Room({
         peers,
       };
       friendLinks.current.set(friend.room, link);
+      refreshHereRef.current();
       chat.onMessage = (data) => {
         void openNote(data, channel.key).then((message) => {
           if (!message || message.kind !== "chat") return;
@@ -2188,7 +2225,9 @@ export default function Room({
       };
       joined.onPeerJoin = () => {
         void flushFriend(friend.room, channel.key, link.send, peers);
+        refreshHereRef.current();
       };
+      joined.onPeerLeave = () => refreshHereRef.current();
       const hello = await sealNote({ name: smonHandle(nameRef.current), text: prefsRef.current.online ? "" : "quiet", at: Date.now(), kind: "hello", show: prefsRef.current.display }, channel.key);
       await chat.send(hello);
       await flushFriend(friend.room, channel.key, link.send, peers);
@@ -2197,17 +2236,18 @@ export default function Room({
     }
   }
 
-  function connectSeenFriends() {
-    const online = new Set(peopleRef.current.map((person) => person.name));
+  function connectFriends() {
+    if (!privateNetRef.current) return;
     for (const friend of friendsRef.current) {
-      if (!online.has(friend.name)) continue;
+      if (!friend.peer || !friend.room.startsWith("friends-")) continue;
       if (trustRef.current.bonds.some((item) => item.name === friend.name && (item.state === "blocked" || item.state === "removed"))) continue;
       void ensureFriendLink(friend);
     }
   }
 
   flushFriendRef.current = flushFriend;
-  connectFriendsRef.current = connectSeenFriends;
+  connectFriendsRef.current = connectFriends;
+  refreshHereRef.current = refreshFriendHere;
 
   async function copyKey() {
     const secret = secretRef.current;
@@ -2254,9 +2294,12 @@ export default function Room({
   const friendQueue = tab === "private" && privateOn && roomName.startsWith("friends-");
   const ready = tab === "public" ? publicReady : privateReady;
   const count = tab === "public" ? publicPeers : privatePeers;
-  const presence = tab === "public" && !publicOn ? "Off" : !ready ? "Connecting" : count === 0 ? "Just you" : count === 1 ? "1 here" : `${count} here`;
-  const accountLabel = owned ? "Permanent" : "Guest";
   const openFriend = friends.find((item) => item.room === roomName);
+  const friendIsOnline = (name: string) => prefs.online && (friendHere.includes(name) || privatePeople.some((person) => person.name === name));
+  const presence = openFriend
+    ? (friendIsOnline(openFriend.name) ? "Online" : "Offline")
+    : tab === "public" && !publicOn ? "Off" : !ready ? "Connecting" : count === 0 ? "Just you" : count === 1 ? "1 here" : `${count} here`;
+  const accountLabel = owned ? "Permanent" : "Guest";
   const chatTitle = tab === "public" ? "Public" : openFriend ? (openFriend.display || openFriend.name) : privateOn && roomName ? roomName : "Private";
   const needle = find.trim().toLowerCase();
   const roster = (tab === "public" ? people : privatePeople).filter((person) => !needle || person.name.includes(needle));
@@ -2266,11 +2309,19 @@ export default function Room({
   const postureTitle = posture === "safe" ? "Network safe" : posture === "probing" ? "Network being probed" : "Network compromised";
   const typingNames = typers[tab];
   const typingLabel = typingNames.length === 0 ? "" : typingNames.length === 1 ? `${typingNames[0]} is typing` : `${typingNames.slice(0, 3).join(", ")} are typing`;
-  const youName = smon ? smonHandle(smon) : "You";
-  const faces = [
-    ...people.map((person) => ({ id: `public:${person.id}`, name: person.name, room: "public" as const })),
-    ...privatePeople.map((person) => ({ id: `private:${person.id}`, name: person.name, room: "private" as const })),
-  ].filter((person, index, all) => all.findIndex((item) => item.name === person.name) === index).slice(0, 12);
+  const faces = friends.map((friend) => ({
+    id: friend.room,
+    name: friend.display || friend.name,
+    online: friendIsOnline(friend.name),
+  }));
+  useEffect(() => {
+    const names = new Set(prefs.online ? friendHere : []);
+    if (prefs.online && privateOn && roomName.startsWith("friends-") && privatePeers > 0) {
+      const open = friends.find((friend) => friend.room === roomName);
+      if (open) names.add(open.name);
+    }
+    window.dispatchEvent(new CustomEvent("orion-friend-online", { detail: { names: [...names] } }));
+  }, [friendHere, prefs.online, privateOn, roomName, privatePeers, friends]);
   async function acceptBond(bond: Bond) {
     if (!bond.peer || bond.peer.length < 40) {
       setFault("That request has no identity key.");
@@ -2343,6 +2394,16 @@ export default function Room({
         <div className="chat-list-head">
           <h2>Chats</h2>
           <div className="chat-list-tools">
+            <button
+              type="button"
+              title={privateNet ? "Leave the private network" : "Connect privately"}
+              aria-label={privateNet ? "Leave the private network" : "Connect privately"}
+              aria-pressed={privateNet}
+              data-active={privateNet}
+              onClick={() => (privateNet ? disconnectPrivate() : connectPrivate())}
+            >
+              <Link2 size={20} strokeWidth={1.75} />
+            </button>
             <button className="chat-search-toggle" type="button" title="Search" aria-label="Search" aria-pressed={searchOpen} onClick={() => setSearchOpen((open) => !open)}>
               <Search size={20} strokeWidth={1.75} />
             </button>
@@ -2354,11 +2415,12 @@ export default function Room({
             </button>
           </div>
         </div>
+        <p className="chat-net">{privateNet ? (publicOn ? "Private, and listed publicly" : "Private · not listed publicly") : "Private network is off"}</p>
         {network ? (
           <TrustPanel
             book={trustBook}
             people={people}
-            online={[...people, ...privatePeople].map((person) => person.name)}
+            online={prefs.online ? friendHere : []}
             onRequest={(person) => void requestFriend(person)}
             onOpen={(bond) => {
               const friend = friends.find((item) => item.room === bond.room) || { name: bond.name, display: bond.display, room: bond.room, pass: "", peer: bond.peer };
@@ -2406,26 +2468,25 @@ export default function Room({
             onChange={(event) => setFind(event.target.value)}
           />
         </label>
-        <div className="chat-faces" aria-label="People here">
+        <div className="chat-faces" aria-label="Friends">
           <button type="button" className="chat-face" onClick={createRoom}>
             <span className="chat-avatar" aria-hidden="true"><Plus size={18} strokeWidth={1.75} /></span>
             <small>New</small>
           </button>
-          <button type="button" className="chat-face" onClick={() => { setTab("public"); setMenu(null); setThreadOpen(true); }}>
-            <span className="chat-avatar" style={{ background: faceColor(youName), color: "#fff" }} aria-hidden="true">{initials(youName)}</span>
-            <small>You</small>
-          </button>
-          {faces.map((person) => (
-            <button
-              key={person.id}
-              type="button"
-              className="chat-face"
-              onClick={() => { setTab(person.room); setMenu(null); setThreadOpen(true); }}
-            >
-              <span className="chat-avatar" style={{ background: faceColor(person.name), color: "#fff" }} aria-hidden="true">{initials(person.name)}</span>
-              <small>{person.name}</small>
-            </button>
-          ))}
+          {faces.map((person) => {
+            const friend = friends.find((item) => item.room === person.id);
+            return (
+              <button
+                key={person.id}
+                type="button"
+                className="chat-face"
+                onClick={() => { if (friend) { openFriendRoom(friend); setThreadOpen(true); } }}
+              >
+                <span className="chat-avatar" data-online={person.online ? "on" : "off"} style={{ background: faceColor(person.name), color: "#fff" }} aria-hidden="true">{initials(person.name)}</span>
+                <small>{person.name}</small>
+              </button>
+            );
+          })}
         </div>
         <div className="chat-filters" role="tablist" aria-label="Chat filters">
           {([
@@ -2447,10 +2508,10 @@ export default function Room({
             hidden={(listFilter === "public") || (listFilter === "unread" && !unreadRooms[friend.room]) || Boolean(needle && !`${friend.display} ${friend.name} ${previews[friend.room]?.text || ""}`.toLowerCase().includes(needle))}
             onClick={() => { openFriendRoom(friend); setThreadOpen(true); setUnreadRooms((current) => ({ ...current, [friend.room]: 0 })); }}
           >
-            <span className="chat-avatar" style={{ background: faceColor(friend.display || friend.name), color: "#fff" }} aria-hidden="true">{initials(friend.display || friend.name)}</span>
+            <span className="chat-avatar" data-online={friendIsOnline(friend.name) ? "on" : "off"} style={{ background: faceColor(friend.display || friend.name), color: "#fff" }} aria-hidden="true">{initials(friend.display || friend.name)}</span>
             <span>
               <strong>{friend.display || friend.name}</strong>
-              <em>{previews[friend.room]?.text || (prefs.online && (people.some((person) => person.name === friend.name) || privatePeople.some((person) => person.name === friend.name)) ? "online" : "Tap to open")}</em>
+              <em>{previews[friend.room]?.text || (friendIsOnline(friend.name) ? "Online" : "Offline")}</em>
             </span>
             <span className="chat-row-meta">
               {previews[friend.room]?.at ? <time>{clockLabel(previews[friend.room].at)}</time> : null}

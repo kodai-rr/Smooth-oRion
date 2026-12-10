@@ -106,10 +106,11 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
   const [view, setView] = useState<View>("dashboard");
   const [tvOn, setTvOn] = useState(false);
   const [floatTv, setFloatTv] = useState(false);
-  const [roomOpen, setRoomOpen] = useState(shell === "android");
+  const [roomOpen, setRoomOpen] = useState(true);
+  const [onlineFriends, setOnlineFriends] = useState<string[]>([]);
   const [syncNames, setSyncNames] = useState(false);
   const [roomOn, setRoomOn] = useState(false);
-  const [network, setNetwork] = useState<{ on: boolean; peers: number; since: number | null }>({ on: false, peers: 0, since: null });
+  const [network, setNetwork] = useState<{ on: boolean; peers: number; since: number | null; privateNet: boolean }>({ on: false, peers: 0, since: null, privateNet: false });
   const [watched, setWatched] = useState<WatchedStation[]>([]);
   const [friendOpen, setFriendOpen] = useState<{ room: string; token: number } | null>(null);
   const [shareRooms, setShareRooms] = useState({ public: false, private: false });
@@ -207,10 +208,11 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
 
   useEffect(() => {
     const onPublic = (event: Event) => {
-      const detail = (event as CustomEvent<{ on?: boolean; peers?: number }>).detail;
+      const detail = (event as CustomEvent<{ on?: boolean; peers?: number; privateNet?: boolean }>).detail;
       const on = Boolean(detail?.on);
       const peers = typeof detail?.peers === "number" ? detail.peers : 0;
-      setNetwork((current) => ({ on, peers, since: on ? current.since ?? Date.now() : null }));
+      const privateNet = Boolean(detail?.privateNet);
+      setNetwork((current) => ({ on, peers, privateNet, since: on || privateNet ? current.since ?? Date.now() : null }));
     };
     window.addEventListener("orion-public", onPublic);
     return () => window.removeEventListener("orion-public", onPublic);
@@ -676,6 +678,15 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
     return () => document.removeEventListener("fullscreenchange", sync);
   }, []);
 
+  useEffect(() => {
+    const onOnline = (event: Event) => {
+      const names = (event as CustomEvent<{ names?: string[] }>).detail?.names;
+      setOnlineFriends(Array.isArray(names) ? names : []);
+    };
+    window.addEventListener("orion-friend-online", onOnline);
+    return () => window.removeEventListener("orion-friend-online", onOnline);
+  }, []);
+
   function go(next: View) {
     if (next !== "stations" && view === "stations" && tvOn) setFloatTv(true);
     if (next === "stations") setFloatTv(false);
@@ -930,6 +941,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
             onConnect={() => void connectSpotify()}
             onOpen={(next) => go(next)}
             onWatch={(id) => void openWatched(id)}
+            onlineFriends={onlineFriends}
             onFriend={(room) => {
               setRoomOpen(true);
               setFriendOpen({ room, token: Date.now() });
@@ -941,7 +953,8 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
         {roomOpen || view === "stations" ? (
           <div className="room-slot" hidden={view !== "room"}>
             <Room
-              autoPeer={shell === "android"}
+              autoPeer
+              quietPeer={shell !== "android"}
               onLink={setRoomOn}
               onName={setSmon}
               onRooms={setShareRooms}
@@ -1639,18 +1652,20 @@ function Dashboard({
   onOpen,
   onWatch,
   onFriend,
+  onlineFriends,
 }: {
   status: Status | null;
   now: Track | null;
   recent: RecentTrack[];
   syncedAt: number;
   tick: number;
-  network: { on: boolean; peers: number; since: number | null };
+  network: { on: boolean; peers: number; since: number | null; privateNet: boolean };
   watched: WatchedStation[];
   onConnect: () => void;
   onOpen: (view: View) => void;
   onWatch: (id: string) => void;
   onFriend: (room: string) => void;
+  onlineFriends: string[];
 }) {
   const stats = status?.stats ?? { replies: 0, drafts: 0, posts: 0, days: {} };
   const days = lastDays(stats);
@@ -1680,7 +1695,7 @@ function Dashboard({
     return () => window.clearInterval(timer);
   }, [network.since]);
   void tick;
-  const peers = network.on ? (network.peers === 0 ? "Just you" : network.peers === 1 ? "1 peer" : `${network.peers} peers`) : "Not connected";
+  const peers = network.on ? (network.peers === 0 ? "Public" : "Public") : network.privateNet ? "Private" : "Not connected";
   const tvCount = watched.filter((station) => station.kind === "tv").length;
   const radioCount = watched.filter((station) => station.kind === "radio").length;
   const otherCount = Math.max(0, watched.length - tvCount - radioCount);
@@ -1704,10 +1719,10 @@ function Dashboard({
           {now?.art ? <img src={now.art} alt="" /> : <div className="dash-hero-wash" />}
           <div className="dash-hero-copy">
             <p className="dash-kicker">
-              <i data-on={network.on ? "true" : "false"} />
-              {now ? (now.isPlaying ? "Now playing" : "Paused") : network.on ? "Live" : "Studio"}
+              <i data-on={network.on || network.privateNet ? "true" : "false"} />
+              {now ? (now.isPlaying ? "Now playing" : "Paused") : network.on ? "Public" : network.privateNet ? "Private" : "Studio"}
             </p>
-            <h2>{now ? now.title : network.on ? peers : "Smooth Orion"}</h2>
+            <h2>{now ? now.title : network.on ? "Public" : network.privateNet ? "Private" : "Smooth Orion"}</h2>
             <p>
               {now
                 ? `${now.artists}${now.album ? ` · ${now.album}` : ""}`
@@ -1745,9 +1760,9 @@ function Dashboard({
 
       <div className="dash-kpis">
         <article>
-          <span>Public network</span>
-          <strong>{network.on ? network.peers : "Off"}</strong>
-          <em>{peers}</em>
+          <span>{network.on ? "Public network" : "Network"}</span>
+          <strong>{network.on ? "Public" : network.privateNet ? "Private" : "Off"}</strong>
+          <em>{network.on ? "Listed publicly" : network.privateNet ? "Friends only" : peers}</em>
         </article>
         <article>
           <span>Connected</span>
@@ -1821,7 +1836,7 @@ function Dashboard({
               <li key={friend.room}>
                 <button type="button" onClick={() => onFriend(friend.room)}>
                   <strong>{friend.display || friend.name}</strong>
-                  {friend.display && friend.display !== friend.name ? <span>{friend.name}</span> : null}
+                  <span data-online={onlineFriends.includes(friend.name) ? "on" : "off"}>{onlineFriends.includes(friend.name) ? "Online" : "Offline"}</span>
                 </button>
               </li>
             ))}
