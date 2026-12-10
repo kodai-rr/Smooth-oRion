@@ -7,6 +7,7 @@ import Room from "./room";
 import EyeView from "./eye";
 import Broadcast from "./broadcast";
 import { stationById } from "@/lib/broadcast";
+import { loadFriends, type KeptFriend } from "@/lib/chat-keep";
 import { modelLabel, PROVIDERS, type ProviderId } from "@/lib/models";
 import pkg from "@/package.json";
 import { keptHandle } from "@/lib/name-chain";
@@ -110,6 +111,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
   const [roomOn, setRoomOn] = useState(false);
   const [network, setNetwork] = useState<{ on: boolean; peers: number; since: number | null }>({ on: false, peers: 0, since: null });
   const [watched, setWatched] = useState<WatchedStation[]>([]);
+  const [friendOpen, setFriendOpen] = useState<{ room: string; token: number } | null>(null);
   const [shareRooms, setShareRooms] = useState({ public: false, private: false });
   const [liveChat, setLiveChat] = useState<{
     lines: { id: string; name: string; text: string; self: boolean; at: number }[];
@@ -928,6 +930,11 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
             onConnect={() => void connectSpotify()}
             onOpen={(next) => go(next)}
             onWatch={(id) => void openWatched(id)}
+            onFriend={(room) => {
+              setRoomOpen(true);
+              setFriendOpen({ room, token: Date.now() });
+              go("room");
+            }}
           />
         ) : null}
 
@@ -943,6 +950,8 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
               onOpenAccount={() => go("account")}
               modelReady={Boolean(status?.llm)}
               syncNames={syncNames}
+              friendRoom={friendOpen?.room || ""}
+              friendToken={friendOpen?.token || 0}
               activity={[heading.title, now?.title].filter(Boolean).join(" · ")}
             />
           </div>
@@ -1629,6 +1638,7 @@ function Dashboard({
   onConnect,
   onOpen,
   onWatch,
+  onFriend,
 }: {
   status: Status | null;
   now: Track | null;
@@ -1640,6 +1650,7 @@ function Dashboard({
   onConnect: () => void;
   onOpen: (view: View) => void;
   onWatch: (id: string) => void;
+  onFriend: (room: string) => void;
 }) {
   const stats = status?.stats ?? { replies: 0, drafts: 0, posts: 0, days: {} };
   const days = lastDays(stats);
@@ -1648,6 +1659,21 @@ function Dashboard({
     ? Math.min(now.durationMs || 0, now.progressMs + (now.isPlaying ? Date.now() - syncedAt : 0))
     : 0;
   const [moment, setMoment] = useState(() => Date.now());
+  const [friends, setFriends] = useState<KeptFriend[]>([]);
+  useEffect(() => {
+    let gone = false;
+    const pull = () => {
+      void loadFriends().then((rows) => {
+        if (!gone) setFriends(rows.filter((item) => !item.blocked));
+      });
+    };
+    pull();
+    window.addEventListener("orion-friends", pull);
+    return () => {
+      gone = true;
+      window.removeEventListener("orion-friends", pull);
+    };
+  }, []);
   useEffect(() => {
     if (!network.since) return;
     const timer = window.setInterval(() => setMoment(Date.now()), 1000);
@@ -1783,6 +1809,27 @@ function Dashboard({
           </div>
         </article>
       </div>
+
+      <article className="dash-panel">
+        <header>
+          <h2>Friends</h2>
+          <button type="button" onClick={() => onOpen("room")}>Chat</button>
+        </header>
+        {friends.length ? (
+          <ul className="dash-friends">
+            {friends.map((friend) => (
+              <li key={friend.room}>
+                <button type="button" onClick={() => onFriend(friend.room)}>
+                  <strong>{friend.display || friend.name}</strong>
+                  {friend.display && friend.display !== friend.name ? <span>{friend.name}</span> : null}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="dash-note">Friends you add in Chat show up here.</p>
+        )}
+      </article>
 
       <article className="dash-panel">
         <header>

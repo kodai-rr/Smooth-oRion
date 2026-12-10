@@ -14,6 +14,7 @@ export type KeptLine = {
   self: boolean;
   at: number;
   quote?: { id: string; name: string; text: string };
+  sent?: boolean;
 };
 
 export type ChatPrefs = {

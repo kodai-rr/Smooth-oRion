@@ -16,7 +16,7 @@ import { addProbe, type Posture } from "@/lib/posture";
 import { assignLinkGuest, burnGuest, clearLinkGuest, ensureSmon, linkGuestName, replaceLinkGuest, smonHandle } from "@/lib/smon";
 
 type Quote = { id: string; name: string; text: string };
-type Line = { id: string; peerId: string; name: string; text: string; self: boolean; at: number; quote?: Quote };
+type Line = { id: string; peerId: string; name: string; text: string; self: boolean; at: number; quote?: Quote; sent?: boolean };
 const REACTS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
 function clockLabel(at: number) {
@@ -151,6 +151,8 @@ export default function Room({
   invite = null,
   modelReady = false,
   autoPeer = false,
+  friendRoom = "",
+  friendToken = 0,
 }: {
   onLink?: (linked: boolean) => void;
   onName?: (name: string) => void;
@@ -170,6 +172,8 @@ export default function Room({
   modelReady?: boolean;
   /** Join the public room as this device's own peer as soon as it opens. */
   autoPeer?: boolean;
+  friendRoom?: string;
+  friendToken?: number;
 }) {
   const [smon, setSmon] = useState("");
   const [tab, setTab] = useState<"public" | "private">(invite ? "private" : "public");
@@ -211,7 +215,8 @@ export default function Room({
   const [prefs, setPrefs] = useState<ChatPrefs>({ display: "", sound: "soft", receipts: true, online: true, requests: true });
   const [localCall, setLocalCall] = useState<MediaStream | null>(null);
   const [remoteCall, setRemoteCall] = useState<MediaStream | null>(null);
-  const [callAsk, setCallAsk] = useState("");
+  const [callAsk, setCallAsk] = useState<{ name: string; kind: "audio" | "video" } | null>(null);
+  const [callKind, setCallKind] = useState<"audio" | "video" | null>(null);
   const [unread, setUnread] = useState({ public: 0, private: 0 });
   const [reactOpen, setReactOpen] = useState<string | null>(null);
   const pressTimer = useRef(0);
@@ -284,6 +289,11 @@ export default function Room({
   const threadOpenRef = useRef(false);
   const prefsRef = useRef(prefs);
   const friendsRef = useRef<KeptFriend[]>([]);
+  const privateOnRef = useRef(false);
+  const connectFriendsRef = useRef<() => void>(() => {});
+  const flushFriendRef = useRef<(room: string, key: CryptoKey, send: (payload: SealedMessage) => Promise<void>, peers: () => number) => Promise<void>>(async () => {});
+  const friendLinks = useRef(new Map<string, { key: CryptoKey; send: (payload: SealedMessage) => Promise<void>; leave: () => Promise<void>; peers: () => number }>());
+  const friendLinkStarting = useRef(new Set<string>());
   const trustRef = useRef<TrustBook>({ bonds: [], events: [], privacy: { discover: "room", silentDecline: false } });
   const blockedFriendsRef = useRef<KeptFriend[]>([]);
   const nameRef = useRef("");
@@ -311,6 +321,7 @@ export default function Room({
   const threadRef = useRef<HTMLDivElement>(null);
   const localVideo = useRef<HTMLVideoElement>(null);
   const remoteVideo = useRef<HTMLVideoElement>(null);
+  const remoteAudio = useRef<HTMLAudioElement>(null);
   onLinkRef.current = onLink;
   onNameRef.current = onName;
   onAirRef.current = onAir;
@@ -506,6 +517,7 @@ export default function Room({
         setPeople(next);
         setLiveNames(next.map((person) => person.name));
         window.dispatchEvent(new Event("orion-chain"));
+        connectFriendsRef.current();
       };
       const announce = () => {
         const key = publicKey.current?.key;
@@ -892,6 +904,13 @@ export default function Room({
     const secret = secretRef.current;
     if (friendRoom ? roomLabel.length < 2 : roomLabel.length < 2 || secret.length < 8) return;
     let cancelled = false;
+    if (friendRoom) {
+      const held = friendLinks.current.get(roomLabel);
+      if (held) {
+        friendLinks.current.delete(roomLabel);
+        void held.leave();
+      }
+    }
     if (roomLabel.startsWith("friends-")) {
       void readChat(roomLabel).then((kept) => {
         if (cancelled) return;
@@ -1007,27 +1026,16 @@ export default function Room({
           standInReplyRef.current("private", line);
         });
       };
-      room.onPeerJoin = () => setPrivatePeers(Object.keys(room.getPeers()).length);
+      room.onPeerJoin = () => {
+        setPrivatePeers(Object.keys(room.getPeers()).length);
+        if (roomLabel.startsWith("friends-")) void flushFriendRef.current(roomLabel, channel.key, (payload) => chat.send(payload), () => Object.keys(room.getPeers()).length);
+      };
       room.onPeerLeave = (peerId) => {
         setPrivatePeers(Object.keys(room.getPeers()).length);
         setPrivatePeople((current) => current.filter((person) => person.id !== peerId));
         setMenu((current) => (current?.id === peerId ? null : current));
       };
-      if (roomLabel.startsWith("friends-")) {
-        const history = await readChat(roomLabel);
-        for (const line of history.filter((item) => item.self).slice(-40)) {
-          if (cancelled) return;
-          const sealed = await sealNote({
-            name: smonHandle(nameRef.current),
-            show: prefsRef.current.display,
-            text: line.text,
-            at: line.at,
-            kind: "chat",
-            id: line.id,
-          }, channel.key);
-          await chat.send(sealed);
-        }
-      }
+      if (roomLabel.startsWith("friends-")) await flushFriendRef.current(roomLabel, channel.key, (payload) => chat.send(payload), () => Object.keys(room.getPeers()).length);
       setPrivateReady(true);
       setFault("");
     })().catch(() => {
@@ -1050,10 +1058,12 @@ export default function Room({
       privateKey.current = null;
       setPrivateReady(false);
       setPrivatePeers(0);
+      setCallKind(null);
       privateLinesRef.current = [];
       setPrivateLines([]);
       setActivities([]);
       void leave?.();
+      queueMicrotask(() => connectFriendsRef.current());
     };
   }, [privateOn, roomName, peerEpoch]);
 
@@ -1107,7 +1117,7 @@ export default function Room({
     setPrivateLines(next);
     const room = roomNameRef.current;
     if (!room.startsWith("friends-")) return;
-    const kept: KeptLine[] = next.map((item) => ({ id: item.id, name: item.name, text: item.text, self: item.self, at: item.at, quote: item.quote }));
+    const kept: KeptLine[] = next.map((item) => ({ id: item.id, name: item.name, text: item.text, self: item.self, at: item.at, quote: item.quote, sent: item.self ? item.sent === true : undefined }));
     void keepChat(room, kept);
     setPreviews((current) => ({ ...current, [room]: { text: excerpt(line.text), at: line.at } }));
     return true;
@@ -1115,13 +1125,22 @@ export default function Room({
 
   async function deliver(which: "public" | "private", text: string, quote?: Quote | null) {
     const clean = text.replace(/\s+/g, " ").trim().slice(0, 500);
+    if (!clean) return false;
     const channel = which === "public" ? publicKey.current : privateKey.current;
     const send = which === "public" ? publicSend.current : privateSend.current;
-    if (!clean || !channel || !send) return false;
-    const hidden = sealAddresses(clean, browserAddressKey().publicKey);
+    const room = roomNameRef.current;
+    const friendRoom = which === "private" && room.startsWith("friends-");
     const id = crypto.randomUUID();
     const handle = smonHandle(nameRef.current);
     const show = prefsRef.current.display;
+    const line: Line = { id, peerId: "self", name: show || handle, text: clean, self: true, at: Date.now(), quote: quote || undefined, sent: false };
+    if (!channel || !send) {
+      if (!friendRoom) return false;
+      rememberLine(which, line);
+      connectFriendsRef.current();
+      return true;
+    }
+    const hidden = sealAddresses(clean, browserAddressKey().publicKey);
     const sealed = await sealNote({
       name: handle,
       show,
@@ -1132,8 +1151,15 @@ export default function Room({
       reply: quote?.id,
       replyText: quote ? `${quote.name}: ${quote.text}`.slice(0, 140) : "",
     }, channel.key);
-    rememberLine(which, { id, peerId: "self", name: show || handle, text: clean, self: true, at: Date.now(), quote: quote || undefined });
+    rememberLine(which, line);
     await send(sealed);
+    if (!friendRoom) return true;
+    const marked = privateLinesRef.current.map((item) => item.id === id ? { ...item, sent: true } : item);
+    privateLinesRef.current = marked;
+    setPrivateLines(marked);
+    const history = await readChat(room);
+    await keepChat(room, history.map((item) => item.id === id ? { ...item, sent: true } : item));
+    await flushFriendRef.current(room, channel.key, send, () => privatePeers > 0 ? 1 : 0);
     return true;
   }
 
@@ -1156,8 +1182,19 @@ export default function Room({
       }, 2800);
       return;
     }
-    if (text === "call:ask" && which === "private") {
-      setCallAsk(name);
+    if (which === "private" && (text === "call:ask" || text === "call:ask:video" || text === "call:ask:audio")) {
+      setCallAsk({ name, kind: text === "call:ask:audio" ? "audio" : "video" });
+      return;
+    }
+    if (text === "call:end" && which === "private") {
+      const stream = localCallRef.current;
+      if (stream && callRoomRef.current) callRoomRef.current.removeStream(stream);
+      stream?.getTracks().forEach((track) => track.stop());
+      localCallRef.current = null;
+      setLocalCall(null);
+      setRemoteCall(null);
+      setCallKind(null);
+      setCallAsk(null);
       return;
     }
     if (text === "call:accept") return;
@@ -1184,13 +1221,15 @@ export default function Room({
   }, [localCall]);
 
   useEffect(() => {
-    if (remoteVideo.current) remoteVideo.current.srcObject = remoteCall;
-  }, [remoteCall]);
+    if (remoteVideo.current) remoteVideo.current.srcObject = callKind === "video" ? remoteCall : null;
+    if (remoteAudio.current) remoteAudio.current.srcObject = callKind === "audio" ? remoteCall : null;
+  }, [remoteCall, callKind]);
 
   useEffect(() => {
     roomNameRef.current = roomName;
     threadOpenRef.current = threadOpen;
-  }, [roomName, threadOpen]);
+    privateOnRef.current = privateOn;
+  }, [roomName, threadOpen, privateOn]);
 
   useEffect(() => {
     prefsRef.current = prefs;
@@ -1219,6 +1258,7 @@ export default function Room({
       const trust = await loadTrust();
       trustRef.current = trust;
       setTrustBook(trust);
+      connectFriendsRef.current();
       const next: Record<string, { text: string; at: number }> = {};
       for (const friend of visible) {
         const lines = await readChat(friend.room);
@@ -1887,6 +1927,7 @@ export default function Room({
     friendsRef.current = visible;
     setFriends(visible);
     void saveFriends([...visible, ...blockedFriendsRef.current]);
+    window.dispatchEvent(new Event("orion-friends"));
   }
 
   function noteDisplay(username: string, show: string) {
@@ -1916,6 +1957,7 @@ export default function Room({
       return;
     }
     commitFriends(current.map((item) => (item.room === room ? { ...item, peer, pass: "" } : item)));
+    connectFriendsRef.current();
     if (roomNameRef.current === room) setPeerEpoch((value) => value + 1);
     void fingerprintOf(peer).then((mark) => {
       const friend = friendsRef.current.find((item) => item.room === room);
@@ -1925,6 +1967,16 @@ export default function Room({
       void saveTrust(nextBook);
     });
   }
+
+  useEffect(() => {
+    if (!friendToken || !friendRoom) return;
+    void loadFriends().then((rows) => {
+      const friend = rows.find((item) => item.room === friendRoom && !item.blocked);
+      if (!friend) return;
+      openFriendRoom(friend);
+      setThreadOpen(true);
+    });
+  }, [friendToken, friendRoom]);
 
   function openFriendRoom(friend: KeptFriend) {
     setFault(friend.peer ? "" : "Waiting for your friend. This chat has no room key.");
@@ -1959,6 +2011,11 @@ export default function Room({
   }
 
   function removeFriend(friend: KeptFriend, block: boolean) {
+    const link = friendLinks.current.get(friend.room);
+    if (link) {
+      friendLinks.current.delete(friend.room);
+      void link.leave();
+    }
     rememberRemoved(friend, block);
     if (block) blockedFriendsRef.current = [{ ...friend, blocked: true }, ...blockedFriendsRef.current.filter((item) => item.name !== friend.name)];
     commitFriends(friendsRef.current.filter((item) => item.room !== friend.room));
@@ -1979,14 +2036,15 @@ export default function Room({
     setPrivateLines([]);
   }
 
-  function startVideo() {
+  function placeCall(kind: "audio" | "video") {
+    if (tabRef.current !== "private" || !privateOnRef.current) return;
     const peer = privatePeople[0];
     if (!peer) {
-      setFault("Your friend is not connected yet.");
+      setFault("The other person is not connected yet.");
       return;
     }
-    void signalSendRef.current("private", "call:ask");
-    void beginCall(peer.id);
+    void signalSendRef.current("private", kind === "audio" ? "call:ask:audio" : "call:ask:video");
+    void beginCall(peer.id, kind);
   }
 
   async function requestFriend(person: Person) {
@@ -2022,17 +2080,22 @@ export default function Room({
     setThreadOpen(true);
   }
 
-  async function beginCall(peerId: string) {
+  async function beginCall(peerId: string, kind: "audio" | "video") {
     const room = callRoomRef.current;
-    if (!room) {
-      setFault("Open a private chat before starting a video call.");
+    if (!room || tabRef.current !== "private" || !privateOnRef.current) {
+      setFault("Open a private chat before starting a call.");
       return;
     }
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
-    localCallRef.current?.getTracks().forEach((track) => track.stop());
-    localCallRef.current = stream;
-    setLocalCall(stream);
-    room.addStream(stream, { target: peerId });
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: kind === "video" });
+      localCallRef.current?.getTracks().forEach((track) => track.stop());
+      localCallRef.current = stream;
+      setCallKind(kind);
+      setLocalCall(stream);
+      room.addStream(stream, { target: peerId });
+    } catch {
+      setFault(kind === "video" ? "The camera or microphone is not available." : "The microphone is not available.");
+    }
   }
 
   function hangUp() {
@@ -2042,8 +2105,109 @@ export default function Room({
     localCallRef.current = null;
     setLocalCall(null);
     setRemoteCall(null);
-    setCallAsk("");
+    setCallKind(null);
+    setCallAsk(null);
+    void signalSendRef.current("private", "call:end");
   }
+
+  async function flushFriend(room: string, key: CryptoKey, send: (payload: SealedMessage) => Promise<void>, peers: () => number) {
+    if (peers() < 1) return;
+    const history = await readChat(room);
+    const pending = history.filter((item) => item.self && item.sent !== true).slice(-40);
+    if (!pending.length) return;
+    const done = new Set<string>();
+    for (const line of pending) {
+      const sealed = await sealNote({
+        name: smonHandle(nameRef.current),
+        show: prefsRef.current.display,
+        text: line.text,
+        at: line.at,
+        kind: "chat",
+        id: line.id,
+      }, key);
+      await send(sealed);
+      done.add(line.id);
+    }
+    await keepChat(room, history.map((item) => done.has(item.id) ? { ...item, sent: true } : item));
+    if (roomNameRef.current !== room) return;
+    const marked = privateLinesRef.current.map((item) => done.has(item.id) ? { ...item, sent: true } : item);
+    privateLinesRef.current = marked;
+    setPrivateLines(marked);
+  }
+
+  async function ensureFriendLink(friend: KeptFriend) {
+    if (!friend.peer || !friend.room.startsWith("friends-")) return;
+    const existing = friendLinks.current.get(friend.room);
+    if (existing) {
+      await flushFriend(friend.room, existing.key, existing.send, existing.peers);
+      return;
+    }
+    if (friendLinkStarting.current.has(friend.room)) return;
+    if (privateOnRef.current && roomNameRef.current === friend.room) return;
+    friendLinkStarting.current.add(friend.room);
+    try {
+      const bits = await friendSharedBits(friend.peer);
+      if (!bits || (privateOnRef.current && roomNameRef.current === friend.room)) return;
+      const channel = await openFriendChannel(friend.room, bits);
+      const { joinRoom } = await import("trystero");
+      const { sealedPeerConnection } = await import("@/lib/sealed-rtc");
+      const joined = joinRoom({ appId: APP_ID, password: channel.password, rtcPolyfill: sealedPeerConnection() }, channel.roomId);
+      const chat = joined.makeAction<SealedMessage>("chat");
+      const peers = () => Object.keys(joined.getPeers()).length;
+      const link = {
+        key: channel.key,
+        send: (payload: SealedMessage) => chat.send(payload),
+        leave: () => joined.leave(),
+        peers,
+      };
+      friendLinks.current.set(friend.room, link);
+      chat.onMessage = (data) => {
+        void openNote(data, channel.key).then((message) => {
+          if (!message || message.kind !== "chat") return;
+          const line: Line = {
+            id: message.id || crypto.randomUUID(),
+            peerId: "friend",
+            name: message.show || smonHandle(message.name),
+            text: showText(message.text),
+            self: false,
+            at: message.at || Date.now(),
+          };
+          if (privateOnRef.current && roomNameRef.current === friend.room) {
+            if (!rememberLine("private", line)) return;
+            pingRoomRef.current("private", `${line.name}: ${line.text}`);
+            return;
+          }
+          void readChat(friend.room).then(async (history) => {
+            if (history.some((item) => item.id === line.id)) return;
+            await keepChat(friend.room, [...history, { id: line.id, name: line.name, text: line.text, self: false, at: line.at }].slice(-200));
+            setPreviews((current) => ({ ...current, [friend.room]: { text: excerpt(line.text), at: line.at } }));
+            setUnreadRooms((current) => ({ ...current, [friend.room]: (current[friend.room] || 0) + 1 }));
+            pingRoomRef.current("private", `${line.name}: ${line.text}`);
+          });
+        });
+      };
+      joined.onPeerJoin = () => {
+        void flushFriend(friend.room, channel.key, link.send, peers);
+      };
+      const hello = await sealNote({ name: smonHandle(nameRef.current), text: prefsRef.current.online ? "" : "quiet", at: Date.now(), kind: "hello", show: prefsRef.current.display }, channel.key);
+      await chat.send(hello);
+      await flushFriend(friend.room, channel.key, link.send, peers);
+    } finally {
+      friendLinkStarting.current.delete(friend.room);
+    }
+  }
+
+  function connectSeenFriends() {
+    const online = new Set(peopleRef.current.map((person) => person.name));
+    for (const friend of friendsRef.current) {
+      if (!online.has(friend.name)) continue;
+      if (trustRef.current.bonds.some((item) => item.name === friend.name && (item.state === "blocked" || item.state === "removed"))) continue;
+      void ensureFriendLink(friend);
+    }
+  }
+
+  flushFriendRef.current = flushFriend;
+  connectFriendsRef.current = connectSeenFriends;
 
   async function copyKey() {
     const secret = secretRef.current;
@@ -2087,6 +2251,7 @@ export default function Room({
   };
 
   const lines = tab === "public" ? publicLines : privateLines;
+  const friendQueue = tab === "private" && privateOn && roomName.startsWith("friends-");
   const ready = tab === "public" ? publicReady : privateReady;
   const count = tab === "public" ? publicPeers : privatePeers;
   const presence = tab === "public" && !publicOn ? "Off" : !ready ? "Connecting" : count === 0 ? "Just you" : count === 1 ? "1 here" : `${count} here`;
@@ -2358,7 +2523,10 @@ export default function Room({
               )
             ) : privateOn ? (
               <>
-                <button type="button" title="Video call" aria-label="Video call" onClick={startVideo}>
+                <button type="button" title="Audio call" aria-label="Audio call" onClick={() => placeCall("audio")}>
+                  <Phone size={18} strokeWidth={1.75} />
+                </button>
+                <button type="button" title="Video call" aria-label="Video call" onClick={() => placeCall("video")}>
                   <Video size={18} strokeWidth={1.75} />
                 </button>
                 {openFriend ? (
@@ -2509,23 +2677,25 @@ export default function Room({
         ) : null}
         {recoveryMode && keyNote ? <p className="chat-fault">Recovery key copied</p> : null}
         <div className="chat-stream">
-          {callAsk ? (
+          {callAsk && tab === "private" ? (
             <div className="chat-banner" role="status">
-              <span>{callAsk} is calling</span>
+              <span>{callAsk.name} is calling{callAsk.kind === "audio" ? " with audio" : " with video"}</span>
               <button type="button" onClick={() => {
-                const peer = privatePeople.find((person) => person.name === callAsk);
-                setCallAsk("");
+                const asking = callAsk;
+                const peer = privatePeople.find((person) => person.name === asking.name);
+                setCallAsk(null);
                 if (!peer) return;
                 void signalSendRef.current("private", "call:accept");
-                void beginCall(peer.id);
+                void beginCall(peer.id, asking.kind);
               }}>Accept</button>
-              <button type="button" className="quiet" onClick={() => setCallAsk("")}>Decline</button>
+              <button type="button" className="quiet" onClick={() => { setCallAsk(null); void signalSendRef.current("private", "call:end"); }}>Decline</button>
             </div>
           ) : null}
-          {localCall || remoteCall ? (
-            <div className="call-stage">
-              <video ref={remoteVideo} autoPlay playsInline />
-              <video ref={localVideo} autoPlay playsInline muted />
+          {tab === "private" && (localCall || remoteCall) ? (
+            <div className="call-stage" data-kind={callKind || "video"}>
+              {callKind === "audio" ? <p className="call-audio">Audio call</p> : <video ref={remoteVideo} autoPlay playsInline />}
+              {callKind === "video" ? <video ref={localVideo} autoPlay playsInline muted /> : null}
+              <audio ref={remoteAudio} autoPlay />
               <button type="button" onClick={hangUp}><Phone size={14} strokeWidth={1.75} /> End</button>
             </div>
           ) : null}
@@ -2682,7 +2852,8 @@ export default function Room({
               ) : null}
               {menu && tab === "private" && privateRole === "creator" ? (
                 <div className="chat-menu" role="menu" aria-label={menu.name}>
-                  <button type="button" title="Start a video call" onClick={() => { const peerId = menu.id; setMenu(null); void signalSendRef.current("private", "call:ask"); void beginCall(peerId); }}>Video call</button>
+                  <button type="button" title="Start an audio call" onClick={() => { const peerId = menu.id; setMenu(null); void signalSendRef.current("private", "call:ask:audio"); void beginCall(peerId, "audio"); }}>Audio call</button>
+                  <button type="button" title="Start a video call" onClick={() => { const peerId = menu.id; setMenu(null); void signalSendRef.current("private", "call:ask:video"); void beginCall(peerId, "video"); }}>Video call</button>
                   <button type="button" title="Grant steward" onClick={() => grantPerson(menu, "steward")}>Steward</button>
                   <button type="button" title="Grant member" onClick={() => grantPerson(menu, "member")}>Member</button>
                 </div>
@@ -2706,7 +2877,7 @@ export default function Room({
           onSubmit={(event) => {
             event.preventDefault();
             const which = tab === "public" ? "public" : "private";
-            if (tab === "private" && !privateReady) {
+            if (tab === "private" && !privateReady && !friendQueue) {
               if (recoveryMode && joinKey.trim()) joinWithKey();
               return;
             }
@@ -2792,13 +2963,13 @@ export default function Room({
               rows={1}
               placeholder="Type a message"
               title="Type a message"
-              disabled={(tab === "public" && (!publicReady || Boolean(nameCheck))) || (tab === "private" && !privateReady)}
+              disabled={(tab === "public" && (!publicReady || Boolean(nameCheck))) || (tab === "private" && !privateReady && !friendQueue)}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
                   if (tab === "public") void sendPublic();
-                  else if (privateReady) void sendPrivate();
+                  else if (privateReady || friendQueue) void sendPrivate();
                 }
               }}
             />
@@ -2817,7 +2988,7 @@ export default function Room({
               type="submit"
               title={sendLabel}
               aria-label={sendLabel}
-              disabled={tab === "public" ? !publicReady || Boolean(nameCheck) || (!draft.trim() && !stagedFile && !stagedSticker) : privateReady ? (!draft.trim() && !stagedFile && !stagedSticker) : !(recoveryMode && joinKey.trim().startsWith(ROOM_RECOVERY))}
+              disabled={tab === "public" ? !publicReady || Boolean(nameCheck) || (!draft.trim() && !stagedFile && !stagedSticker) : (privateReady || friendQueue) ? (!draft.trim() && !stagedFile && !stagedSticker) : !(recoveryMode && joinKey.trim().startsWith(ROOM_RECOVERY))}
             >
               <Send size={16} strokeWidth={1.75} />
             </button>

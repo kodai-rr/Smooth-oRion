@@ -824,7 +824,15 @@ export default function Broadcast({
 
   function phoneWide(on: boolean) {
     const host = (window as Window & { SmoothOrion?: { setWide?: (wide: boolean) => void } }).SmoothOrion;
-    if (host && typeof host.setWide === "function") host.setWide(on);
+    if (host && typeof host.setWide === "function") {
+      host.setWide(on);
+      return true;
+    }
+    const orientation = screen.orientation as ScreenOrientation & { lock?: (mode: string) => Promise<void>; unlock?: () => void };
+    if (!on) {
+      try { orientation.unlock?.(); } catch { /* the browser keeps its own orientation */ }
+    }
+    return false;
   }
 
   function toggleFull() {
@@ -841,10 +849,14 @@ export default function Broadcast({
     if (floating) onFloat?.(false);
     document.documentElement.dataset.wide = "on";
     setFull(true);
-    phoneWide(true);
-    const screen = node as HTMLElement & { webkitRequestFullscreen?: () => void };
-    const request = screen.requestFullscreen?.bind(screen) || screen.webkitRequestFullscreen?.bind(screen);
-    if (request) void Promise.resolve(request()).catch(() => undefined);
+    if (phoneWide(true)) return;
+    const screenNode = node as HTMLElement & { webkitRequestFullscreen?: () => void };
+    const request = screenNode.requestFullscreen?.bind(screenNode) || screenNode.webkitRequestFullscreen?.bind(screenNode);
+    if (!request) return;
+    void Promise.resolve(request()).then(() => {
+      const orientation = screen.orientation as ScreenOrientation & { lock?: (mode: string) => Promise<void> };
+      return orientation.lock?.("landscape");
+    }).catch(() => undefined);
   }
 
   function markShared(where: "public" | "private") {
@@ -1227,9 +1239,8 @@ export default function Broadcast({
                 <div className="air-posters">
                   {section.channels.map((card) => (
                     <button key={card.id} type="button" className="air-poster" data-playing={feed.id === card.id} onClick={() => choose(asSaved({ ...card, kind: kind === "radio" ? "radio" : "tv" }))}>
-                      <span className="air-poster-art">{card.title}</span>
+                      <span className="air-poster-art" aria-hidden="true" />
                       <strong>{card.title}</strong>
-                      <em>{section.name}</em>
                     </button>
                   ))}
                 </div>

@@ -182,9 +182,23 @@ function present(item: CatalogChannel) {
   return rest;
 }
 
+async function catalogChannels(source: CatalogSource) {
+  const channels = await load(source);
+  if (source !== "free") return channels;
+  const org = await load("org");
+  const seen = new Set(channels.map((item) => item.stream));
+  const philippines = org.filter((item) => (item.group === "Philippines" || item.country === "Philippines") && item.stream.startsWith("https://") && !seen.has(item.stream));
+  return [...philippines, ...channels];
+}
+
+function countryOrder(names: string[]) {
+  if (!names.includes("Philippines")) return names;
+  return ["Philippines", ...names.filter((name) => name !== "Philippines")];
+}
+
 export async function listChannels(source: CatalogSource, query: { q?: string; group?: string; offset?: number; limit?: number }) {
   if (source === "radio") return listRadio(query);
-  const channels = await load(source);
+  const channels = await catalogChannels(source);
   const needle = (query.q || "").trim().toLowerCase();
   const group = (query.group || "").trim();
   const allNames: string[] = [];
@@ -234,7 +248,7 @@ export async function listChannels(source: CatalogSource, query: { q?: string; g
       sections: [{ name: group, total: items.length, channels: items.slice(offset, offset + limit).map(present) }],
     };
   }
-  const page = order.slice(offset, offset + 12);
+  const page = countryOrder(order).slice(offset, offset + 12);
   return {
     source,
     total: matched.length,

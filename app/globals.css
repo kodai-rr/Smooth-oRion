@@ -1430,7 +1430,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .air-row h3 { margin: 0; font-size: 0.95rem; letter-spacing: -0.02em; }
 .air-posters { display: flex; gap: 10px; overflow-x: auto; padding: 2px 2px 8px; scroll-snap-type: x mandatory; }
 .air-poster {
-  flex: 0 0 180px;
+  flex: 0 0 148px;
   scroll-snap-align: start;
   border: 0;
   border-radius: 8px;
@@ -1441,16 +1441,19 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   transition: transform 160ms ease;
 }
 .air-poster-art {
-  display: grid;
-  align-items: end;
-  aspect-ratio: 16 / 9;
-  padding: 10px;
+  display: block;
+  height: 56px;
   border-radius: 8px 8px 0 0;
   background: linear-gradient(160deg, color-mix(in srgb, var(--accent, #5ce1ff) 35%, #10202c), #0b1016 72%);
-  font-weight: 700;
 }
-.air-poster strong, .air-poster em { display: block; padding: 6px 8px 0; }
-.air-poster em { color: var(--muted); font-style: normal; font-size: 0.75rem; }
+.air-poster strong {
+  display: block;
+  padding: 6px 8px 0;
+  font-size: 0.82rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .air-poster:hover, .air-poster[data-playing="true"] { transform: scale(1.04); }
 .stations .air-screen .air-overlay {
   opacity: 0;
@@ -1486,6 +1489,11 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .msg-eye[data-read="closed"] { color: var(--muted); }
 .call-stage { display: grid; grid-template-columns: 1.4fr 0.6fr auto; gap: 8px; align-items: end; padding: 8px; }
 .call-stage video { width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 12px; object-fit: cover; }
+.call-stage[data-kind="audio"] { grid-template-columns: 1fr auto; align-items: center; }
+.call-audio { margin: 0; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--cyan, #7adcc8) 18%, transparent); }
+.call-stage button { min-height: 44px; }
+.app.shell-android .call-stage { grid-template-columns: 1fr; }
+.app.shell-android .call-stage video { max-height: 42dvh; }
 .chat-typing { min-height: 1.2em; }
 .air-overlay-btn {
   min-width: 44px;
@@ -2844,6 +2852,23 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .dash-mix li { display: grid; grid-template-columns: 10px 1fr auto; gap: 8px; align-items: center; color: #cfd0d3; font-size: 0.86rem; }
 .dash-mix li i { width: 10px; height: 10px; border-radius: 3px; }
 .dash-mix strong { color: #f4f1f6; font-variant-numeric: tabular-nums; }
+.dash-friends { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.dash-friends button {
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  border: 0;
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.dash-friends strong { font-size: 0.95rem; }
+.dash-friends span { color: #9b9b9b; font-size: 0.78rem; }
 .dash-row {
   display: flex;
   gap: 10px;

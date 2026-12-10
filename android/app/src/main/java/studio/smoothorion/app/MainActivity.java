@@ -1,5 +1,6 @@
 package studio.smoothorion.app;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.NotificationChannel;
@@ -19,6 +20,7 @@ import android.os.Looper;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -55,6 +57,7 @@ public class MainActivity extends AppCompatActivity {
 
     private WebView web;
     private ValueCallback<Uri[]> filePath;
+    private PermissionRequest captureRequest;
     private boolean threadOpen;
     private int safeTop;
     private int safeRight;
@@ -69,7 +72,35 @@ public class MainActivity extends AppCompatActivity {
     private final Handler insetsHandler = new Handler(Looper.getMainLooper());
     private final Runnable publishInsets = this::publishSafeArea;
     private boolean wideRequested;
+    private View customView;
+    private WebChromeClient.CustomViewCallback customCallback;
     private volatile boolean studioPage;
+
+    private final androidx.activity.result.ActivityResultLauncher<String[]> capturePermit = registerForActivityResult(
+        new androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+        result -> {
+            PermissionRequest request = captureRequest;
+            captureRequest = null;
+            if (request == null) return;
+            boolean granted = true;
+            for (Boolean ok : result.values()) {
+                if (!Boolean.TRUE.equals(ok)) granted = false;
+            }
+            if (granted) grantCapture(request);
+            else request.deny();
+        }
+    );
+
+    private void grantCapture(PermissionRequest request) {
+        java.util.ArrayList<String> allow = new java.util.ArrayList<>();
+        for (String resource : request.getResources()) {
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource) || PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
+                allow.add(resource);
+            }
+        }
+        if (allow.isEmpty()) request.deny();
+        else request.grant(allow.toArray(new String[0]));
+    }
 
     private final androidx.activity.result.ActivityResultLauncher<Intent> pick = registerForActivityResult(
         new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
@@ -222,6 +253,64 @@ public class MainActivity extends AppCompatActivity {
                     return false;
                 }
                 return true;
+            }
+
+            @Override
+            public void onShowCustomView(View view, CustomViewCallback callback) {
+                if (customView != null) onHideCustomView();
+                customView = view;
+                customCallback = callback;
+                wideRequested = true;
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                ((android.widget.FrameLayout) getWindow().getDecorView()).addView(view, new android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                ));
+                applyChrome();
+            }
+
+            @Override
+            public void onHideCustomView() {
+                if (customView == null) return;
+                ((android.widget.FrameLayout) getWindow().getDecorView()).removeView(customView);
+                customView = null;
+                if (customCallback != null) customCallback.onCustomViewHidden();
+                customCallback = null;
+                wideRequested = false;
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                applyChrome();
+                if (web != null) web.evaluateJavascript("document.documentElement.dataset.wide='off'", null);
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                java.util.ArrayList<String> needed = new java.util.ArrayList<>();
+                boolean media = false;
+                for (String resource : request.getResources()) {
+                    if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
+                        media = true;
+                        if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                            needed.add(Manifest.permission.CAMERA);
+                        }
+                    }
+                    if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
+                        media = true;
+                        if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            needed.add(Manifest.permission.RECORD_AUDIO);
+                        }
+                    }
+                }
+                if (!media) {
+                    request.deny();
+                    return;
+                }
+                if (needed.isEmpty()) {
+                    grantCapture(request);
+                    return;
+                }
+                if (captureRequest != null) captureRequest.deny();
+                captureRequest = request;
+                capturePermit.launch(needed.toArray(new String[0]));
             }
         });
         CookieManager.getInstance().setAcceptCookie(true);
@@ -416,7 +505,7 @@ public class MainActivity extends AppCompatActivity {
             if (!studioCaller()) return;
             runOnUiThread(() -> {
                 wideRequested = on;
-                setRequestedOrientation(on ? ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                setRequestedOrientation(on ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
                 applyChrome();
             });
         }
