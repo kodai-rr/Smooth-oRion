@@ -30,7 +30,12 @@ export type ChatPrefs = {
   receipts: boolean;
   online: boolean;
   requests: boolean;
+  photo: string;
 };
+
+export function portraitPhoto(value: unknown) {
+  return typeof value === "string" && value.startsWith("data:image/jpeg;base64,") && value.length <= 90000 ? value : "";
+}
 
 const FRIENDS = "smooth-orion-friends-v2";
 const GROUPS = "smooth-orion-groups-v1";
@@ -45,6 +50,7 @@ const DEFAULT_PREFS: ChatPrefs = {
   receipts: true,
   online: true,
   requests: true,
+  photo: "",
 };
 
 function b64(bytes: Uint8Array) {
@@ -237,6 +243,7 @@ export function loadPrefs(): ChatPrefs {
       receipts: parsed.receipts !== false,
       online: parsed.online !== false,
       requests: parsed.requests !== false,
+      photo: portraitPhoto(parsed.photo),
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -244,7 +251,7 @@ export function loadPrefs(): ChatPrefs {
 }
 
 export function savePrefs(prefs: ChatPrefs) {
-  const next = { ...prefs, display: cleanDisplay(prefs.display) };
+  const next = { ...prefs, display: cleanDisplay(prefs.display), photo: portraitPhoto(prefs.photo) };
   window.localStorage.setItem(PREFS, JSON.stringify(next));
   window.dispatchEvent(new CustomEvent("orion-chat-prefs", { detail: next }));
   return next;

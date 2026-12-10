@@ -8,6 +8,7 @@ import { skyFeed } from "@/lib/sky";
 import { bump, emptyStats } from "@/lib/stats";
 import type { SessionData } from "@/lib/types";
 import { ADDRESS_SCHEME } from "@/lib/pqc-address";
+import { releaseAsset, shellPlatform } from "@/lib/shell-host";
 import { UPDATE_REPO, UPDATE_REPO_SLUG } from "@/lib/update-source";
 
 const STORE = "smooth-orion-android-session";
@@ -16,7 +17,8 @@ type Bridge = {
   version?: () => string;
   openUrl?: (url: string) => void;
   beginInstall?: (url: string) => void;
-  httpPost?: (url: string, body: string, contentType: string, authorization: string, apiKey: string) => string;
+  platform?: () => string;
+  httpPost?: (url: string, body: string, contentType: string, authorization: string, apiKey: string) => string | Promise<string>;
 };
 
 function bridge(): Bridge | null {
@@ -241,10 +243,10 @@ async function installUpdate(init?: RequestInit) {
   const body = await readJson(init);
   const tag = typeof body.tag === "string" ? body.tag : "";
   const version = tag.replace(/^v/, "");
-  const url = /^v\d+\.\d+\.\d+$/.test(tag)
-    ? `${UPDATE_REPO}/releases/download/${tag}/Smooth-Orion-android-${version}.apk`
-    : "";
-  if (!url) return json({ error: "That release has no Android package." }, 400);
+  const platform = shellPlatform() || "android";
+  const file = /^v\d+\.\d+\.\d+$/.test(tag) ? releaseAsset(platform, version) : "";
+  const url = file ? `${UPDATE_REPO}/releases/download/${tag}/${file}` : "";
+  if (!url) return json({ error: "That release has no package for this system." }, 400);
   const host = bridge();
   if (!host || typeof host.beginInstall !== "function") {
     if (host && typeof host.openUrl === "function") host.openUrl(url);
@@ -310,7 +312,7 @@ async function street(url: URL) {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return { status: "soon" };
   const host = bridge();
   if (!host || typeof host.httpPost !== "function") return { status: "soon" };
-  const packed = host.httpPost(
+  const packed = await host.httpPost(
     "https://api.kartaview.org/1.0/list/nearby-photos/",
     `lat=${lat.toFixed(5)}&lng=${lon.toFixed(5)}&radius=400&page=1&ipp=3`,
     "application/x-www-form-urlencoded",
@@ -387,7 +389,7 @@ async function posted(url: string, init?: RequestInit) {
   if (!host || typeof host.httpPost !== "function") return fetch(url, init);
   const headers = new Headers(init?.headers);
   const body = typeof init?.body === "string" ? init.body : "";
-  return unpack(host.httpPost(url, body, headers.get("content-type") || "application/json", headers.get("authorization") || "", headers.get("x-api-key") || ""));
+  return unpack(await host.httpPost(url, body, headers.get("content-type") || "application/json", headers.get("authorization") || "", headers.get("x-api-key") || ""));
 }
 
 export function installLocalApi() {

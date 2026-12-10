@@ -3,7 +3,7 @@ import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const root = process.cwd();
-const out = path.join(root, "android/app/src/main/assets/www");
+const out = process.argv[2] ? path.resolve(root, process.argv[2]) : path.join(root, "android/app/src/main/assets/www");
 
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });

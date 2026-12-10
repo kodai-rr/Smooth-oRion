@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import Studio from "../../components/studio";
 import { installLocalApi } from "./local-api";
+import { shellKind } from "./shell-kind";
 import { installKeyboardFit, installTextEntry } from "./text-entry";
 import "../../app/globals.css";
 
@@ -12,4 +13,4 @@ installTextEntry(document);
 installKeyboardFit(document);
 
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<Studio shell="android" />);
+if (root) createRoot(root).render(<Studio shell={shellKind()} />);

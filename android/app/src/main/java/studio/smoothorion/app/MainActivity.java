@@ -511,6 +511,12 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @android.webkit.JavascriptInterface
+        public String platform() {
+            if (!studioCaller()) return "";
+            return "android";
+        }
+
+        @android.webkit.JavascriptInterface
         public String version() {
             if (!studioCaller()) return "";
             try {
@@ -546,40 +552,55 @@ public class MainActivity extends AppCompatActivity {
 
         @android.webkit.JavascriptInterface
         public String httpPost(String url, String body, String contentType, String authorization, String apiKey) {
-            if (!studioCaller()) return "403\ntext/plain\n";
-            HttpURLConnection connection = null;
+            byte[] bytes = body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8);
+            return postHttps(url, bytes, contentType, authorization, apiKey);
+        }
+
+        @android.webkit.JavascriptInterface
+        public String httpPostB64(String url, String bodyB64, String contentType, String authorization, String apiKey) {
             try {
-                URL target = new URL(url);
-                if (!publicHttps(target) || !allowedPost(target.getHost())) {
-                    String encoded = android.util.Base64.encodeToString("That address is not available.".getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
-                    return "400\ntext/plain\n" + encoded;
-                }
-                connection = (HttpURLConnection) target.openConnection();
-                connection.setInstanceFollowRedirects(false);
-                connection.setRequestMethod("POST");
-                connection.setConnectTimeout(15000);
-                connection.setReadTimeout(45000);
-                connection.setDoOutput(true);
-                if (contentType != null && !contentType.isEmpty()) connection.setRequestProperty("Content-Type", contentType);
-                if (authorization != null && !authorization.isEmpty()) connection.setRequestProperty("Authorization", authorization);
-                if (apiKey != null && !apiKey.isEmpty()) connection.setRequestProperty("x-api-key", apiKey);
-                byte[] bytes = body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8);
-                OutputStream out = connection.getOutputStream();
-                out.write(bytes);
-                out.close();
-                int status = connection.getResponseCode();
-                String type = connection.getContentType() == null ? "application/octet-stream" : connection.getContentType();
-                InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
-                byte[] payload = readLimited(stream, 2_000_000);
-                String encoded = android.util.Base64.encodeToString(payload, android.util.Base64.NO_WRAP);
-                return status + "\n" + type + "\n" + encoded;
-            } catch (Exception error) {
-                String message = error.getMessage() == null ? "request failed" : error.getMessage();
-                String encoded = android.util.Base64.encodeToString(message.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
-                return "502\ntext/plain\n" + encoded;
-            } finally {
-                if (connection != null) connection.disconnect();
+                byte[] bytes = bodyB64 == null || bodyB64.isEmpty() ? new byte[0] : android.util.Base64.decode(bodyB64, android.util.Base64.DEFAULT);
+                return postHttps(url, bytes, contentType, authorization, apiKey);
+            } catch (IllegalArgumentException error) {
+                String encoded = android.util.Base64.encodeToString("The audio clip was not valid.".getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                return "400\ntext/plain\n" + encoded;
             }
+        }
+    }
+
+    private String postHttps(String url, byte[] bytes, String contentType, String authorization, String apiKey) {
+        if (!studioCaller()) return "403\ntext/plain\n";
+        HttpURLConnection connection = null;
+        try {
+            URL target = new URL(url);
+            if (!publicHttps(target) || !allowedPost(target.getHost())) {
+                String encoded = android.util.Base64.encodeToString("That address is not available.".getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                return "400\ntext/plain\n" + encoded;
+            }
+            connection = (HttpURLConnection) target.openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(45000);
+            connection.setDoOutput(true);
+            if (contentType != null && !contentType.isEmpty()) connection.setRequestProperty("Content-Type", contentType);
+            if (authorization != null && !authorization.isEmpty()) connection.setRequestProperty("Authorization", authorization);
+            if (apiKey != null && !apiKey.isEmpty()) connection.setRequestProperty("x-api-key", apiKey);
+            OutputStream out = connection.getOutputStream();
+            out.write(bytes == null ? new byte[0] : bytes);
+            out.close();
+            int status = connection.getResponseCode();
+            String type = connection.getContentType() == null ? "application/octet-stream" : connection.getContentType();
+            InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+            byte[] payload = readLimited(stream, 2_000_000);
+            String encoded = android.util.Base64.encodeToString(payload, android.util.Base64.NO_WRAP);
+            return status + "\n" + type + "\n" + encoded;
+        } catch (Exception error) {
+            String message = error.getMessage() == null ? "request failed" : error.getMessage();
+            String encoded = android.util.Base64.encodeToString(message.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+            return "502\ntext/plain\n" + encoded;
+        } finally {
+            if (connection != null) connection.disconnect();
         }
     }
 

@@ -11,6 +11,7 @@ import { loadFriends, type KeptFriend } from "@/lib/chat-keep";
 import { modelLabel, PROVIDERS, type ProviderId } from "@/lib/models";
 import pkg from "@/package.json";
 import { keptHandle } from "@/lib/name-chain";
+import { releaseAsset, shellPlatform } from "@/lib/shell-host";
 import { smonHandle } from "@/lib/smon";
 import {
   AlertCircle,
@@ -102,7 +103,9 @@ const ERRORS: Record<string, string> = {
   spotify_token: "Spotify did not finish signing you in.",
 };
 
-export default function Studio({ shell = "web" }: { shell?: "web" | "android" }) {
+export default function Studio({ shell = "web" }: { shell?: "web" | "android" | "desktop" }) {
+  const phone = shell === "android";
+  const packaged = shell !== "web";
   const [view, setView] = useState<View>("dashboard");
   const [tvOn, setTvOn] = useState(false);
   const [floatTv, setFloatTv] = useState(false);
@@ -110,7 +113,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
   const [onlineFriends, setOnlineFriends] = useState<string[]>([]);
   const [syncNames, setSyncNames] = useState(false);
   const [roomOn, setRoomOn] = useState(false);
-  const [network, setNetwork] = useState<{ on: boolean; peers: number; since: number | null; privateNet: boolean }>({ on: false, peers: 0, since: null, privateNet: false });
+  const [network, setNetwork] = useState<{ on: boolean; peers: number; since: number | null; privateNet: boolean; people: { id: string; name: string }[] }>({ on: false, peers: 0, since: null, privateNet: false, people: [] });
   const [watched, setWatched] = useState<WatchedStation[]>([]);
   const [friendOpen, setFriendOpen] = useState<{ room: string; token: number } | null>(null);
   const [shareRooms, setShareRooms] = useState({ public: false, private: false });
@@ -208,11 +211,14 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
 
   useEffect(() => {
     const onPublic = (event: Event) => {
-      const detail = (event as CustomEvent<{ on?: boolean; peers?: number; privateNet?: boolean }>).detail;
+      const detail = (event as CustomEvent<{ on?: boolean; peers?: number; privateNet?: boolean; people?: { id?: string; name?: string }[] }>).detail;
       const on = Boolean(detail?.on);
       const peers = typeof detail?.peers === "number" ? detail.peers : 0;
       const privateNet = Boolean(detail?.privateNet);
-      setNetwork((current) => ({ on, peers, privateNet, since: on || privateNet ? current.since ?? Date.now() : null }));
+      const people = Array.isArray(detail?.people)
+        ? detail.people.flatMap((person) => (person && typeof person.id === "string" && typeof person.name === "string" && person.name ? [{ id: person.id, name: person.name }] : []))
+        : [];
+      setNetwork((current) => ({ on, peers, privateNet, people, since: on || privateNet ? current.since ?? Date.now() : null }));
     };
     window.addEventListener("orion-public", onPublic);
     return () => window.removeEventListener("orion-public", onPublic);
@@ -495,16 +501,18 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
 
   function openExternal(url: string) {
     const host = (window as Window & { SmoothOrion?: { openUrl?: (value: string) => void } }).SmoothOrion;
-    if (shell === "android" && host && typeof host.openUrl === "function") {
+    if (packaged && host && typeof host.openUrl === "function") {
       host.openUrl(url);
       return;
     }
     window.open(url, "_blank", "noopener,noreferrer");
   }
 
-  function openAndroidPackage(tag: string) {
+  function openPackage(tag: string) {
     const versionName = tag.replace(/^v/, "");
-    openExternal(`https://github.com/kodai-rr/Smooth-oRion/releases/download/${tag}/Smooth-Orion-android-${versionName}.apk`);
+    const file = releaseAsset(shellPlatform() || "android", versionName);
+    if (!file) return;
+    openExternal(`https://github.com/kodai-rr/Smooth-oRion/releases/download/${tag}/${file}`);
   }
 
   async function applyStudioUpdate() {
@@ -520,7 +528,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
     let timer: number | undefined;
     const bridgeWindow = window as Window & { smoothOrionUpdate?: (event: { progress?: number; log?: string; error?: boolean; done?: boolean }) => void };
     try {
-      if (shell === "android") {
+      if (packaged) {
         const outcome = await new Promise<"done" | "failed" | "timeout">((resolve) => {
           let closed = false;
           const close = (value: "done" | "failed" | "timeout") => {
@@ -722,7 +730,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
     : installPhase === "failed"
       ? "Install failed"
       : installPhase === "done"
-        ? shell === "android"
+        ? packaged
           ? "Opened in the browser"
           : "Installed"
         : checking
@@ -743,7 +751,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
   }
 
   return (
-    <div className={`app${shell === "android" ? " shell-android" : ""}${aside ? " rail-aside" : ""}${planet ? " observing" : ""}${view === "eye" || view === "room" ? " fill" : ""}`}>
+    <div className={`app${phone ? " shell-android" : ""}${aside ? " rail-aside" : ""}${planet ? " observing" : ""}${view === "eye" || view === "room" ? " fill" : ""}`}>
       <aside className="rail">
         <div className="brand">
           <div className="seal" aria-hidden="true">古</div>
@@ -979,9 +987,9 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
               livePlay={livePlay}
               rooms={shareRooms}
               liveChat={liveChat}
-              floating={shell === "android" ? false : floatTv}
+              floating={phone ? false : floatTv}
               onAir={setTvOn}
-              onFloat={shell === "android" ? undefined : setFloatTv}
+              onFloat={phone ? undefined : setFloatTv}
               onOpenStations={() => go("stations")}
               onTogether={(id, where) => {
                 const open = where === "private" ? shareRooms.private : shareRooms.public;
@@ -1026,14 +1034,14 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
                     {applying ? "Installing" : installPhase === "failed" ? `Try ${updateInfo.latest.tag} again` : `Install ${updateInfo.latest.tag}`}
                   </button>
                 ) : null}
-                {shell === "android" && updateInfo?.updateAvailable && updateInfo.latest ? (
-                  <button className="secondary" type="button" onClick={() => openAndroidPackage(updateInfo.latest?.tag || "")}>
+                {packaged && updateInfo?.updateAvailable && updateInfo.latest ? (
+                  <button className="secondary" type="button" onClick={() => openPackage(updateInfo.latest?.tag || "")}>
                     Download package
                   </button>
                 ) : null}
               </div>
               {updateInfo?.latest?.url ? (
-                <a href={updateInfo.latest.url} target="_blank" rel="noreferrer" onClick={(event) => { if (shell === "android") { event.preventDefault(); openExternal(updateInfo.latest?.url || ""); } }}>
+                <a href={updateInfo.latest.url} target="_blank" rel="noreferrer" onClick={(event) => { if (packaged) { event.preventDefault(); openExternal(updateInfo.latest?.url || ""); } }}>
                   View the release
                   <ExternalLink size={14} strokeWidth={1.75} />
                 </a>
@@ -1053,7 +1061,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
                 <ul className="release-list">
                   {(updateInfo?.releases || []).map((item) => (
                     <li key={item.tag}>
-                      <a href={item.url} target="_blank" rel="noreferrer" onClick={(event) => { if (shell === "android") { event.preventDefault(); openExternal(item.url); } }}>{item.name || item.tag}</a>
+                      <a href={item.url} target="_blank" rel="noreferrer" onClick={(event) => { if (packaged) { event.preventDefault(); openExternal(item.url); } }}>{item.name || item.tag}</a>
                       <span>{item.tag}{releaseWhen(item.publishedAt) ? ` · ${releaseWhen(item.publishedAt)}` : ""}</span>
                     </li>
                   ))}
@@ -1659,7 +1667,7 @@ function Dashboard({
   recent: RecentTrack[];
   syncedAt: number;
   tick: number;
-  network: { on: boolean; peers: number; since: number | null; privateNet: boolean };
+  network: { on: boolean; peers: number; since: number | null; privateNet: boolean; people: { id: string; name: string }[] };
   watched: WatchedStation[];
   onConnect: () => void;
   onOpen: (view: View) => void;
@@ -1696,6 +1704,13 @@ function Dashboard({
   }, [network.since]);
   void tick;
   const peers = network.on ? (network.peers === 0 ? "Public" : "Public") : network.privateNet ? "Private" : "Not connected";
+  const rankedFriends = [...friends].sort((a, b) => {
+    const onlineA = onlineFriends.includes(a.name) ? 0 : 1;
+    const onlineB = onlineFriends.includes(b.name) ? 0 : 1;
+    if (onlineA !== onlineB) return onlineA - onlineB;
+    return (a.display || a.name).localeCompare(b.display || b.name);
+  });
+  const onlineCount = rankedFriends.filter((friend) => onlineFriends.includes(friend.name)).length;
   const tvCount = watched.filter((station) => station.kind === "tv").length;
   const radioCount = watched.filter((station) => station.kind === "radio").length;
   const otherCount = Math.max(0, watched.length - tvCount - radioCount);
@@ -1756,6 +1771,50 @@ function Dashboard({
             </button>
           ))}
         </div>
+      </div>
+
+      <div className="dash-people">
+        <article className="dash-panel">
+          <header>
+            <h2>Friends</h2>
+            <button type="button" onClick={() => onOpen("room")}>{onlineCount ? `${onlineCount} online` : "Chat"}</button>
+          </header>
+          {rankedFriends.length ? (
+            <ul className="dash-friends">
+              {rankedFriends.map((friend) => (
+                <li key={friend.room}>
+                  <button type="button" onClick={() => onFriend(friend.room)}>
+                    <strong>{friend.display || friend.name}</strong>
+                    <span data-online={onlineFriends.includes(friend.name) ? "on" : "off"}>{onlineFriends.includes(friend.name) ? "Online" : "Offline"}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="dash-note">Friends you add in Chat show up here.</p>
+          )}
+        </article>
+        <article className="dash-panel">
+          <header>
+            <h2>Public room</h2>
+            <button type="button" onClick={() => onOpen("room")}>{network.on ? `${network.people.length} connected` : "Chat"}</button>
+          </header>
+          {network.on && network.people.length ? (
+            <ul className="dash-friends" aria-label="Connected public peers">
+              {network.people.map((person) => (
+                <li key={person.id}>
+                  <button type="button" onClick={() => onOpen("room")}>
+                    <strong>{person.name}</strong>
+                    <span>In the public room</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="dash-note">{network.on ? "No one else is connected in the public room." : "Connect in Chat to see who is in the public room. A name there is not a friend."}</p>
+          )}
+          {network.on && network.people.length ? <p className="dash-note">These are public connections. A matching name is not a friend.</p> : null}
+        </article>
       </div>
 
       <div className="dash-kpis">
@@ -1824,27 +1883,6 @@ function Dashboard({
           </div>
         </article>
       </div>
-
-      <article className="dash-panel">
-        <header>
-          <h2>Friends</h2>
-          <button type="button" onClick={() => onOpen("room")}>Chat</button>
-        </header>
-        {friends.length ? (
-          <ul className="dash-friends">
-            {friends.map((friend) => (
-              <li key={friend.room}>
-                <button type="button" onClick={() => onFriend(friend.room)}>
-                  <strong>{friend.display || friend.name}</strong>
-                  <span data-online={onlineFriends.includes(friend.name) ? "on" : "off"}>{onlineFriends.includes(friend.name) ? "Online" : "Offline"}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="dash-note">Friends you add in Chat show up here.</p>
-        )}
-      </article>
 
       <article className="dash-panel">
         <header>

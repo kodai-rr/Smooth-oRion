@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { ChevronLeft, Clock, Heart, Maximize2, MessageSquare, Minimize2, PanelRightClose, PanelRightOpen, Pause, PictureInPicture2, Pin, Play, Radio, RectangleHorizontal, Star, Tv, Volume2, VolumeX, X } from "lucide-react";
+import { Check, ChevronLeft, CircleAlert, CircleDot, Clock, Globe, Heart, LoaderCircle, Lock, Maximize2, MessageSquare, Minimize2, PanelRightClose, PanelRightOpen, Pause, PictureInPicture2, Pin, Play, Radio, RectangleHorizontal, Share2, Star, Tv, Volume2, VolumeX, X } from "lucide-react";
 import { BROADCASTS, isStationRef, stationById, type FeedKind } from "@/lib/broadcast";
+import { shellPhone } from "@/lib/shell-host";
 import { GIF_BYTES, GIF_EDGE, REACTION_GIFS, TEXT_LIMIT, gifEdge, reactionGif } from "@/lib/reaction";
 
 const KINDS: { id: FeedKind; label: string }[] = [
@@ -37,6 +38,13 @@ const FAV_KEY = "smooth-orion-favs";
 const RECENT_KEY = "smooth-orion-recent";
 const CHAT_KEY = "smooth-orion-stream-chat";
 const DEFAULT_TV_KEY = "smooth-orion-default-tv";
+const VOLUME_KEY = "smooth-orion-volume";
+
+function readVolume() {
+  if (typeof window === "undefined") return 1;
+  const value = Number(window.localStorage.getItem(VOLUME_KEY));
+  return Number.isFinite(value) && value >= 0 && value <= 1 ? value : 1;
+}
 
 function blockedDefault(id: string, title: string) {
   const name = title.trim().toLowerCase();
@@ -232,6 +240,20 @@ function LiveChat({
   );
 }
 
+function StudioMark() {
+  return (
+    <div className="air-logo" aria-hidden="true">
+      <i className="air-logo-grid" />
+      <span className="air-logo-ring" data-spin="a" />
+      <span className="air-logo-ring" data-spin="b" />
+      <span className="air-logo-ring" data-spin="c" />
+      <span className="air-logo-core">
+        <b>古</b>
+      </span>
+    </div>
+  );
+}
+
 function StationIcon({ logo, kind }: { logo: string; kind: "tv" | "radio" }) {
   const [failed, setFailed] = useState(false);
   const Icon = kind === "radio" ? Radio : Tv;
@@ -292,6 +314,7 @@ export default function Broadcast({
   const [defaultTv, setDefaultTv] = useState<Saved | null>(null);
   const [stamp, setStamp] = useState(0);
   const [phase, setPhase] = useState<"idle" | "opening" | "live" | "paused" | "error">("idle");
+  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
   const [behind, setBehind] = useState(false);
   const [shared, setShared] = useState<"" | "public" | "private">("");
   const [guide, setGuide] = useState<Guide | null>(null);
@@ -312,7 +335,9 @@ export default function Broadcast({
   const [favs, setFavs] = useState<Saved[]>(() => readSaved(FAV_KEY));
   const [recent, setRecent] = useState<Saved[]>(() => readSaved(RECENT_KEY));
   const [before, setBefore] = useState<Saved | null>(null);
-  const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(readVolume);
+  const [muted, setMuted] = useState(() => readVolume() === 0);
+  const heard = useRef(readVolume() > 0 ? readVolume() : 0.8);
   const [full, setFull] = useState(false);
   const [pipAt, setPipAt] = useState<{ x: number; y: number } | null>(null);
   const [cursor, setCursor] = useState(0);
@@ -346,7 +371,7 @@ export default function Broadcast({
       setChatOn(saved === "on");
       return;
     }
-    setChatOn(!("SmoothOrion" in window));
+    setChatOn(!shellPhone());
   }, []);
 
   const kindKey = kinds.join(",");
@@ -503,6 +528,17 @@ export default function Broadcast({
   }, [onTogether, kind, catalogSource, query, group, offset]);
 
   useEffect(() => {
+    const up = () => setOnline(true);
+    const down = () => setOnline(false);
+    window.addEventListener("online", up);
+    window.addEventListener("offline", down);
+    return () => {
+      window.removeEventListener("online", up);
+      window.removeEventListener("offline", down);
+    };
+  }, []);
+
+  useEffect(() => {
     const node = feed.kind === "tv" ? video.current : feed.kind === "radio" ? audio.current : null;
     if (!node) return;
     const opening = () => {
@@ -528,6 +564,8 @@ export default function Broadcast({
     node.addEventListener("pause", paused);
     node.addEventListener("error", failed);
     node.addEventListener("timeupdate", tick);
+    node.volume = volume === 0 ? heard.current : volume;
+    node.muted = muted || volume === 0;
     return () => {
       node.removeEventListener("waiting", opening);
       node.removeEventListener("playing", live);
@@ -535,7 +573,7 @@ export default function Broadcast({
       node.removeEventListener("error", failed);
       node.removeEventListener("timeupdate", tick);
     };
-  }, [feed]);
+  }, [feed, muted, volume]);
 
   useEffect(() => {
     const node = video.current;
@@ -553,7 +591,7 @@ export default function Broadcast({
     void import("hls.js").then(({ default: Hls }) => {
       if (cancelled || !node) return;
       if (Hls.isSupported()) {
-        const onPhone = "SmoothOrion" in window;
+        const onPhone = shellPhone();
         const next = new Hls(onPhone
           ? { enableWorker: false, capLevelToPlayerSize: true, maxBufferLength: 20, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3 }
           : { enableWorker: true, manifestLoadingMaxRetry: 0, levelLoadingMaxRetry: 0 });
@@ -794,11 +832,21 @@ export default function Broadcast({
     else void openCatalog(prior);
   }
 
-  function toggleMute() {
+  function applyLevel(level: number) {
+    const next = Math.min(1, Math.max(0, level));
+    if (next > 0) heard.current = next;
+    setVolume(next);
+    setMuted(next === 0);
     const node = feed.kind === "radio" ? audio.current : video.current;
-    if (!node) return;
-    node.muted = !node.muted;
-    setMuted(node.muted);
+    if (node) {
+      node.volume = next === 0 ? heard.current : next;
+      node.muted = next === 0;
+    }
+    window.localStorage.setItem(VOLUME_KEY, String(next));
+  }
+
+  function toggleMute() {
+    applyLevel(muted || volume === 0 ? heard.current || 0.8 : 0);
   }
 
   function revealControls(hideAfter: number) {
@@ -930,11 +978,17 @@ export default function Broadcast({
     <div className="air-share" role="group" aria-label="Share to">
       {rooms.public || rooms.private ? (
         <>
-          <button type="button" disabled={!rooms.public} onClick={() => markShared("public")}>{shared === "public" ? "Shared" : "Public room"}</button>
-          <button type="button" disabled={!rooms.private} onClick={() => markShared("private")}>{shared === "private" ? "Shared" : "Private room"}</button>
+          <button type="button" className="ghost icon" disabled={!rooms.public} aria-label={shared === "public" ? "Shared to the public room" : "Share to the public room"} onClick={() => markShared("public")}>
+            {shared === "public" ? <Check size={16} strokeWidth={1.75} /> : <Globe size={16} strokeWidth={1.75} />}
+          </button>
+          <button type="button" className="ghost icon" disabled={!rooms.private} aria-label={shared === "private" ? "Shared to the private room" : "Share to the private room"} onClick={() => markShared("private")}>
+            {shared === "private" ? <Check size={16} strokeWidth={1.75} /> : <Lock size={16} strokeWidth={1.75} />}
+          </button>
         </>
       ) : (
-        <button type="button" onClick={() => onTogether?.(feed.id, "public")}>Connect in Chat to share</button>
+        <button type="button" className="ghost icon" aria-label="Connect in Chat to share" onClick={() => onTogether?.(feed.id, "public")}>
+          <Share2 size={16} strokeWidth={1.75} />
+        </button>
       )}
     </div>
   ) : null;
@@ -1012,6 +1066,7 @@ export default function Broadcast({
             } as CSSProperties}
             onPointerDown={(event) => { revealControls(event.pointerType === "mouse" ? 0 : 2600); onPipPointerDown(event); }}
           >
+            {(!online || phase === "idle" || phase === "error") && feed.kind !== "camera" ? <StudioMark /> : null}
             {feed.kind === "radio" ? (
               <div className="air-bars" data-live={playing ? "true" : "false"} aria-hidden="true">
                 <i /><i /><i /><i /><i />
@@ -1019,9 +1074,13 @@ export default function Broadcast({
             ) : null}
             {player}
             {feed.kind === "tv" || feed.kind === "radio" ? (
-              <span className="air-live-badge" data-phase={phase}>{phase === "live" ? "Live" : phase === "opening" ? "Opening" : phase === "error" ? "Unavailable" : phase === "paused" ? "Paused" : "Ready"}</span>
+              <span className="air-live-badge" data-phase={phase} role="status" aria-label={phaseLabel}>
+                <i className="air-live" data-phase={phase} />
+              </span>
             ) : null}
-            <button type="button" className="air-exit-wide" onPointerDown={(event) => event.stopPropagation()} onClick={toggleFull}>Exit full screen</button>
+            <button type="button" className="air-exit-wide" aria-label="Exit full screen" onPointerDown={(event) => event.stopPropagation()} onClick={toggleFull}>
+              <Minimize2 size={16} strokeWidth={1.75} />
+            </button>
             {floating ? null : (
               <div className="air-overlay air-hero-actions" onPointerDown={(event) => event.stopPropagation()}>
                 <button type="button" className="ghost icon" aria-label="Previous channel" disabled={!before} onClick={goBack}>
@@ -1029,41 +1088,51 @@ export default function Broadcast({
                 </button>
                 {feed.kind === "tv" || feed.kind === "radio" ? (
                   phase === "paused" ? (
-                    <button type="button" className="primary" onClick={() => playFrom("here")}>
+                    <button type="button" className="primary icon" aria-label="Resume" onClick={() => playFrom("here")}>
                       <Play size={16} strokeWidth={1.75} />
-                      Resume
                     </button>
                   ) : (
-                    <button type="button" className="primary" onClick={togglePlayback}>
+                    <button type="button" className="primary icon" aria-label={playing ? "Pause" : "Play"} onClick={togglePlayback}>
                       {playing ? <Pause size={16} strokeWidth={1.75} /> : <Play size={16} strokeWidth={1.75} />}
-                      {playing ? "Pause" : "Play"}
                     </button>
                   )
                 ) : null}
                 {behind || phase === "paused" ? (
-                  <button type="button" className="ghost" onClick={() => playFrom("live")}>Live</button>
+                  <button type="button" className="ghost icon" aria-label="Back to live" onClick={() => playFrom("live")}>
+                    <CircleDot size={16} strokeWidth={1.75} />
+                  </button>
                 ) : null}
                 {feed.kind === "tv" || feed.kind === "radio" ? (
-                  <button type="button" className="ghost" aria-pressed={theatre} onClick={toggleTheatre}>
+                  <button type="button" className="ghost icon" aria-label={theatre ? "Exit theatre" : "Theatre"} aria-pressed={theatre} onClick={toggleTheatre}>
                     <RectangleHorizontal size={16} strokeWidth={1.75} />
-                    {theatre ? "Exit theatre" : "Theatre"}
                   </button>
                 ) : null}
                 {feed.kind === "tv" && feed.id && !blockedDefault(feed.id, feed.title) ? (
                   <button
                     type="button"
-                    className="ghost"
+                    className="ghost icon"
                     aria-pressed={defaultTv?.id === feed.id}
                     aria-label={defaultTv?.id === feed.id ? "Default channel" : "Set as default"}
                     onClick={() => saveDefault(asSaved({ id: feed.id, title: feed.title, group: feed.credit, kind: "tv" }))}
                   >
                     <Pin size={16} strokeWidth={1.75} />
-                    {defaultTv?.id === feed.id ? "Default" : "Set as default"}
                   </button>
                 ) : null}
-                <button type="button" className="ghost icon" aria-label={muted ? "Unmute" : "Mute"} aria-pressed={muted} onClick={toggleMute}>
-                  {muted ? <VolumeX size={16} strokeWidth={1.75} /> : <Volume2 size={16} strokeWidth={1.75} />}
+                <button type="button" className="ghost icon" aria-label={muted || volume === 0 ? "Unmute" : "Mute"} aria-pressed={muted || volume === 0} onClick={toggleMute}>
+                  {muted || volume === 0 ? <VolumeX size={16} strokeWidth={1.75} /> : <Volume2 size={16} strokeWidth={1.75} />}
                 </button>
+                <label className="air-volume">
+                  <span className="sr">Volume</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={muted ? 0 : volume}
+                    aria-label="Volume"
+                    onChange={(event) => applyLevel(Number(event.target.value))}
+                  />
+                </label>
                 <button type="button" className="ghost icon" aria-pressed={full} aria-label={full ? "Exit full screen" : "Full screen"} onClick={toggleFull}>
                   {full ? <Minimize2 size={16} strokeWidth={1.75} /> : <Maximize2 size={16} strokeWidth={1.75} />}
                 </button>
@@ -1077,7 +1146,7 @@ export default function Broadcast({
                 </button>
                 <button
                   type="button"
-                  className="ghost"
+                  className="ghost icon"
                   aria-label={chatOn ? "Hide stream chat" : "Show stream chat"}
                   aria-pressed={chatOn}
                   onClick={() => setChatOn((open) => {
@@ -1087,10 +1156,11 @@ export default function Broadcast({
                   })}
                 >
                   <MessageSquare size={16} strokeWidth={1.75} />
-                  {chatOn ? "Hide chat" : "Chat"}
                 </button>
                 {share}
-                <span className="air-phase">{phaseLabel}</span>
+                <span className="air-phase" role="status" aria-label={phaseLabel} title={phaseLabel}>
+                  {phase === "live" ? <Play size={14} strokeWidth={1.75} /> : phase === "opening" ? <LoaderCircle size={14} strokeWidth={1.75} /> : phase === "paused" ? <Pause size={14} strokeWidth={1.75} /> : phase === "error" ? <CircleAlert size={14} strokeWidth={1.75} /> : <Radio size={14} strokeWidth={1.75} />}
+                </span>
               </div>
             )}
             {floating && feed.kind === "tv" ? (
@@ -1098,11 +1168,11 @@ export default function Broadcast({
                 <strong>{feed.title}</strong>
                 <div>
                   {phase === "paused" ? (
-                    <button type="button" onClick={() => playFrom("here")}>Resume</button>
+                    <button type="button" aria-label="Resume" onClick={() => playFrom("here")}><Play size={14} strokeWidth={1.75} /></button>
                   ) : (
-                    <button type="button" onClick={togglePlayback}>{playing ? "Pause" : "Play"}</button>
+                    <button type="button" aria-label={playing ? "Pause" : "Play"} onClick={togglePlayback}>{playing ? <Pause size={14} strokeWidth={1.75} /> : <Play size={14} strokeWidth={1.75} />}</button>
                   )}
-                  <button type="button" onClick={() => onOpenStations?.()}>Stations</button>
+                  <button type="button" aria-label="Stations" onClick={() => onOpenStations?.()}><Tv size={14} strokeWidth={1.75} /></button>
                   <button type="button" aria-label="Close picture in picture" onClick={() => { wantPlay.current = false; video.current?.pause(); onFloat?.(false); }}>
                     <X size={14} strokeWidth={1.75} />
                   </button>

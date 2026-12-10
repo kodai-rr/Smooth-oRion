@@ -94,3 +94,65 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" "Smooth-Orion-android-${version}.apk" \
             --repo "$GITHUB_REPOSITORY" \
             --clobber
+
+  desktop:
+    needs: publish
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch the app
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build Mac silicon, Mac Intel, and Windows
+        env:
+          ORION_VERSION: ${{ github.ref_name }}
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: |
+          npm ci
+          version="${ORION_VERSION#v}"
+          ORION_VERSION="$version" node scripts/package-apps.mjs mac-arm64 mac-x64 windows
+      - name: Attach the desktop installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release upload "$GITHUB_REF_NAME" \
+            "dist-installers/Smooth-Orion-mac-arm64-${version}.dmg" \
+            "dist-installers/Smooth-Orion-mac-x64-${version}.dmg" \
+            "dist-installers/Smooth-Orion-windows-${version}.zip" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
+
+  ios:
+    needs: publish
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch the app
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build the iOS app
+        env:
+          ORION_VERSION: ${{ github.ref_name }}
+        run: |
+          npm ci
+          version="${ORION_VERSION#v}"
+          ORION_VERSION="$version" node scripts/package-apps.mjs ios
+      - name: Attach the iOS app
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release upload "$GITHUB_REF_NAME" "dist-installers/Smooth-Orion-ios-${version}.zip" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
