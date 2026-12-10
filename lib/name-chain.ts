@@ -85,7 +85,7 @@ export function normalizeName(value: string) {
 
 export function isKeptName(value: string) {
   const parts = graphemes(value);
-  return parts.length > 0 && parts.length <= 16 && parts.every((part) => /^[\p{L}\p{Nd}]$/u.test(part) || /\p{Extended_Pictographic}/u.test(part));
+  return parts.length > 0 && parts.length <= 16 && parts.every((part) => part === "_" || part === "-" || /^[\p{L}\p{Nd}]$/u.test(part) || /\p{Extended_Pictographic}/u.test(part));
 }
 
 function canonical(block: Pick<NameBlock, "name" | "owner" | "vault" | "at" | "prev" | "op">) {
@@ -309,7 +309,7 @@ export function keptHandle(chain = loadChain()) {
 
 export async function claimName(value: string) {
   const name = normalizeName(value);
-  if (!isKeptName(name)) return { error: "Use letters, numbers, or emoji, up to 16." } as const;
+  if (!isKeptName(name)) return { error: "Use letters, numbers, underscores, dashes, or emoji, up to 16." } as const;
   const chain = loadChain();
   if (keptHandle(chain)) return { error: "You already keep a name. Restore it with your recovery key." } as const;
   if (nameInUse(name, chain)) return { error: "That name is already kept." } as const;

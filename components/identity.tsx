@@ -67,7 +67,7 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
   const holder = clean ? activeHolder(clean) : null;
   const used = clean ? nameInUse(clean) : false;
   const state = owned ? "yours" : !clean ? "empty" : !isKeptName(clean) ? "invalid" : holder || used ? "taken" : "open";
-  const status = state === "yours" ? "Yours" : state === "open" ? "Open" : state === "taken" ? "Already kept" : state === "invalid" ? "Use letters, numbers, or emoji, up to 16." : "Choose a name";
+  const status = state === "yours" ? "Yours" : state === "open" ? "Open" : state === "taken" ? "Already kept" : state === "invalid" ? "Use letters, numbers, underscores, dashes, or emoji, up to 16." : "Choose a name";
   const block = owned ? loadChain().find((item) => item.id === (activeHolder(owned)?.id ?? "")) ?? activeHolder(owned) : null;
   const peerTaken = owned ? connectedPeerHas(owned) : false;
 
@@ -157,7 +157,7 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
       </div>
       <form onSubmit={(event: FormEvent) => { event.preventDefault(); if (!owned) void create(); }}>
         <h2>{owned ? owned : "Create a permanent name"}</h2>
-        <p className="field-hint">{owned ? "This name is yours on this phone." : "Letters, numbers, or emoji. Up to 16."}</p>
+        <p className="field-hint">{owned ? "This name is yours on this phone." : "Letters, numbers, underscores, dashes, or emoji. Up to 16."}</p>
         <div className="field-block">
           <label htmlFor="permanent-name">Username</label>
           <input

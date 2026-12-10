@@ -2386,6 +2386,8 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   cursor: pointer;
 }
 .restore-flow button:disabled { opacity: 0.4; cursor: default; }
+.chat-list .restore-flow { width: auto; margin: 0 0 10px; padding: 12px; }
+.chat-list .restore-flow button.quiet { margin-left: 8px; background: transparent; color: var(--text); border: 1px solid var(--line); }
 .chat-setup { display: grid; gap: 8px; margin-bottom: 8px; color: var(--muted); }
 .chat-setup summary { cursor: pointer; }
 .chat-compose { margin: 8px 16px 16px; display: grid; gap: 8px; }

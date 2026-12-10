@@ -1,3 +1,10 @@
+export type KeptGroup = {
+  id: string;
+  title: string;
+  pass: string;
+  creator?: boolean;
+};
+
 export type KeptFriend = {
   name: string;
   display: string;
@@ -26,6 +33,7 @@ export type ChatPrefs = {
 };
 
 const FRIENDS = "smooth-orion-friends-v2";
+const GROUPS = "smooth-orion-groups-v1";
 const LEGACY = "smooth-orion-friends";
 const PREFS = "smooth-orion-chat-prefs";
 const encoder = new TextEncoder();
@@ -54,7 +62,7 @@ function fromB64(value: string) {
 
 export function cleanDisplay(value: string) {
   const text = value.replace(/\s+/g, " ").trim().slice(0, 24);
-  if (!text || !/^[\p{L}\p{N}][\p{L}\p{N} .'-]*$/u.test(text)) return "";
+  if (!text || !/^[\p{L}\p{N}][\p{L}\p{N} ._'-]*$/u.test(text)) return "";
   return text;
 }
 
@@ -150,6 +158,32 @@ export async function saveFriends(friends: KeptFriend[]) {
   window.localStorage.setItem(FRIENDS, await seal(friends.slice(0, 80)));
 }
 
+function groupOf(value: unknown): KeptGroup | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Partial<KeptGroup>;
+  if (typeof row.id !== "string" || typeof row.pass !== "string") return null;
+  if (!row.id.startsWith("room") || row.pass.length < 8) return null;
+  return { id: row.id.slice(0, 40), title: cleanDisplay(row.title || "") || "Group", pass: row.pass, creator: row.creator === true };
+}
+
+export async function loadGroups() {
+  const parsed = await readSealed<unknown>(GROUPS);
+  if (!Array.isArray(parsed)) return [];
+  const seen = new Set<string>();
+  const groups: KeptGroup[] = [];
+  for (const item of parsed) {
+    const group = groupOf(item);
+    if (!group || seen.has(group.id)) continue;
+    seen.add(group.id);
+    groups.push(group);
+  }
+  return groups.slice(0, 40);
+}
+
+export async function saveGroups(groups: KeptGroup[]) {
+  await writeSealed(GROUPS, groups.slice(0, 40));
+}
+
 export async function readSealed<T>(key: string): Promise<T | null> {
   try {
     const raw = window.localStorage.getItem(key);
@@ -185,7 +219,7 @@ export async function readChat(room: string): Promise<KeptLine[]> {
 }
 
 export async function keepChat(room: string, lines: KeptLine[]) {
-  if (!room.startsWith("friends-")) return;
+  if (!room.startsWith("friends-") && !room.startsWith("room")) return;
   window.localStorage.setItem(chatKey(room), await seal(lines.slice(-200)));
 }
 

@@ -8,10 +8,10 @@ import { filePlays, inspectRoomFile, type RoomFileKind } from "@/lib/room-media"
 import { GIF_BYTES, gifEdge, isReaction, REACTION_GIFS, reactionGif, reactionText } from "@/lib/reaction";
 import { browserAddressKey, sealAddresses } from "@/lib/pqc-address";
 import { openChannel, openFriendChannel, openNote, sealNote, type RoomChannel, type SealedMessage } from "@/lib/room-seal";
-import { dropChat, friendSharedBits, keepChat, loadFriends, loadPrefs, myFriendPublic, playChatSound, readChat, saveFriends, type ChatPrefs, type KeptFriend, type KeptLine } from "@/lib/chat-keep";
+import { cleanDisplay, dropChat, friendSharedBits, keepChat, loadFriends, loadGroups, loadPrefs, myFriendPublic, playChatSound, readChat, saveFriends, saveGroups, type ChatPrefs, type KeptFriend, type KeptGroup, type KeptLine } from "@/lib/chat-keep";
 import TrustPanel from "@/components/trust-panel";
 import { fingerprintOf, loadTrust, putBond, saveTrust, type Bond, type TrustBook } from "@/lib/trust";
-import { acceptBlock, activeHolder, classifyBlock, connectedPeerHas, keptHandle, loadChain, relinquishLostName, setLiveNames, type NameBlock } from "@/lib/name-chain";
+import { acceptBlock, activeHolder, classifyBlock, connectedPeerHas, isKeptName, keptHandle, loadChain, relinquishLostName, setLiveNames, type NameBlock } from "@/lib/name-chain";
 import { addProbe, type Posture } from "@/lib/posture";
 import { assignLinkGuest, burnGuest, clearLinkGuest, ensureSmon, linkGuestName, replaceLinkGuest, smonHandle } from "@/lib/smon";
 
@@ -34,7 +34,7 @@ function faceColor(name: string) {
   return palette[hash];
 }
 type Person = { id: string; name: string };
-type Invite = { peerId: string; from: string; show: string; room: string; pass: string };
+type Invite = { peerId: string; from: string; show: string; room: string; pass: string; title?: string };
 type RoomRole = "creator" | "steward" | "member";
 
 const APP_ID = "smooth-orion";
@@ -102,15 +102,15 @@ function filePost(text: string) {
 
 const ROOM_RECOVERY = "orionroom1.";
 
-function packKey(room: string, pass: string) {
-  const bytes = new TextEncoder().encode(JSON.stringify([room, pass]));
+function packKey(room: string, pass: string, title = "") {
+  const bytes = new TextEncoder().encode(JSON.stringify(title ? [room, pass, title] : [room, pass]));
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
-function recoveryKey(room: string, pass: string) {
-  return ROOM_RECOVERY + packKey(room, pass);
+function recoveryKey(room: string, pass: string, title = "") {
+  return ROOM_RECOVERY + packKey(room, pass, title);
 }
 
 function unpackKey(value: string) {
@@ -126,10 +126,26 @@ function unpackKey(value: string) {
     const room = parsed[0].trim();
     const pass = parsed[1];
     if (room.length < 2 || pass.length < 8) return null;
-    return { room, pass, creator };
+    const title = typeof parsed[2] === "string" ? parsed[2] : "";
+    return { room, pass, creator, title };
   } catch {
     return null;
   }
+}
+
+function sameName(left: string, right: string) {
+  return left.trim().toLowerCase() === right.trim().toLowerCase();
+}
+
+function dedupeFriends(rows: KeptFriend[]) {
+  const byName = new Map<string, KeptFriend>();
+  for (const row of rows) {
+    const key = row.name.trim().toLowerCase();
+    if (!key) continue;
+    const prior = byName.get(key);
+    if (!prior || (!prior.peer && row.peer)) byName.set(key, row);
+  }
+  return [...byName.values()];
 }
 
 function freshSecret() {
@@ -213,6 +229,11 @@ export default function Room({
   const [typers, setTypers] = useState<{ public: string[]; private: string[] }>({ public: [], private: [] });
   const [seenIds, setSeenIds] = useState<Record<string, true>>({});
   const [friends, setFriends] = useState<KeptFriend[]>([]);
+  const [groups, setGroups] = useState<KeptGroup[]>([]);
+  const [namingGroup, setNamingGroup] = useState(false);
+  const [groupDraft, setGroupDraft] = useState("");
+  const [groupTools, setGroupTools] = useState(false);
+  const [deleteAsk, setDeleteAsk] = useState(false);
   const [privateNet, setPrivateNet] = useState(false);
   const [friendHere, setFriendHere] = useState<string[]>([]);
   const [previews, setPreviews] = useState<Record<string, { text: string; at: number }>>({});
@@ -294,6 +315,7 @@ export default function Room({
   const threadOpenRef = useRef(false);
   const prefsRef = useRef(prefs);
   const friendsRef = useRef<KeptFriend[]>([]);
+  const groupsRef = useRef<KeptGroup[]>([]);
   const privateOnRef = useRef(false);
   const privateNetRef = useRef(false);
   const refreshHereRef = useRef(() => {});
@@ -648,7 +670,7 @@ export default function Room({
               pingRoomRef.current("invite", `${message.show || handle} sent a friend request`);
               return;
             }
-            setIncoming({ peerId: context.peerId, from: handle, show: message.show || "", room: message.room, pass: message.pass });
+            setIncoming({ peerId: context.peerId, from: handle, show: message.show || "", room: message.room, pass: message.pass, title: message.text });
             pingRoomRef.current("invite", `${handle} invited you to a private lobby`);
             return;
           }
@@ -920,7 +942,7 @@ export default function Room({
         void held.leave();
       }
     }
-    if (roomLabel.startsWith("friends-")) {
+    if (roomLabel.startsWith("friends-") || roomLabel.startsWith("room")) {
       void readChat(roomLabel).then((kept) => {
         if (cancelled) return;
         const live = privateLinesRef.current;
@@ -989,7 +1011,7 @@ export default function Room({
           if (message.kind === "roster") {
             try {
               const body = JSON.parse(message.text) as { host?: unknown; roles?: Record<string, unknown> };
-              if (typeof body.host !== "string" || !/^[a-z0-9]{1,12}$/.test(body.host)) return;
+              if (typeof body.host !== "string" || !isKeptName(body.host)) return;
               hostRef.current = body.host;
               if (roleRef.current === "creator") return;
               const grant = body.roles?.[selfIdRef.current];
@@ -1029,7 +1051,7 @@ export default function Room({
           if (tabRef.current !== "private" || !threadOpenRef.current) {
             setUnread((current) => ({ ...current, private: current.private + 1 }));
             const room = roomNameRef.current;
-            if (room.startsWith("friends-")) setUnreadRooms((current) => ({ ...current, [room]: (current[room] || 0) + 1 }));
+            if (room) setUnreadRooms((current) => ({ ...current, [room]: (current[room] || 0) + 1 }));
           }
           pingRoomRef.current("private", `${line.name}: ${line.text}`);
           standInReplyRef.current("private", line);
@@ -1125,10 +1147,10 @@ export default function Room({
     privateLinesRef.current = next;
     setPrivateLines(next);
     const room = roomNameRef.current;
-    if (!room.startsWith("friends-")) return;
+    if (room) setPreviews((current) => ({ ...current, [room]: { text: excerpt(line.text), at: line.at } }));
+    if (!room.startsWith("friends-") && !room.startsWith("room")) return true;
     const kept: KeptLine[] = next.map((item) => ({ id: item.id, name: item.name, text: item.text, self: item.self, at: item.at, quote: item.quote, sent: item.self ? item.sent === true : undefined }));
     void keepChat(room, kept);
-    setPreviews((current) => ({ ...current, [room]: { text: excerpt(line.text), at: line.at } }));
     return true;
   }
 
@@ -1259,10 +1281,14 @@ export default function Room({
     void (async () => {
       const stored = await loadFriends();
       await saveFriends(stored);
-      const visible = stored.filter((item) => !item.blocked);
-      blockedFriendsRef.current = stored.filter((item) => item.blocked);
+      const visible = dedupeFriends(stored.filter((item) => !item.blocked));
+      blockedFriendsRef.current = dedupeFriends(stored.filter((item) => item.blocked));
       friendsRef.current = visible;
       setFriends(visible);
+      if (visible.length + blockedFriendsRef.current.length !== stored.length) void saveFriends([...visible, ...blockedFriendsRef.current]);
+      const storedGroups = await loadGroups();
+      groupsRef.current = storedGroups;
+      setGroups(storedGroups);
       setPrefs(loadPrefs());
       const trust = await loadTrust();
       trustRef.current = trust;
@@ -1273,6 +1299,11 @@ export default function Room({
         const lines = await readChat(friend.room);
         const last = lines.at(-1);
         if (last) next[friend.room] = { text: excerpt(last.text), at: last.at };
+      }
+      for (const group of storedGroups) {
+        const lines = await readChat(group.id);
+        const last = lines.at(-1);
+        if (last) next[group.id] = { text: excerpt(last.text), at: last.at };
       }
       setPreviews(next);
     })();
@@ -1595,13 +1626,20 @@ export default function Room({
     void sealNote(note, key).then((sealed) => send(sealed));
   };
 
-  function openPrivate(name = roomName, pass = passphrase, created = true) {
+  function openPrivate(name = roomName, pass = passphrase, created = true, title = "") {
     const label = name.trim();
     const secret = pass.trim();
     if (label.length < 2 || secret.length < 8) {
       setFault("Use a room name and a passphrase of 8 or more characters.");
       setTab("private");
       return;
+    }
+    if (!label.startsWith("friends-")) {
+      const known = groupsRef.current.find((item) => item.id === label);
+      const shown = cleanDisplay(title) || known?.title || (label.startsWith("room") ? "Group" : cleanDisplay(label) || "Group");
+      const creator = created || known?.creator === true;
+      saveGroup({ id: label, title: shown, pass: secret, creator });
+      setRoomRecovery(creator ? recoveryKey(label, secret, shown) : "");
     }
     setFault("");
     setRoomName(label);
@@ -1615,29 +1653,37 @@ export default function Room({
     setTab("private");
   }
 
-  function createRoom() {
-    const label = `room${freshSecret().slice(0, 4)}`;
+  function startGroup() {
+    setNamingGroup(true);
+    setGroupDraft("");
+    setFault("");
+    setThreadOpen(false);
+  }
+
+  function createGroup(event: FormEvent) {
+    event.preventDefault();
+    const title = cleanDisplay(groupDraft);
+    if (!title) {
+      setFault("Name the group with letters or numbers.");
+      return;
+    }
+    const id = `room${freshSecret().slice(0, 8)}`;
     const secret = freshSecret();
+    setNamingGroup(false);
+    setGroupDraft("");
     setFault("");
     setJoinKey("");
     setPassphrase("");
     setDraft("");
     setShareActivity(false);
-    privateLinesRef.current = [];
-    setPrivateLines([]);
     setActivities([]);
     setPrivatePeople([]);
     setGrants({});
     setMenu(null);
-    secretRef.current = secret;
-    hostRef.current = smonHandle(nameRef.current);
-    setRoomName(label);
-    setPrivateRole("creator");
-    setPrivateOn(true);
-    setTab("private");
-    const key = recoveryKey(label, secret);
-    setRoomRecovery(key);
     setKeyNote("");
+    openPrivate(id, secret, true, title);
+    setThreadOpen(true);
+    const key = recoveryKey(id, secret, title);
     void navigator.clipboard.writeText(key).catch(() => undefined);
   }
 
@@ -1985,29 +2031,27 @@ export default function Room({
       setMenu(null);
       return;
     }
-    setFault("");
-    let label = roomName.trim();
-    let secret = secretRef.current;
-    if (!privateOn || !secret) {
-      label = label.length >= 2 ? label : `room${freshSecret().slice(0, 4)}`;
-      secret = secret || freshSecret();
-      setRoomName(label);
-      secretRef.current = secret;
-      setPrivateRole("creator");
-      hostRef.current = smonHandle(nameRef.current);
-      setPrivateOn(true);
+    const label = roomName.trim();
+    const secret = secretRef.current;
+    const group = groupsRef.current.find((item) => item.id === label);
+    if (!privateOn || !group || !secret || label.startsWith("friends-")) {
+      setFault("Open a group chat before inviting people. One group can include more than one person.");
+      setMenu(null);
+      setNamingGroup(true);
+      return;
     }
+    setFault("");
     const channel = publicKey.current;
     if (!channel || !publicSend.current) {
       setFault("Connect to the public room before inviting.");
       return;
     }
     const sealed = await sealNote(
-      { name: smonHandle(nameRef.current), text: "", at: Date.now(), kind: "invite", room: label, pass: secret },
+      { name: smonHandle(nameRef.current), text: group.title, at: Date.now(), kind: "invite", room: label, pass: secret },
       channel.key,
     );
     await publicSend.current(sealed, person.id);
-    const key = packKey(label, secret);
+    const key = packKey(label, secret, group.title);
     setKeyNote(key);
     setMenu(null);
     setTab("private");
@@ -2035,7 +2079,41 @@ export default function Room({
 
   function saveFriend(friend: KeptFriend) {
     const next = { ...friend, pass: friend.room.startsWith("friends-") ? "" : friend.pass };
-    commitFriends([next, ...friendsRef.current.filter((item) => item.room !== next.room && item.name !== next.name)].slice(0, 40));
+    const key = next.name.trim().toLowerCase();
+    commitFriends([next, ...friendsRef.current.filter((item) => item.room !== next.room && !sameName(item.name, key))].slice(0, 40));
+  }
+
+  function commitGroups(next: KeptGroup[]) {
+    groupsRef.current = next;
+    setGroups(next);
+    void saveGroups(next);
+  }
+
+  function saveGroup(group: KeptGroup) {
+    const next = { ...group, title: cleanDisplay(group.title) || "Group" };
+    commitGroups([next, ...groupsRef.current.filter((item) => item.id !== next.id)].slice(0, 40));
+  }
+
+  async function deleteGroup(group: KeptGroup) {
+    if (group.creator && roomNameRef.current === group.id && privateKey.current && privateSend.current) {
+      const sealed = await sealNote({ name: smonHandle(nameRef.current), text: "end", at: Date.now(), kind: "close" }, privateKey.current.key);
+      await privateSend.current(sealed);
+    }
+    commitGroups(groupsRef.current.filter((item) => item.id !== group.id));
+    dropChat(group.id);
+    setPreviews((current) => {
+      const copy = { ...current };
+      delete copy[group.id];
+      return copy;
+    });
+    setUnreadRooms((current) => {
+      const copy = { ...current };
+      delete copy[group.id];
+      return copy;
+    });
+    setDeleteAsk(false);
+    setGroupTools(false);
+    if (roomNameRef.current === group.id) closePrivate();
   }
 
   function takeFriendKey(room: string, peer: string) {
@@ -2155,15 +2233,18 @@ export default function Room({
       return;
     }
     const me = smonHandle(nameRef.current) || ensureSmon();
-    const existing = friendsRef.current.find((item) => item.name === person.name && item.room.startsWith("friends-"));
+    const existing = friendsRef.current.find((item) => sameName(item.name, person.name) && item.room.startsWith("friends-"));
+    if (existing?.peer) {
+      setFault("");
+      setMenu(null);
+      openFriendRoom(existing);
+      setThreadOpen(true);
+      return;
+    }
     const label = existing?.room || `friends-${freshSecret().slice(0, 6)}`;
     const mine = await myFriendPublic();
-    secretRef.current = "";
-    setRoomName(label);
-    setPrivateRole("creator");
-    hostRef.current = me;
-    setPrivateOn(true);
-    saveFriend({ name: person.name, display: person.name, room: label, pass: "", peer: "" });
+    if (!existing) saveFriend({ name: person.name, display: person.name, room: label, pass: "", peer: "" });
+    openFriendRoom({ name: person.name, display: existing?.display || person.name, room: label, pass: "", peer: existing?.peer || "" });
     const outgoing = putBond(trustRef.current, { name: person.name, display: person.name, room: label, peer: "", fingerprint: "", state: "outgoing", at: Date.now(), delivery: "sent", messages: true, presence: true }, `Friend request sent to ${person.name}. Waiting for them to accept.`);
     trustRef.current = outgoing;
     setTrustBook(outgoing);
@@ -2313,7 +2394,8 @@ export default function Room({
     const secret = secretRef.current;
     const label = roomName.trim();
     if (!secret || label.length < 2) return;
-    const key = packKey(label, secret);
+    const title = groupsRef.current.find((item) => item.id === label)?.title || "";
+    const key = packKey(label, secret, title);
     setKeyNote(key);
     try {
       await navigator.clipboard.writeText(key);
@@ -2329,9 +2411,10 @@ export default function Room({
       setTab("private");
       return;
     }
+    const kept = joinKey.trim();
     setJoinKey("");
-    if (parsed.creator) setRoomRecovery(joinKey.trim());
-    openPrivate(parsed.room, parsed.pass, parsed.creator);
+    openPrivate(parsed.room, parsed.pass, parsed.creator, parsed.title);
+    if (parsed.creator) setRoomRecovery(kept);
   }
 
   function restoreRoom(event: FormEvent) {
@@ -2355,16 +2438,16 @@ export default function Room({
   const ready = tab === "public" ? publicReady : privateReady;
   const count = tab === "public" ? publicPeers : privatePeers;
   const openFriend = friends.find((item) => item.room === roomName);
+  const openGroupRoom = groups.find((item) => item.id === roomName);
   const friendIsOnline = (name: string) => prefs.online && (friendHere.includes(name) || privatePeople.some((person) => person.name === name));
   const presence = openFriend
     ? (friendIsOnline(openFriend.name) ? "Online" : "Offline")
     : tab === "public" && !publicOn ? "Off" : !ready ? "Connecting" : count === 0 ? "Just you" : count === 1 ? "1 here" : `${count} here`;
   const accountLabel = owned ? "Permanent" : "Guest";
-  const chatTitle = tab === "public" ? "Public" : openFriend ? (openFriend.display || openFriend.name) : privateOn && roomName ? roomName : "Private";
+  const chatTitle = tab === "public" ? "Public" : openFriend ? (openFriend.display || openFriend.name) : openGroupRoom ? openGroupRoom.title : "Private";
   const needle = find.trim().toLowerCase();
   const roster = (tab === "public" ? people : privatePeople).filter((person) => !needle || person.name.includes(needle));
   const publicPreview = publicLines.at(-1);
-  const privatePreview = privateLines.at(-1);
   const sendLabel = tab === "private" && !privateOn && recoveryMode && joinKey.trim().startsWith(ROOM_RECOVERY) ? "Restore room" : "Send";
   const postureTitle = posture === "safe" ? "Network safe" : posture === "probing" ? "Network being probed" : "Network compromised";
   const typingNames = typers[tab];
@@ -2470,7 +2553,7 @@ export default function Room({
             <button type="button" title="Friends" aria-label="Friends" aria-pressed={network} data-active={network} onClick={() => setNetwork((open) => !open)}>
               <Users size={20} strokeWidth={1.75} />
             </button>
-            <button type="button" title="New private room" aria-label="New private room" onClick={createRoom}>
+            <button type="button" title="New group chat" aria-label="New group chat" onClick={startGroup}>
               <Plus size={20} strokeWidth={1.75} />
             </button>
           </div>
@@ -2518,6 +2601,22 @@ export default function Room({
             onTrustPeer={clearKeyWarning}
           />
         ) : null}
+        {namingGroup ? (
+          <form className="restore-flow" aria-label="Name a group chat" onSubmit={createGroup}>
+            <label>
+              Group name
+              <input
+                value={groupDraft}
+                placeholder="Family, studio, trip"
+                aria-label="Group name"
+                autoFocus
+                onChange={(event) => setGroupDraft(event.target.value)}
+              />
+            </label>
+            <button type="submit">Create group</button>
+            <button type="button" className="quiet" onClick={() => setNamingGroup(false)}>Cancel</button>
+          </form>
+        ) : null}
         <label className="chat-search">
           <Search size={16} strokeWidth={1.75} />
           <input
@@ -2529,7 +2628,7 @@ export default function Room({
           />
         </label>
         <div className="chat-faces" aria-label="Friends">
-          <button type="button" className="chat-face" onClick={createRoom}>
+          <button type="button" className="chat-face" onClick={startGroup}>
             <span className="chat-avatar" aria-hidden="true"><Plus size={18} strokeWidth={1.75} /></span>
             <small>New</small>
           </button>
@@ -2596,23 +2695,26 @@ export default function Room({
             {unread.public > 0 && tab !== "public" ? <i className="chat-unread">{unread.public > 9 ? "9+" : unread.public}</i> : null}
           </span>
         </button>
-        <button
-          type="button"
-          className="chat-row"
-          data-active={tab === "private"}
-          hidden={(privateOn && roomName.startsWith("friends-")) || listHidden("private", privateOn && roomName ? roomName : "Private", privatePreview?.text || "", unread.private)}
-          onClick={() => { setTab("private"); setMenu(null); setThreadOpen(true); }}
-        >
-          <span className="chat-avatar" style={{ background: faceColor(privateOn && roomName ? roomName : "Private"), color: "#fff" }} aria-hidden="true">{initials(privateOn && roomName ? roomName : "Private")}</span>
-          <span>
-            <strong>{privateOn && roomName ? roomName : "Private"}</strong>
-            <em>{privatePreview ? privatePreview.text : privateOn ? "Open" : "Closed"}</em>
-          </span>
-          <span className="chat-row-meta">
-            {privatePreview ? <time>{clockLabel(privatePreview.at)}</time> : null}
-            {unread.private > 0 && tab !== "private" ? <i className="chat-unread">{unread.private > 9 ? "9+" : unread.private}</i> : null}
-          </span>
-        </button>
+        {groups.map((group) => (
+          <button
+            key={group.id}
+            type="button"
+            className="chat-row"
+            data-active={tab === "private" && roomName === group.id}
+            hidden={(listFilter === "public") || (listFilter === "unread" && !unreadRooms[group.id]) || Boolean(needle && !`${group.title} ${previews[group.id]?.text || ""}`.toLowerCase().includes(needle))}
+            onClick={() => { openPrivate(group.id, group.pass, group.creator === true, group.title); setThreadOpen(true); setUnreadRooms((current) => ({ ...current, [group.id]: 0 })); }}
+          >
+            <span className="chat-avatar" style={{ background: faceColor(group.title), color: "#fff" }} aria-hidden="true">{initials(group.title)}</span>
+            <span>
+              <strong>{group.title}</strong>
+              <em>{previews[group.id]?.text || "Group"}</em>
+            </span>
+            <span className="chat-row-meta">
+              {previews[group.id]?.at ? <time>{clockLabel(previews[group.id].at)}</time> : null}
+              {unreadRooms[group.id] ? <i className="chat-unread">{unreadRooms[group.id] > 9 ? "9+" : unreadRooms[group.id]}</i> : null}
+            </span>
+          </button>
+        ))}
       </aside>
       <div className="chat-main">
         <header className="chat-head">
@@ -2653,6 +2755,11 @@ export default function Room({
                 {openFriend ? (
                   <button type="button" title="Friend" aria-label="Friend" aria-pressed={friendTools} data-active={friendTools} onClick={() => setFriendTools((open) => !open)}>
                     <UserRound size={18} strokeWidth={1.75} />
+                  </button>
+                ) : null}
+                {openGroupRoom ? (
+                  <button type="button" title="Delete group" aria-label="Delete group" aria-pressed={groupTools} data-active={groupTools} onClick={() => setGroupTools((open) => !open)}>
+                    <X size={18} strokeWidth={1.75} />
                   </button>
                 ) : null}
                 {roomName.startsWith("friends-") ? null : (
@@ -2715,6 +2822,18 @@ export default function Room({
             <button type="button" onClick={() => { removeFriend(openFriend, true); setFriendTools(false); }}>Block</button>
           </div>
         ) : null}
+        {groupTools && openGroupRoom ? (
+          <div className="chat-panel">
+            <button type="button" onClick={() => { setDeleteAsk(true); setGroupTools(false); }}>Delete permanently</button>
+          </div>
+        ) : null}
+        {deleteAsk && openGroupRoom ? (
+          <div className="chat-banner" role="dialog" aria-label="Delete group">
+            <span>Delete {openGroupRoom.title} from this phone? It will not come back on this device.</span>
+            <button type="button" onClick={() => void deleteGroup(openGroupRoom)}>Delete</button>
+            <button type="button" className="quiet" onClick={() => setDeleteAsk(false)}>Keep</button>
+          </div>
+        ) : null}
         {accountOpen ? (
           <div className="chat-panel">
             <button type="button" title="Permanent name" onClick={() => onOpenAccount?.()}>Permanent name</button>
@@ -2759,7 +2878,7 @@ export default function Room({
                   setPeerEpoch((value) => value + 1);
                   return;
                 }
-                openPrivate(incoming.room, incoming.pass, false);
+                openPrivate(incoming.room, incoming.pass, false, incoming.title || "");
                 setIncoming(null);
                 })();
               }}
@@ -2962,7 +3081,7 @@ export default function Room({
               ))}
               {menu && tab === "public" ? (
                 <div className="chat-menu" role="menu" aria-label={menu.name}>
-                  <button type="button" title="Invite to a private chat" disabled={Boolean(blocked[menu.id]) || privateRole === "member"} onClick={() => void invitePerson(menu)}>Invite</button>
+                  <button type="button" title="Invite into the open group. A group can hold more than one person." disabled={Boolean(blocked[menu.id]) || privateRole === "member"} onClick={() => void invitePerson(menu)}>Invite to group</button>
                   <button type="button" title="Send a friend request" disabled={Boolean(blocked[menu.id])} onClick={() => void requestFriend(menu)}>Friend request</button>
                   {blocked[menu.id] ? (
                     <button type="button" title="Unblock" onClick={() => unblockPerson(menu.id)}>Unblock</button>
