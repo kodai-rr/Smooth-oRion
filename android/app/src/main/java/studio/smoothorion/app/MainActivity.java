@@ -416,7 +416,7 @@ public class MainActivity extends AppCompatActivity {
             if (!studioCaller()) return;
             runOnUiThread(() -> {
                 wideRequested = on;
-                setRequestedOrientation(on ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                setRequestedOrientation(on ? ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
                 applyChrome();
             });
         }
@@ -524,7 +524,10 @@ public class MainActivity extends AppCompatActivity {
     private void applyChrome() {
         if (web == null) return;
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), web);
-        if (landscape()) {
+        if (wideRequested) {
+            controller.hide(WindowInsetsCompat.Type.systemBars());
+            controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        } else if (landscape()) {
             controller.hide(WindowInsetsCompat.Type.systemBars());
             controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         } else {

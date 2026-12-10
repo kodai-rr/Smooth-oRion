@@ -810,6 +810,11 @@ export default function Broadcast({
 
   useEffect(() => () => window.clearTimeout(controlsTimer.current), []);
 
+  useEffect(() => {
+    if (phase !== "live") return;
+    revealControls(700);
+  }, [phase, feed.id]);
+
   function toggleTheatre() {
     setTheatre((on) => {
       if (!on && floating) onFloat?.(false);

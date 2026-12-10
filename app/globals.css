@@ -1457,7 +1457,6 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   pointer-events: none;
   transition: opacity 0.45s ease;
 }
-.stations .air-screen:hover .air-overlay,
 .stations .air-screen[data-controls="on"] .air-overlay,
 .stations .air-screen:focus-within .air-overlay {
   opacity: 1;
@@ -3877,50 +3876,24 @@ html[data-wide="on"] .app.shell-android .stations .air-screen video {
 html[data-wide="on"] .air-exit-wide {
   display: inline-flex;
   position: absolute;
-  z-index: 5;
-  top: calc(var(--safe-top, 12px) + 12px);
-  right: calc(var(--safe-right, 12px) + 12px);
+  z-index: 6;
+  top: 12px;
+  right: 12px;
   border: 0;
   border-radius: 999px;
   padding: 10px 14px;
   background: rgba(0, 0, 0, 0.62);
   color: #fff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.45s ease;
+}
+html[data-wide="on"] .air-screen[data-controls="on"] .air-exit-wide,
+html[data-wide="on"] .air-screen:focus-within .air-exit-wide {
+  opacity: 1;
+  pointer-events: auto;
 }
 
-html[data-kb="open"],
-html[data-kb="open"] body {
-  height: var(--app-h, 100dvh);
-  overflow: hidden;
-}
-html[data-kb="open"] .app.shell-android {
-  position: relative;
-  top: 0;
-  height: var(--app-h, 100dvh);
-  max-height: var(--app-h, 100dvh);
-}
-html[data-kb="open"] .app.shell-android .talk.room,
-html[data-kb="open"] .app.shell-android .chat-main {
-  height: 100%;
-  min-height: 0;
-  max-height: 100%;
-  grid-template-rows: minmax(0, 1fr);
-}
-html[data-kb="open"] .app.shell-android .rail { display: none; }
-html[data-kb="open"] .app.shell-android .chat-compose {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-}
-html[data-kb="open"] .app.shell-android .stage,
-html[data-kb="open"] .app.shell-android .stations,
-html[data-kb="open"] .app.shell-android .account,
-html[data-kb="open"] .app.shell-android .update-screen {
-  min-height: 0;
-  overflow: auto;
-}
-html[data-kb="open"] .app.shell-android .stations .air-screen {
-  max-height: 18dvh;
-}
 .app.shell-android .stage { overflow: auto; }
 .app.shell-android input,
 .app.shell-android textarea,
@@ -3974,7 +3947,23 @@ html[data-kb="open"] .app.shell-android .stations .air-screen {
   border: 0;
   border-radius: 0;
 }
+html[data-wide="on"] .app.shell-android {
+  padding: 0;
+}
 html[data-wide="on"] .app.shell-android .stations .air-screen {
-  width: 100vw;
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
   margin: 0;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+}
+html[data-wide="on"] .app.shell-android .stations .air-screen video,
+html[data-wide="on"] .app.shell-android .stations .air-screen audio {
+  object-fit: contain;
 }

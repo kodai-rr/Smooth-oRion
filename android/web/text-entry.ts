@@ -101,54 +101,26 @@ export function installTextEntry(doc: Document = document) {
 let rawKeyboard = 0;
 let closedHeight = 0;
 
-export function visibleAppHeight(base: number, visible: number, raw: number) {
-  const safeBase = Math.max(base, visible, 1);
-  const already = Math.max(0, safeBase - visible);
-  if (already > 24) return Math.max(1, Math.round(visible));
-  const inset = Math.min(Math.max(0, raw), safeBase - 96);
-  return Math.max(1, safeBase - inset);
-}
-
-function scrollParent(node: HTMLElement) {
-  let current = node.parentElement;
-  while (current && current !== document.body) {
-    const style = getComputedStyle(current);
-    if ((style.overflowY === "auto" || style.overflowY === "scroll") && current.scrollHeight > current.clientHeight + 1) return current;
-    current = current.parentElement;
-  }
-  return null;
-}
-
 function clearSeat(doc: Document) {
   doc.querySelectorAll<HTMLElement>("[data-seat]").forEach((node) => {
-    node.style.marginTop = "";
+    node.style.transform = "";
+    node.style.zIndex = "";
     node.removeAttribute("data-seat");
   });
 }
 
 function reveal(doc: Document) {
   const field = doc.activeElement;
-  if (!isField(field)) return;
-  const app = doc.querySelector(".app");
-  if (!(app instanceof HTMLElement)) return;
+  if (!isField(field) && !(field instanceof HTMLSelectElement)) return;
   clearSeat(doc);
-  const form = field.closest("form");
-  const appBox = app.getBoundingClientRect();
-  const formBox = form?.getBoundingClientRect();
-  const target = form && formBox && formBox.height <= appBox.height - 8 ? form : field;
-  target.style.marginTop = "0px";
-  const seat = app.getBoundingClientRect().bottom - 1;
-  let gap = seat - target.getBoundingClientRect().bottom;
-  if (gap > 1) {
-    target.style.marginTop = `${Math.round(gap)}px`;
-    target.setAttribute("data-seat", "1");
-    gap = seat - target.getBoundingClientRect().bottom;
-  }
-  if (gap < -1) {
-    const scroller = scrollParent(target);
-    if (scroller) scroller.scrollTop += Math.round(-gap);
-    else target.scrollIntoView({ block: "end", inline: "nearest" });
-  }
+  const covered = rawKeyboard > 80 ? rawKeyboard : Math.max(0, closedHeight - Math.round(window.visualViewport?.height || window.innerHeight));
+  if (covered < 80) return;
+  const limit = window.innerHeight - covered - 16;
+  const box = field.getBoundingClientRect();
+  if (box.bottom <= limit) return;
+  field.style.transform = `translateY(${Math.round(limit - box.bottom)}px)`;
+  field.style.zIndex = "40";
+  field.setAttribute("data-seat", "1");
 }
 
 export function fitKeyboard(doc: Document = document) {
@@ -156,13 +128,12 @@ export function fitKeyboard(doc: Document = document) {
   const layout = window.innerHeight;
   const visible = view ? Math.round(view.height) : layout;
   const open = rawKeyboard > 80 || (closedHeight > 0 && closedHeight - visible > 80);
-  if (!open) closedHeight = Math.max(layout, visible);
-  const height = visibleAppHeight(closedHeight || layout, visible, rawKeyboard);
+  closedHeight = Math.max(closedHeight, layout, visible);
   const root = doc.documentElement;
-  root.style.setProperty("--app-h", `${height}px`);
+  root.style.setProperty("--app-h", `${closedHeight}px`);
   root.style.setProperty("--vv-top", "0px");
-  root.dataset.kb = open ? "open" : "closed";
-  if (open && window.scrollY !== 0) window.scrollTo(0, 0);
+  root.dataset.kb = "closed";
+  if (window.scrollY !== 0) window.scrollTo(0, 0);
   if (open) reveal(doc);
   else clearSeat(doc);
 }
