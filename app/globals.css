@@ -2210,7 +2210,14 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .msg { max-width: min(520px, 78%); align-self: flex-start; display: grid; gap: 2px; }
 .msg.self { align-self: flex-end; }
 .msg p { margin: 0; padding: 10px 14px; border-radius: 16px; background: #31445c; color: var(--text); border: 1px solid rgba(186, 204, 222, 0.34); }
-.msg.self p { background: rgba(92, 225, 255, 0.26); color: var(--text); border-color: rgba(92, 225, 255, 0.55); }
+.msg.self p { background: rgba(92, 225, 255, 0.26); color: var(--text); border-color: rgba(92, 225, 255, 0.55); border-radius: 16px 16px 4px 16px; }
+.msg:not(.self) p { border-radius: 16px 16px 16px 4px; }
+.msg-meta { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
+.chat-stream .thread {
+  background:
+    radial-gradient(circle at 12% 8%, rgba(92, 225, 255, 0.06), transparent 26%),
+    radial-gradient(circle at 88% 92%, rgba(47, 111, 78, 0.1), transparent 30%);
+}
 .msg .msg-quote { background: rgba(8, 16, 24, 0.35); }
 .msg time, .msg-name { color: var(--muted); font-size: 0.72rem; }
 .msg-name { border: 0; background: transparent; padding: 0; cursor: pointer; color: var(--accent); text-align: left; }

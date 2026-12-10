@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Identity from "./identity";
+import ChatSettings from "./chat-settings";
 import Room from "./room";
 import EyeView from "./eye";
 import Broadcast from "./broadcast";
@@ -1061,6 +1062,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" })
                 setSyncNames(true);
               }}
             />
+            <ChatSettings />
             <div className="link-board" aria-label="Connections">
               <button className="link-tile" type="button" data-on={status?.llm && status.provider === provider ? "1" : "0"} onClick={() => document.getElementById("model-setup")?.scrollIntoView({ block: "start" })}>
                 <Sparkles size={18} strokeWidth={1.75} />

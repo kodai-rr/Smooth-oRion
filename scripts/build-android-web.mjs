@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const root = process.cwd();
@@ -7,6 +7,7 @@ const out = path.join(root, "android/app/src/main/assets/www");
 
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
+await cp(path.join(root, "public/sounds"), path.join(out, "sounds"), { recursive: true });
 
 await build({
   absWorkingDir: root,

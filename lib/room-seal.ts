@@ -21,6 +21,7 @@ export type RoomNote = {
   reply?: string;
   replyText?: string;
   id?: string;
+  show?: string;
 };
 
 export type RoomChannel = {
@@ -92,10 +93,12 @@ export async function openNote(data: unknown, key: CryptoKey): Promise<RoomNote 
     const name = typeof parsed.name === "string" && isKeptName(normalizeName(parsed.name)) ? normalizeName(parsed.name) : "smon";
     const at = typeof parsed.at === "number" && Number.isFinite(parsed.at) ? parsed.at : Date.now();
     const id = typeof parsed.id === "string" && /^[0-9a-f-]{8,80}$/i.test(parsed.id) ? parsed.id : "";
+    const shown = typeof parsed.show === "string" ? parsed.show.replace(/\s+/g, " ").trim().slice(0, 24) : "";
+    const show = shown && /^[\p{L}\p{N}][\p{L}\p{N} .'-]*$/u.test(shown) ? shown : "";
     const room = typeof parsed.room === "string" ? parsed.room.trim().slice(0, 40) : "";
     const pass = typeof parsed.pass === "string" ? parsed.pass.slice(0, 80) : "";
     if (kind === "invite" && (!room || pass.length < 8)) return null;
-    return { name, text, at, kind, on: parsed.on !== false, room, pass, reply, replyText, id };
+    return { name, text, at, kind, on: parsed.on !== false, room, pass, reply, replyText, id, show };
   } catch {
     return null;
   }

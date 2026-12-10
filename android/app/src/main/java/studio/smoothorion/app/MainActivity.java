@@ -2,9 +2,13 @@ package studio.smoothorion.app;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
@@ -35,6 +39,8 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -366,7 +372,39 @@ public class MainActivity extends AppCompatActivity {
         return "Bad Gateway";
     }
 
+    private void postChatNote(String title, String body) {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 41);
+            return;
+        }
+        NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (manager == null) return;
+        if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel("messages") == null) {
+            NotificationChannel channel = new NotificationChannel("messages", "Messages", NotificationManager.IMPORTANCE_DEFAULT);
+            channel.setDescription("New chat messages");
+            manager.createNotificationChannel(channel);
+        }
+        Intent open = new Intent(this, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent pending = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        manager.notify(71, new NotificationCompat.Builder(this, "messages")
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .build());
+    }
+
     private final class ShellBridge {
+        @android.webkit.JavascriptInterface
+        public void notify(String title, String body) {
+            if (!studioCaller()) return;
+            String safeTitle = title == null || title.trim().isEmpty() ? "Chat" : title.trim();
+            String safeBody = body == null ? "" : body.trim();
+            runOnUiThread(() -> postChatNote(safeTitle.length() > 80 ? safeTitle.substring(0, 80) : safeTitle, safeBody.length() > 180 ? safeBody.substring(0, 180) : safeBody));
+        }
+
         @android.webkit.JavascriptInterface
         public void setThreadOpen(boolean open) {
             if (!studioCaller()) return;

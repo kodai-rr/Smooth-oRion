@@ -1,0 +1,225 @@
+export type KeptFriend = {
+  name: string;
+  display: string;
+  room: string;
+  pass: string;
+  blocked?: boolean;
+};
+
+export type KeptLine = {
+  id: string;
+  name: string;
+  text: string;
+  self: boolean;
+  at: number;
+  quote?: { id: string; name: string; text: string };
+};
+
+export type ChatPrefs = {
+  display: string;
+  sound: "soft" | "chime" | "pop" | "none";
+  receipts: boolean;
+  online: boolean;
+  requests: boolean;
+};
+
+const FRIENDS = "smooth-orion-friends-v2";
+const LEGACY = "smooth-orion-friends";
+const PREFS = "smooth-orion-chat-prefs";
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+const DEFAULT_PREFS: ChatPrefs = {
+  display: "",
+  sound: "soft",
+  receipts: true,
+  online: true,
+  requests: true,
+};
+
+function b64(bytes: Uint8Array) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function fromB64(value: string) {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+export function cleanDisplay(value: string) {
+  const text = value.replace(/\s+/g, " ").trim().slice(0, 24);
+  if (!text || !/^[\p{L}\p{N}][\p{L}\p{N} .'-]*$/u.test(text)) return "";
+  return text;
+}
+
+function openDb() {
+  return new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open("smooth-orion-vault", 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains("keys")) request.result.createObjectStore("keys");
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+let keyPromise: Promise<CryptoKey> | null = null;
+
+function vaultKey() {
+  if (!keyPromise) {
+    keyPromise = (async () => {
+      const db = await openDb();
+      const existing = await new Promise<CryptoKey | undefined>((resolve, reject) => {
+        const request = db.transaction("keys", "readonly").objectStore("keys").get("chat");
+        request.onsuccess = () => resolve(request.result as CryptoKey | undefined);
+        request.onerror = () => reject(request.error);
+      });
+      if (existing) return existing;
+      const created = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+      await new Promise<void>((resolve, reject) => {
+        const request = db.transaction("keys", "readwrite").objectStore("keys").put(created, "chat");
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+      });
+      return created;
+    })();
+  }
+  return keyPromise;
+}
+
+async function seal(value: unknown) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await vaultKey(), encoder.encode(JSON.stringify(value)));
+  return JSON.stringify({ v: 1, iv: b64(iv), ct: b64(new Uint8Array(cipher)) });
+}
+
+async function open(raw: string) {
+  const parsed = JSON.parse(raw) as { v?: unknown; iv?: unknown; ct?: unknown };
+  if (parsed.v !== 1 || typeof parsed.iv !== "string" || typeof parsed.ct !== "string") return null;
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64(parsed.iv) }, await vaultKey(), fromB64(parsed.ct));
+  return JSON.parse(decoder.decode(plain)) as unknown;
+}
+
+function friendOf(value: unknown): KeptFriend | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Partial<KeptFriend>;
+  if (typeof row.name !== "string" || typeof row.room !== "string" || typeof row.pass !== "string" || row.pass.length < 8) return null;
+  return {
+    name: row.name,
+    display: cleanDisplay(row.display || "") || row.name,
+    room: row.room,
+    pass: row.pass,
+    blocked: row.blocked === true,
+  };
+}
+
+export async function loadFriends() {
+  try {
+    const sealed = window.localStorage.getItem(FRIENDS);
+    if (sealed) {
+      const parsed = await open(sealed);
+      if (Array.isArray(parsed)) return parsed.map(friendOf).filter((item): item is KeptFriend => Boolean(item));
+    }
+  } catch {
+    return [];
+  }
+  try {
+    const legacy = JSON.parse(window.localStorage.getItem(LEGACY) || "[]") as unknown;
+    if (!Array.isArray(legacy)) return [];
+    const migrated = legacy.map(friendOf).filter((item): item is KeptFriend => Boolean(item));
+    if (migrated.length) {
+      await saveFriends(migrated);
+      window.localStorage.removeItem(LEGACY);
+    }
+    return migrated;
+  } catch {
+    return [];
+  }
+}
+
+export async function saveFriends(friends: KeptFriend[]) {
+  window.localStorage.setItem(FRIENDS, await seal(friends.slice(0, 80)));
+}
+
+function chatKey(room: string) {
+  return `smooth-orion-chat:${room}`;
+}
+
+export async function readChat(room: string): Promise<KeptLine[]> {
+  try {
+    const raw = window.localStorage.getItem(chatKey(room));
+    if (!raw) return [];
+    const parsed = await open(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is KeptLine => {
+      if (!item || typeof item !== "object") return false;
+      const line = item as Partial<KeptLine>;
+      return typeof line.id === "string" && typeof line.text === "string" && typeof line.at === "number";
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function keepChat(room: string, lines: KeptLine[]) {
+  if (!room.startsWith("friends-")) return;
+  window.localStorage.setItem(chatKey(room), await seal(lines.slice(-200)));
+}
+
+export function dropChat(room: string) {
+  window.localStorage.removeItem(chatKey(room));
+}
+
+export function loadPrefs(): ChatPrefs {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(PREFS) || "{}") as Partial<ChatPrefs>;
+    const sound = parsed.sound === "chime" || parsed.sound === "pop" || parsed.sound === "none" || parsed.sound === "soft" ? parsed.sound : "soft";
+    return {
+      display: cleanDisplay(typeof parsed.display === "string" ? parsed.display : ""),
+      sound,
+      receipts: parsed.receipts !== false,
+      online: parsed.online !== false,
+      requests: parsed.requests !== false,
+    };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+}
+
+export function savePrefs(prefs: ChatPrefs) {
+  const next = { ...prefs, display: cleanDisplay(prefs.display) };
+  window.localStorage.setItem(PREFS, JSON.stringify(next));
+  window.dispatchEvent(new CustomEvent("orion-chat-prefs", { detail: next }));
+  return next;
+}
+
+function tone(sound: ChatPrefs["sound"]) {
+  const context = new AudioContext();
+  const notes = sound === "chime" ? [523, 659, 784] : sound === "pop" ? [180, 420] : [660, 880];
+  notes.forEach((freq, index) => {
+    const osc = context.createOscillator();
+    const gain = context.createGain();
+    osc.frequency.value = freq;
+    osc.connect(gain);
+    gain.connect(context.destination);
+    const start = context.currentTime + index * 0.09;
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(0.2, start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.16);
+    osc.start(start);
+    osc.stop(start + 0.18);
+  });
+  window.setTimeout(() => void context.close(), 900);
+}
+
+export function playChatSound(sound: ChatPrefs["sound"]) {
+  if (sound === "none") return;
+  const base = "SmoothOrion" in window ? "sounds/" : "/sounds/";
+  const audio = new Audio(`${base}${sound}.wav`);
+  audio.volume = 0.45;
+  void audio.play().catch(() => tone(sound));
+}
