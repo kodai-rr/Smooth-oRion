@@ -7,8 +7,8 @@ import type { Headline } from "@/lib/news";
 import { filePlays, inspectRoomFile, type RoomFileKind } from "@/lib/room-media";
 import { GIF_BYTES, gifEdge, isReaction, REACTION_GIFS, reactionGif, reactionText } from "@/lib/reaction";
 import { browserAddressKey, sealAddresses } from "@/lib/pqc-address";
-import { openChannel, openNote, sealNote, type RoomChannel, type SealedMessage } from "@/lib/room-seal";
-import { dropChat, keepChat, loadFriends, loadPrefs, playChatSound, readChat, saveFriends, type ChatPrefs, type KeptFriend, type KeptLine } from "@/lib/chat-keep";
+import { openChannel, openFriendChannel, openNote, sealNote, type RoomChannel, type SealedMessage } from "@/lib/room-seal";
+import { dropChat, friendSharedBits, keepChat, loadFriends, loadPrefs, myFriendPublic, playChatSound, readChat, saveFriends, type ChatPrefs, type KeptFriend, type KeptLine } from "@/lib/chat-keep";
 import { acceptBlock, activeHolder, classifyBlock, connectedPeerHas, keptHandle, loadChain, relinquishLostName, setLiveNames, type NameBlock } from "@/lib/name-chain";
 import { addProbe, type Posture } from "@/lib/posture";
 import { assignLinkGuest, burnGuest, clearLinkGuest, ensureSmon, linkGuestName, replaceLinkGuest, smonHandle } from "@/lib/smon";
@@ -241,6 +241,7 @@ export default function Room({
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [friendTools, setFriendTools] = useState(false);
+  const [peerEpoch, setPeerEpoch] = useState(0);
   const [recoveryMode, setRecoveryMode] = useState(false);
   const [nameCheck, setNameCheck] = useState("");
   const [blocked, setBlocked] = useState<Record<string, string>>({});
@@ -606,9 +607,19 @@ export default function Room({
               noteProbe(1);
               return;
             }
-            if (message.room.startsWith("friends-") && (!prefsRef.current.requests || blockedFriendsRef.current.some((item) => item.name === handle))) return;
+            if (message.room.startsWith("friends-")) {
+              if (!message.pass.startsWith("p:") || message.pass.length < 40) return;
+              if (message.text === "accept") {
+                takeFriendKey(message.room, message.pass.slice(2));
+                return;
+              }
+              if (!prefsRef.current.requests || blockedFriendsRef.current.some((item) => item.name === handle)) return;
+              setIncoming({ peerId: context.peerId, from: handle, show: message.show || "", room: message.room, pass: message.pass });
+              pingRoomRef.current("invite", `${message.show || handle} sent a friend request`);
+              return;
+            }
             setIncoming({ peerId: context.peerId, from: handle, show: message.show || "", room: message.room, pass: message.pass });
-            pingRoomRef.current("invite", message.room.startsWith("friends-") ? `${message.show || handle} sent a friend request` : `${handle} invited you to a private lobby`);
+            pingRoomRef.current("invite", `${handle} invited you to a private lobby`);
             return;
           }
           if (message.kind === "station") {
@@ -868,8 +879,9 @@ export default function Room({
   useEffect(() => {
     if (!privateOn) return;
     const roomLabel = roomName.trim();
+    const friendRoom = roomLabel.startsWith("friends-");
     const secret = secretRef.current;
-    if (roomLabel.length < 2 || secret.length < 8) return;
+    if (friendRoom ? roomLabel.length < 2 : roomLabel.length < 2 || secret.length < 8) return;
     let cancelled = false;
     if (roomLabel.startsWith("friends-")) {
       void readChat(roomLabel).then((kept) => {
@@ -883,7 +895,19 @@ export default function Room({
     }
     let leave: (() => Promise<void>) | null = null;
     void (async () => {
-      const channel = await openChannel(roomLabel, secret);
+      const channel = friendRoom
+        ? await (async () => {
+            const friend = friendsRef.current.find((item) => item.room === roomLabel);
+            const bits = friend?.peer ? await friendSharedBits(friend.peer) : null;
+            if (!bits) {
+              setPrivateReady(false);
+              setFault("Waiting for your friend. This chat has no room key.");
+              return null;
+            }
+            return openFriendChannel(roomLabel, bits);
+          })()
+        : await openChannel(roomLabel, secret);
+      if (!channel) return;
       if (cancelled) return;
       privateKey.current = channel;
       const { joinRoom, selfId } = await import("trystero");
@@ -1022,7 +1046,7 @@ export default function Room({
       setActivities([]);
       void leave?.();
     };
-  }, [privateOn, roomName]);
+  }, [privateOn, roomName, peerEpoch]);
 
   useEffect(() => {
     if (!privateReady) return;
@@ -1177,6 +1201,7 @@ export default function Room({
   useEffect(() => {
     void (async () => {
       const stored = await loadFriends();
+      await saveFriends(stored);
       const visible = stored.filter((item) => !item.blocked);
       blockedFriendsRef.current = stored.filter((item) => item.blocked);
       friendsRef.current = visible;
@@ -1867,7 +1892,29 @@ export default function Room({
   }
 
   function saveFriend(friend: KeptFriend) {
-    commitFriends([friend, ...friendsRef.current.filter((item) => item.room !== friend.room && item.name !== friend.name)].slice(0, 40));
+    const next = { ...friend, pass: friend.room.startsWith("friends-") ? "" : friend.pass };
+    commitFriends([next, ...friendsRef.current.filter((item) => item.room !== next.room && item.name !== next.name)].slice(0, 40));
+  }
+
+  function takeFriendKey(room: string, peer: string) {
+    if (!/^[A-Za-z0-9+/]{40,160}={0,2}$/.test(peer)) return;
+    const current = friendsRef.current;
+    if (!current.some((item) => item.room === room)) return;
+    commitFriends(current.map((item) => (item.room === room ? { ...item, peer, pass: "" } : item)));
+    if (roomNameRef.current === room) setPeerEpoch((value) => value + 1);
+  }
+
+  function openFriendRoom(friend: KeptFriend) {
+    setFault(friend.peer ? "" : "Waiting for your friend. This chat has no room key.");
+    setRoomName(friend.room);
+    secretRef.current = "";
+    setPassphrase("");
+    setPrivateRole("creator");
+    hostRef.current = smonHandle(nameRef.current);
+    setGrants({});
+    setPrivatePeople([]);
+    setPrivateOn(true);
+    setTab("private");
   }
 
   function removeFriend(friend: KeptFriend, block: boolean) {
@@ -1913,15 +1960,16 @@ export default function Room({
       return;
     }
     const me = smonHandle(nameRef.current) || ensureSmon();
-    const label = `friends-${freshSecret().slice(0, 6)}`;
-    const secret = `${freshSecret()}k7`;
-    secretRef.current = secret;
+    const existing = friendsRef.current.find((item) => item.name === person.name && item.room.startsWith("friends-"));
+    const label = existing?.room || `friends-${freshSecret().slice(0, 6)}`;
+    const mine = await myFriendPublic();
+    secretRef.current = "";
     setRoomName(label);
     setPrivateRole("creator");
     hostRef.current = me;
     setPrivateOn(true);
-    saveFriend({ name: person.name, display: person.name, room: label, pass: secret });
-    const sealed = await sealNote({ name: me, show: prefsRef.current.display, text: "", at: Date.now(), kind: "invite", room: label, pass: secret }, channel.key);
+    saveFriend({ name: person.name, display: person.name, room: label, pass: "", peer: "" });
+    const sealed = await sealNote({ name: me, show: prefsRef.current.display, text: "", at: Date.now(), kind: "invite", room: label, pass: `p:${mine}` }, channel.key);
     await publicSend.current(sealed, person.id);
     setMenu(null);
     setTab("private");
@@ -2088,7 +2136,7 @@ export default function Room({
             type="button"
             className="chat-row"
             hidden={(listFilter === "public") || (listFilter === "unread" && !unreadRooms[friend.room]) || Boolean(needle && !`${friend.display} ${friend.name} ${previews[friend.room]?.text || ""}`.toLowerCase().includes(needle))}
-            onClick={() => { openPrivate(friend.room, friend.pass, true); setTab("private"); setThreadOpen(true); setUnreadRooms((current) => ({ ...current, [friend.room]: 0 })); }}
+            onClick={() => { openFriendRoom(friend); setThreadOpen(true); setUnreadRooms((current) => ({ ...current, [friend.room]: 0 })); }}
           >
             <span className="chat-avatar" style={{ background: faceColor(friend.display || friend.name), color: "#fff" }} aria-hidden="true">{initials(friend.display || friend.name)}</span>
             <span>
@@ -2174,9 +2222,11 @@ export default function Room({
                     <UserRound size={18} strokeWidth={1.75} />
                   </button>
                 ) : null}
-                <button type="button" title="Copy room key" aria-label="Copy room key" onClick={() => void copyKey()}>
-                  <Link2 size={18} strokeWidth={1.75} />
-                </button>
+                {roomName.startsWith("friends-") ? null : (
+                  <button type="button" title="Copy room key" aria-label="Copy room key" onClick={() => void copyKey()}>
+                    <Link2 size={18} strokeWidth={1.75} />
+                  </button>
+                )}
                 <button type="button" title="Share what you are doing" aria-label="Share what you are doing" aria-pressed={shareActivity} data-active={shareActivity} onClick={() => setShareActivity((value) => !value)}>
                   <Radio size={18} strokeWidth={1.75} />
                 </button>
@@ -2195,7 +2245,7 @@ export default function Room({
                 </button>
               </>
             ) : null}
-            {tab === "private" ? (
+            {tab === "private" && !roomName.startsWith("friends-") ? (
               <button
                 type="button"
                 title="Recovery"
@@ -2254,9 +2304,31 @@ export default function Room({
               type="button"
               title={incoming.room.startsWith("friends-") ? "Accept friend request" : "Join this private chat"}
               onClick={() => {
-                if (incoming.room.startsWith("friends-")) saveFriend({ name: incoming.from, display: incoming.show || incoming.from, room: incoming.room, pass: incoming.pass });
+                void (async () => {
+                if (incoming.room.startsWith("friends-")) {
+                  if (!incoming.pass.startsWith("p:")) {
+                    setFault("That request used a room key and was refused.");
+                    setIncoming(null);
+                    return;
+                  }
+                  const mine = await myFriendPublic();
+                  const peer = incoming.pass.slice(2);
+                  saveFriend({ name: incoming.from, display: incoming.show || incoming.from, room: incoming.room, pass: "", peer });
+                  const channel = publicKey.current;
+                  const send = publicSend.current;
+                  if (channel && send) {
+                    const me = smonHandle(nameRef.current) || ensureSmon();
+                    const sealed = await sealNote({ name: me, show: prefsRef.current.display, text: "accept", at: Date.now(), kind: "invite", room: incoming.room, pass: `p:${mine}` }, channel.key);
+                    await send(sealed, incoming.peerId);
+                  }
+                  setIncoming(null);
+                  openFriendRoom({ name: incoming.from, display: incoming.show || incoming.from, room: incoming.room, pass: "", peer });
+                  setPeerEpoch((value) => value + 1);
+                  return;
+                }
                 openPrivate(incoming.room, incoming.pass, false);
                 setIncoming(null);
+                })();
               }}
             >
               {incoming.room.startsWith("friends-") ? "Accept" : "Join"}

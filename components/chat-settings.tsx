@@ -35,7 +35,7 @@ export default function ChatSettings() {
           Chat
         </h2>
       </div>
-      <p className="setup-lead">Friend chats stay on this device. Messages are sealed in transit and at rest. A display name replaces your username for friends.</p>
+      <p className="setup-lead">Friend chats stay on this device and have no room key to copy. Messages are sealed between the two phones. A display name replaces your username for friends.</p>
       <div className="field-block">
         <label htmlFor="display-name">Display name</label>
         <input

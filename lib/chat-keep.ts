@@ -3,6 +3,7 @@ export type KeptFriend = {
   display: string;
   room: string;
   pass: string;
+  peer?: string;
   blocked?: boolean;
 };
 
@@ -107,12 +108,15 @@ async function open(raw: string) {
 function friendOf(value: unknown): KeptFriend | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Partial<KeptFriend>;
-  if (typeof row.name !== "string" || typeof row.room !== "string" || typeof row.pass !== "string" || row.pass.length < 8) return null;
+  if (typeof row.name !== "string" || typeof row.room !== "string") return null;
+  if (!row.room.startsWith("friends-") && (typeof row.pass !== "string" || row.pass.length < 8)) return null;
+  const peer = typeof row.peer === "string" && /^[A-Za-z0-9+/]{40,160}={0,2}$/.test(row.peer) ? row.peer : "";
   return {
     name: row.name,
     display: cleanDisplay(row.display || "") || row.name,
     room: row.room,
-    pass: row.pass,
+    pass: row.room.startsWith("friends-") ? "" : row.pass || "",
+    peer,
     blocked: row.blocked === true,
   };
 }
@@ -214,6 +218,54 @@ function tone(sound: ChatPrefs["sound"]) {
     osc.stop(start + 0.18);
   });
   window.setTimeout(() => void context.close(), 900);
+}
+
+function idbGet(db: IDBDatabase, name: string) {
+  return new Promise<unknown>((resolve, reject) => {
+    const request = db.transaction("keys", "readonly").objectStore("keys").get(name);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function idbPut(db: IDBDatabase, name: string, value: unknown) {
+  return new Promise<void>((resolve, reject) => {
+    const request = db.transaction("keys", "readwrite").objectStore("keys").put(value, name);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function friendPair() {
+  const db = await openDb();
+  const stored = await idbGet(db, "friend-private");
+  const pub = await idbGet(db, "friend-public");
+  if (stored instanceof CryptoKey && typeof pub === "string") {
+    const publicKey = await crypto.subtle.importKey("raw", fromB64(pub), { name: "ECDH", namedCurve: "P-256" }, true, []);
+    return { privateKey: stored, publicKey };
+  }
+  const created = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const publicRaw = b64(new Uint8Array(await crypto.subtle.exportKey("raw", created.publicKey)));
+  const pkcs8 = await crypto.subtle.exportKey("pkcs8", created.privateKey);
+  const privateKey = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
+  await idbPut(db, "friend-private", privateKey);
+  await idbPut(db, "friend-public", publicRaw);
+  return { privateKey, publicKey: created.publicKey };
+}
+
+export async function myFriendPublic() {
+  const pair = await friendPair();
+  return b64(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)));
+}
+
+export async function friendSharedBits(peerRaw: string) {
+  try {
+    const pair = await friendPair();
+    const peer = await crypto.subtle.importKey("raw", fromB64(peerRaw), { name: "ECDH", namedCurve: "P-256" }, true, []);
+    return await crypto.subtle.deriveBits({ name: "ECDH", public: peer }, pair.privateKey, 256);
+  } catch {
+    return null;
+  }
 }
 
 export function playChatSound(sound: ChatPrefs["sound"]) {

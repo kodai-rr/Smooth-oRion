@@ -63,6 +63,22 @@ export async function openChannel(roomName: string, passphrase: string): Promise
   return { roomId, password, key };
 }
 
+export async function openFriendChannel(roomName: string, shared: ArrayBuffer): Promise<RoomChannel> {
+  const name = roomName.trim().toLowerCase();
+  const roomId = (await shaHex(`smooth-orion-friend-room:${name}`)).slice(0, 32);
+  const raw = new Uint8Array(shared);
+  const password = await shaHex(`smooth-orion-friend-signal:${name}:${bytesToB64(raw)}`);
+  const material = await crypto.subtle.importKey("raw", raw, "HKDF", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: encoder.encode(`smooth-orion-friend-key:${name}`), info: encoder.encode("aes-gcm") },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+  return { roomId, password, key };
+}
+
 export async function sealNote(payload: RoomNote, key: CryptoKey): Promise<SealedMessage> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoder.encode(JSON.stringify(payload)));
@@ -96,7 +112,7 @@ export async function openNote(data: unknown, key: CryptoKey): Promise<RoomNote 
     const shown = typeof parsed.show === "string" ? parsed.show.replace(/\s+/g, " ").trim().slice(0, 24) : "";
     const show = shown && /^[\p{L}\p{N}][\p{L}\p{N} .'-]*$/u.test(shown) ? shown : "";
     const room = typeof parsed.room === "string" ? parsed.room.trim().slice(0, 40) : "";
-    const pass = typeof parsed.pass === "string" ? parsed.pass.slice(0, 80) : "";
+    const pass = typeof parsed.pass === "string" ? parsed.pass.slice(0, 160) : "";
     if (kind === "invite" && (!room || pass.length < 8)) return null;
     return { name, text, at, kind, on: parsed.on !== false, room, pass, reply, replyText, id, show };
   } catch {
