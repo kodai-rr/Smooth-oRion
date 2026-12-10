@@ -9,6 +9,8 @@ import { GIF_BYTES, gifEdge, isReaction, REACTION_GIFS, reactionGif, reactionTex
 import { browserAddressKey, sealAddresses } from "@/lib/pqc-address";
 import { openChannel, openFriendChannel, openNote, sealNote, type RoomChannel, type SealedMessage } from "@/lib/room-seal";
 import { dropChat, friendSharedBits, keepChat, loadFriends, loadPrefs, myFriendPublic, playChatSound, readChat, saveFriends, type ChatPrefs, type KeptFriend, type KeptLine } from "@/lib/chat-keep";
+import TrustPanel from "@/components/trust-panel";
+import { fingerprintOf, loadTrust, putBond, saveTrust, type Bond, type TrustBook } from "@/lib/trust";
 import { acceptBlock, activeHolder, classifyBlock, connectedPeerHas, keptHandle, loadChain, relinquishLostName, setLiveNames, type NameBlock } from "@/lib/name-chain";
 import { addProbe, type Posture } from "@/lib/posture";
 import { assignLinkGuest, burnGuest, clearLinkGuest, ensureSmon, linkGuestName, replaceLinkGuest, smonHandle } from "@/lib/smon";
@@ -241,6 +243,8 @@ export default function Room({
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [friendTools, setFriendTools] = useState(false);
+  const [network, setNetwork] = useState(false);
+  const [trustBook, setTrustBook] = useState<TrustBook>({ bonds: [], events: [], privacy: { discover: "room", silentDecline: false } });
   const [peerEpoch, setPeerEpoch] = useState(0);
   const [recoveryMode, setRecoveryMode] = useState(false);
   const [nameCheck, setNameCheck] = useState("");
@@ -287,6 +291,7 @@ export default function Room({
   const threadOpenRef = useRef(false);
   const prefsRef = useRef(prefs);
   const friendsRef = useRef<KeptFriend[]>([]);
+  const trustRef = useRef<TrustBook>({ bonds: [], events: [], privacy: { discover: "room", silentDecline: false } });
   const blockedFriendsRef = useRef<KeptFriend[]>([]);
   const nameRef = useRef("");
   const nameCheckRef = useRef("");
@@ -591,7 +596,7 @@ export default function Room({
       chat.onMessage = (data, context) => {
         const key = publicKey.current?.key;
         if (!key) return;
-        void openNote(data, key).then((message) => {
+        void openNote(data, key).then(async (message) => {
           if (!message) {
             noteProbe(2);
             return;
@@ -613,8 +618,23 @@ export default function Room({
                 takeFriendKey(message.room, message.pass.slice(2));
                 return;
               }
-              if (!prefsRef.current.requests || blockedFriendsRef.current.some((item) => item.name === handle)) return;
+              if (message.text === "decline") {
+                const prior = trustRef.current.bonds.find((item) => item.room === message.room);
+                if (prior) {
+                  const nextBook = putBond(trustRef.current, { ...prior, state: "declined", at: Date.now(), delivery: "sent" }, `${handle} declined the friend request`);
+                  trustRef.current = nextBook;
+                  setTrustBook(nextBook);
+                  void saveTrust(nextBook);
+                }
+                return;
+              }
+              if (trustRef.current.privacy.discover === "off" || !prefsRef.current.requests || blockedFriendsRef.current.some((item) => item.name === handle) || trustRef.current.bonds.some((item) => item.state === "blocked" && item.name === handle)) return;
               setIncoming({ peerId: context.peerId, from: handle, show: message.show || "", room: message.room, pass: message.pass });
+              const mark = await fingerprintOf(message.pass.slice(2));
+              const nextBook = putBond(trustRef.current, { name: handle, display: message.show || handle, room: message.room, peer: message.pass.slice(2), fingerprint: mark.fingerprint, state: "incoming", at: Date.now(), delivery: "sent", messages: true, presence: true, via: context.peerId }, `Friend request from ${message.show || handle}`);
+              trustRef.current = nextBook;
+              setTrustBook(nextBook);
+              void saveTrust(nextBook);
               pingRoomRef.current("invite", `${message.show || handle} sent a friend request`);
               return;
             }
@@ -1207,6 +1227,9 @@ export default function Room({
       friendsRef.current = visible;
       setFriends(visible);
       setPrefs(loadPrefs());
+      const trust = await loadTrust();
+      trustRef.current = trust;
+      setTrustBook(trust);
       const next: Record<string, { text: string; at: number }> = {};
       for (const friend of visible) {
         const lines = await readChat(friend.room);
@@ -1900,8 +1923,24 @@ export default function Room({
     if (!/^[A-Za-z0-9+/]{40,160}={0,2}$/.test(peer)) return;
     const current = friendsRef.current;
     if (!current.some((item) => item.room === room)) return;
+    const prior = trustRef.current.bonds.find((item) => item.room === room && item.state === "accepted" && item.peer);
+    if (prior && prior.peer !== peer) {
+      const nextBook = putBond(trustRef.current, { ...prior, warn: peer }, `${prior.display} presented a different key. Trust was not moved.`);
+      trustRef.current = nextBook;
+      setTrustBook(nextBook);
+      void saveTrust(nextBook);
+      setFault("That friend presented a different key. The old trust still stands.");
+      return;
+    }
     commitFriends(current.map((item) => (item.room === room ? { ...item, peer, pass: "" } : item)));
     if (roomNameRef.current === room) setPeerEpoch((value) => value + 1);
+    void fingerprintOf(peer).then((mark) => {
+      const friend = friendsRef.current.find((item) => item.room === room);
+      const nextBook = putBond(trustRef.current, { name: friend?.name || prior?.name || "peer", display: friend?.display || prior?.display || "peer", room, peer, fingerprint: mark.fingerprint, state: "accepted", at: Date.now(), delivery: "sent", messages: true, presence: true }, "Friendship synchronized");
+      trustRef.current = nextBook;
+      setTrustBook(nextBook);
+      void saveTrust(nextBook);
+    });
   }
 
   function openFriendRoom(friend: KeptFriend) {
@@ -1917,7 +1956,27 @@ export default function Room({
     setTab("private");
   }
 
+  function rememberRemoved(friend: KeptFriend, block: boolean) {
+    const prior = trustRef.current.bonds.find((item) => item.room === friend.room || item.name === friend.name);
+    const nextBook = putBond(trustRef.current, {
+      name: friend.name,
+      display: friend.display || friend.name,
+      room: friend.room,
+      peer: prior?.peer || friend.peer || "",
+      fingerprint: prior?.fingerprint || "",
+      state: block ? "blocked" : "removed",
+      at: Date.now(),
+      delivery: "local",
+      messages: false,
+      presence: false,
+    }, block ? `Blocked ${friend.display || friend.name}` : `Removed ${friend.display || friend.name}`);
+    trustRef.current = nextBook;
+    setTrustBook(nextBook);
+    void saveTrust(nextBook);
+  }
+
   function removeFriend(friend: KeptFriend, block: boolean) {
+    rememberRemoved(friend, block);
     if (block) blockedFriendsRef.current = [{ ...friend, blocked: true }, ...blockedFriendsRef.current.filter((item) => item.name !== friend.name)];
     commitFriends(friendsRef.current.filter((item) => item.room !== friend.room));
     dropChat(friend.room);
@@ -1969,6 +2028,10 @@ export default function Room({
     hostRef.current = me;
     setPrivateOn(true);
     saveFriend({ name: person.name, display: person.name, room: label, pass: "", peer: "" });
+    const outgoing = putBond(trustRef.current, { name: person.name, display: person.name, room: label, peer: "", fingerprint: "", state: "outgoing", at: Date.now(), delivery: "sent", messages: true, presence: true }, `Friend request sent to ${person.name}. Waiting for them to accept.`);
+    trustRef.current = outgoing;
+    setTrustBook(outgoing);
+    void saveTrust(outgoing);
     const sealed = await sealNote({ name: me, show: prefsRef.current.display, text: "", at: Date.now(), kind: "invite", room: label, pass: `p:${mine}` }, channel.key);
     await publicSend.current(sealed, person.id);
     setMenu(null);
@@ -2060,6 +2123,59 @@ export default function Room({
     ...people.map((person) => ({ id: `public:${person.id}`, name: person.name, room: "public" as const })),
     ...privatePeople.map((person) => ({ id: `private:${person.id}`, name: person.name, room: "private" as const })),
   ].filter((person, index, all) => all.findIndex((item) => item.name === person.name) === index).slice(0, 12);
+  async function acceptBond(bond: Bond) {
+    if (!bond.peer || bond.peer.length < 40) {
+      setFault("That request has no identity key.");
+      return;
+    }
+    const mine = await myFriendPublic();
+    const mark = await fingerprintOf(bond.peer);
+    saveFriend({ name: bond.name, display: bond.display || bond.name, room: bond.room, pass: "", peer: bond.peer });
+    const channel = publicKey.current;
+    const send = publicSend.current;
+    if (channel && send && bond.via) {
+      const me = smonHandle(nameRef.current) || ensureSmon();
+      const sealed = await sealNote({ name: me, show: prefsRef.current.display, text: "accept", at: Date.now(), kind: "invite", room: bond.room, pass: `p:${mine}` }, channel.key);
+      await send(sealed, bond.via);
+    }
+    const nextBook = putBond(trustRef.current, { ...bond, fingerprint: mark.fingerprint, state: "accepted", at: Date.now(), delivery: bond.via ? "sent" : "local", warn: "" }, `Friendship recorded with ${bond.display || bond.name}. Waiting for their acknowledgement.`);
+    trustRef.current = nextBook;
+    setTrustBook(nextBook);
+    void saveTrust(nextBook);
+    setIncoming(null);
+    openFriendRoom({ name: bond.name, display: bond.display || bond.name, room: bond.room, pass: "", peer: bond.peer });
+    setPeerEpoch((value) => value + 1);
+  }
+
+  async function declineBond(bond: Bond, silent: boolean) {
+    const nextBook = putBond(trustRef.current, { ...bond, state: "declined", at: Date.now(), delivery: silent ? "local" : "sent" }, `Declined ${bond.display || bond.name}`);
+    trustRef.current = nextBook;
+    setTrustBook(nextBook);
+    void saveTrust(nextBook);
+    if (!silent && bond.via && publicKey.current && publicSend.current) {
+      const me = smonHandle(nameRef.current) || ensureSmon();
+      const sealed = await sealNote({ name: me, show: prefsRef.current.display, text: "decline", at: Date.now(), kind: "invite", room: bond.room, pass: `p:${await myFriendPublic()}` }, publicKey.current.key);
+      await publicSend.current(sealed, bond.via);
+    }
+    setIncoming(null);
+  }
+
+  function cancelBond(bond: Bond) {
+    const nextBook = putBond(trustRef.current, { ...bond, state: "cancelled", at: Date.now(), delivery: "local" }, `Cancelled the request to ${bond.display || bond.name}`);
+    trustRef.current = nextBook;
+    setTrustBook(nextBook);
+    void saveTrust(nextBook);
+    const friend = friendsRef.current.find((item) => item.room === bond.room);
+    if (friend) removeFriend(friend, false);
+  }
+
+  function clearKeyWarning(bond: Bond) {
+    const nextBook = putBond(trustRef.current, { ...bond, warn: "" }, `Kept the previous key for ${bond.display || bond.name}`);
+    trustRef.current = nextBook;
+    setTrustBook(nextBook);
+    void saveTrust(nextBook);
+  }
+
   const listHidden = (room: "public" | "private", title: string, preview: string, count: number) => {
     const text = `${room} ${title} ${preview}`.toLowerCase();
     if (needle && !text.includes(needle)) return true;
@@ -2075,18 +2191,63 @@ export default function Room({
       data-narrow={narrow ? "true" : "false"}
       data-thread={threadOpen ? "true" : "false"}
     >
-      <aside className="chat-list" data-search={searchOpen ? "open" : "closed"}>
+      <aside className="chat-list" data-search={searchOpen ? "open" : "closed"} data-network={network ? "true" : "false"}>
         <div className="chat-list-head">
           <h2>Chats</h2>
           <div className="chat-list-tools">
             <button className="chat-search-toggle" type="button" title="Search" aria-label="Search" aria-pressed={searchOpen} onClick={() => setSearchOpen((open) => !open)}>
               <Search size={20} strokeWidth={1.75} />
             </button>
+            <button type="button" title="Friends" aria-label="Friends" aria-pressed={network} data-active={network} onClick={() => setNetwork((open) => !open)}>
+              <Users size={20} strokeWidth={1.75} />
+            </button>
             <button type="button" title="New private room" aria-label="New private room" onClick={createRoom}>
               <Plus size={20} strokeWidth={1.75} />
             </button>
           </div>
         </div>
+        {network ? (
+          <TrustPanel
+            book={trustBook}
+            people={people}
+            online={[...people, ...privatePeople].map((person) => person.name)}
+            onRequest={(person) => void requestFriend(person)}
+            onOpen={(bond) => {
+              const friend = friends.find((item) => item.room === bond.room) || { name: bond.name, display: bond.display, room: bond.room, pass: "", peer: bond.peer };
+              openFriendRoom(friend);
+              setThreadOpen(true);
+            }}
+            onRemove={(bond) => {
+              const friend = friends.find((item) => item.room === bond.room);
+              if (friend) removeFriend(friend, false);
+            }}
+            onBlock={(bond) => {
+              const friend = friends.find((item) => item.room === bond.room);
+              if (friend) removeFriend(friend, true);
+            }}
+            onUnblock={(bond) => {
+              const nextBook = putBond(trustRef.current, { ...bond, state: "cancelled", at: Date.now(), delivery: "local" }, `Unblocked ${bond.display || bond.name}`);
+              trustRef.current = nextBook;
+              setTrustBook(nextBook);
+              void saveTrust(nextBook);
+              blockedFriendsRef.current = blockedFriendsRef.current.filter((item) => item.name !== bond.name);
+            }}
+            onCancel={cancelBond}
+            onDecline={(bond, silent) => void declineBond(bond, silent)}
+            onAccept={(bond) => void acceptBond(bond)}
+            onPrivacy={(discover, silentDecline) => {
+              const nextBook = { ...trustRef.current, privacy: { discover, silentDecline } };
+              trustRef.current = nextBook;
+              setTrustBook(nextBook);
+              void saveTrust(nextBook);
+              if (discover === "off") {
+                prefsRef.current = { ...prefsRef.current, requests: false };
+                setPrefs(prefsRef.current);
+              }
+            }}
+            onTrustPeer={clearKeyWarning}
+          />
+        ) : null}
         <label className="chat-search">
           <Search size={16} strokeWidth={1.75} />
           <input

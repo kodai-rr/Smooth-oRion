@@ -3651,7 +3651,15 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 }
 .app.shell-android .chat-search-toggle { display: grid; }
 .app.shell-android .chat-search { display: none; margin-bottom: 10px; }
-.app.shell-android .chat-list[data-search="open"] .chat-search { display: flex; }
+.app.shell-android .chat-list[data-network="true"] .chat-row,
+.chat-list[data-network="true"] .chat-faces,
+.chat-list[data-network="true"] .chat-filters { display: none; }
+.trust-panel { display: flex; flex-direction: column; gap: 8px; padding: 4px 12px 16px; min-width: 0; }
+.trust-panel header { display: grid; gap: 4px; }
+.trust-panel header em, .trust-panel code { color: var(--muted); font-size: 0.75rem; }
+.trust-card { display: grid; gap: 4px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; }
+.trust-card div { display: flex; flex-wrap: wrap; gap: 6px; }
+.chat-list[data-search="open"] .chat-search { display: flex; }
 .app.shell-android .chat-faces {
   display: flex;
   gap: 14px;

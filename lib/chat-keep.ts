@@ -149,6 +149,20 @@ export async function saveFriends(friends: KeptFriend[]) {
   window.localStorage.setItem(FRIENDS, await seal(friends.slice(0, 80)));
 }
 
+export async function readSealed<T>(key: string): Promise<T | null> {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    return await open(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeSealed(key: string, value: unknown) {
+  window.localStorage.setItem(key, await seal(value));
+}
+
 function chatKey(room: string) {
   return `smooth-orion-chat:${room}`;
 }
