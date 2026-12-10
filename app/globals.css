@@ -3691,6 +3691,7 @@ html[data-wide="on"] .app.shell-android .stations .air-overlay-tools {
 
 @media (orientation: landscape) {
   .app.shell-android {
+    display: grid;
     grid-template-columns: 72px minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
     column-gap: 16px;
@@ -3765,8 +3766,22 @@ html[data-wide="on"] .app.shell-android .stations .air-overlay-tools {
   .app.shell-android .stations[data-float="away"] {
     bottom: calc(16px + max(8px, var(--safe-bottom, 0px)));
   }
+  .app.shell-android .stations[data-float="off"] .air-stage-fit {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    width: 100%;
+    margin-left: 0;
+    margin-right: 0;
+  }
   .app.shell-android .stations[data-float="off"] .air-screen {
-    max-height: 56dvh;
+    width: min(100%, calc((100dvh - 168px) * 16 / 9));
+    max-width: 100%;
+    height: auto;
+    max-height: calc(100dvh - 168px);
+    aspect-ratio: 16 / 9;
+    margin-inline: auto;
+    flex: 0 0 auto;
   }
 }
 
