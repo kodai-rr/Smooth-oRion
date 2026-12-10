@@ -8,6 +8,7 @@ import { skyFeed } from "@/lib/sky";
 import { bump, emptyStats } from "@/lib/stats";
 import type { SessionData } from "@/lib/types";
 import { ADDRESS_SCHEME } from "@/lib/pqc-address";
+import { parseReleaseFeed } from "@/lib/release-feed";
 import { releaseAsset, shellPlatform } from "@/lib/shell-host";
 import { UPDATE_REPO, UPDATE_REPO_SLUG } from "@/lib/update-source";
 
@@ -116,15 +117,7 @@ function newer(tag: string, current: string) {
 async function releases() {
   const response = await fetch(`${UPDATE_REPO}/releases.atom`, { headers: { Accept: "application/atom+xml" } });
   if (!response.ok) throw new Error(`GitHub returned ${response.status}`);
-  const xml = await response.text();
-  return xml.split("<entry>").slice(1).flatMap((entry) => {
-    const tag = entry.match(/\/releases\/tag\/([^"<]+)/)?.[1] || "";
-    if (!/^v?\d+\.\d+\.\d+/.test(tag)) return [];
-    const name = (entry.match(/<title>([\s\S]*?)<\/title>/)?.[1] || tag).replace(/<[^>]+>/g, " ").trim();
-    const notes = (entry.match(/<content[^>]*>([\s\S]*?)<\/content>/)?.[1] || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 280);
-    const publishedAt = entry.match(/<updated>([^<]*)<\/updated>/)?.[1] || "";
-    return [{ tag, name, notes, publishedAt, url: `${UPDATE_REPO}/releases/tag/${encodeURIComponent(tag)}` }];
-  });
+  return parseReleaseFeed(await response.text());
 }
 
 async function handleApi(url: URL, init?: RequestInit) {

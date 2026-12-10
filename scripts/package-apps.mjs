@@ -28,7 +28,7 @@ for (const target of targets) {
   try {
     if (target === "mac-arm64" || target === "mac-x64") {
       const arch = target === "mac-arm64" ? "arm64" : "x64";
-      await run("npx", ["electron-builder", "--config", "desktop/electron-shell.cjs", "--mac", "dmg", `--${arch}`], {
+      await run("npx", ["electron-builder", "--config", "desktop/electron-shell.cjs", "--mac", "dmg", `--${arch}`, "--publish", "never"], {
         CSC_IDENTITY_AUTO_DISCOVERY: "false",
         ORION_VERSION: version,
       });
@@ -36,7 +36,7 @@ for (const target of targets) {
       continue;
     }
     if (target === "windows") {
-      await run("npx", ["electron-builder", "--config", "desktop/electron-shell.cjs", "--win", "zip", "--x64"], {
+      await run("npx", ["electron-builder", "--config", "desktop/electron-shell.cjs", "--win", "zip", "--x64", "--publish", "never"], {
         CSC_IDENTITY_AUTO_DISCOVERY: "false",
         ORION_VERSION: version,
       });

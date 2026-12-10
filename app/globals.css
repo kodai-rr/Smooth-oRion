@@ -269,6 +269,13 @@ button { cursor: pointer; }
 .release-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .release-list li { display: grid; gap: 2px; }
 .release-list span { color: var(--muted); font-size: 0.82rem; }
+.release-notes {
+  white-space: pre-wrap;
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
 .update-log li[data-tone="bad"] { color: var(--cinnabar-deep); }
 .update-log li[data-tone="good"] { color: #b8ffcf; }
 .update-log time { color: var(--muted); margin-right: 10px; font-variant-numeric: tabular-nums; }

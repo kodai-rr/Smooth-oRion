@@ -1024,7 +1024,9 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               </h2>
               <p>Installed {version}. Releases come from kodai-rr/Smooth-oRion.</p>
               {updateLogs.length ? <p className="update-now" data-tone={updateLogs[updateLogs.length - 1].tone}>{updateLogs[updateLogs.length - 1].text}</p> : null}
-              {updateInfo?.updateAvailable && updateInfo.latest ? <p>{updateInfo.latest.name}. {updateInfo.latest.notes}</p> : null}
+              {(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes ? (
+                <p className="release-notes">{(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes}</p>
+              ) : null}
               <div className="row">
                 <button className="secondary" type="button" aria-label="Check for updates" data-fresh={fresh ? "true" : "false"} disabled={checking || applying} onClick={() => void checkForUpdates()}>
                   {checkLabel}
@@ -1063,6 +1065,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                     <li key={item.tag}>
                       <a href={item.url} target="_blank" rel="noreferrer" onClick={(event) => { if (packaged) { event.preventDefault(); openExternal(item.url); } }}>{item.name || item.tag}</a>
                       <span>{item.tag}{releaseWhen(item.publishedAt) ? ` · ${releaseWhen(item.publishedAt)}` : ""}</span>
+                      {item.notes ? <p className="release-notes">{item.notes}</p> : null}
                     </li>
                   ))}
                 </ul>

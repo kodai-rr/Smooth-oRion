@@ -2,6 +2,7 @@ import { chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, renameSy
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { inflateRawSync } from "node:zlib";
+import { parseReleaseFeed } from "./release-feed";
 import { UPDATE_REPO, UPDATE_REPO_SLUG } from "./update-source";
 const REPO = UPDATE_REPO_SLUG;
 const REVISION = "orion-revision.json";
@@ -46,43 +47,13 @@ function installedTag() {
   }
 }
 
-function plain(value: string) {
-  return value
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, "\"")
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, "&")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function releasesFromFeed(xml: string) {
-  return xml.split("<entry>").slice(1).flatMap((entry) => {
-    const tag = entry.match(/\/releases\/tag\/([^"<]+)/)?.[1] || "";
-    if (!TAG.test(tag)) return [];
-    const name = plain(entry.match(/<title>([\s\S]*?)<\/title>/)?.[1] || tag).slice(0, 120);
-    const notes = plain(entry.match(/<content[^>]*>([\s\S]*?)<\/content>/)?.[1] || "").slice(0, 280);
-    const publishedAt = entry.match(/<updated>([^<]*)<\/updated>/)?.[1] || "";
-    return [{
-      tag,
-      name,
-      publishedAt,
-      notes,
-      url: `${UPDATE_REPO}/releases/tag/${encodeURIComponent(tag)}`,
-    } satisfies ReleaseInfo];
-  });
-}
-
 async function githubReleases() {
   const response = await fetch(`${UPDATE_REPO}/releases.atom`, {
     headers: { "User-Agent": "SmoothOrion", Accept: "application/atom+xml" },
     signal: AbortSignal.timeout(12000),
   });
   if (!response.ok) throw new Error(`GitHub returned ${response.status}`);
-  return releasesFromFeed(await response.text());
+  return parseReleaseFeed(await response.text());
 }
 
 export async function updateStatus() {
