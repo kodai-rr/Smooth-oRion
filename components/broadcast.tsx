@@ -1120,24 +1120,6 @@ export default function Broadcast({
         ) : null}
       </div>
       <aside className="air-side">
-        {lane === "all" && !query.trim() && sections.length ? (
-          <div className="air-rows">
-            {sections.map((section) => (
-              <section key={section.name} className="air-row">
-                <h3>{section.name}</h3>
-                <div className="air-posters">
-                  {section.channels.map((card) => (
-                    <button key={card.id} type="button" className="air-poster" data-playing={feed.id === card.id} onClick={() => choose(asSaved({ ...card, kind: kind === "radio" ? "radio" : "tv" }))}>
-                      <span className="air-poster-art">{card.title}</span>
-                      <strong>{card.title}</strong>
-                      <em>{section.name}</em>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            ))}
-          </div>
-        ) : null}
         <div className="air-side-tools">
         <div className="air-library">
           <button type="button" data-active={lane === "recent"} onClick={() => { setLane("recent"); setGroup(""); setOffset(0); }}>
@@ -1176,24 +1158,6 @@ export default function Broadcast({
           <button type="button" className="ghost icon" aria-label="Hide channels" onClick={() => setSidebar(false)}>
             <PanelRightClose size={16} strokeWidth={1.75} />
           </button>
-        </div>
-        <input
-          value={query}
-          placeholder="Search channels"
-          aria-label="Search channels"
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setOffset(0);
-            if (lane === "all") setGroup("");
-          }}
-        />
-        <div className="air-chips" role="tablist" aria-label="Channel categories">
-          <button type="button" className="air-lane-skip" role="tab" data-active={lane === "all" && !group} onClick={() => { setLane("all"); setGroup(""); setQuery(""); setOffset(0); }}>All</button>
-          <button type="button" className="air-lane-skip" role="tab" data-active={lane === "fav"} onClick={() => { setLane("fav"); setGroup(""); setOffset(0); }}>Favourites</button>
-          <button type="button" className="air-lane-skip" role="tab" data-active={lane === "recent"} onClick={() => { setLane("recent"); setGroup(""); setOffset(0); }}>Recent</button>
-          {topicNames.map((name) => (
-            <button key={name} type="button" role="tab" data-active={lane === "all" && group === name} onClick={() => { setLane("all"); setGroup(name); setQuery(""); setOffset(0); }}>{name}</button>
-          ))}
         </div>
         <div className="air-guide-tools">
           {available.map((item) => (
@@ -1238,9 +1202,45 @@ export default function Broadcast({
             <button type="button" className="ghost" onClick={() => { setGroup(""); setQuery(""); setOffset(0); }}>Clear</button>
           ) : null}
         </div>
+        <input
+          value={query}
+          placeholder="Search channels"
+          aria-label="Search channels"
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setOffset(0);
+          }}
+        />
+        <div className="air-chips" role="tablist" aria-label="Channel categories">
+          <button type="button" className="air-lane-skip" role="tab" data-active={lane === "all" && !group} onClick={() => { setLane("all"); setGroup(""); setQuery(""); setOffset(0); }}>All</button>
+          <button type="button" className="air-lane-skip" role="tab" data-active={lane === "fav"} onClick={() => { setLane("fav"); setGroup(""); setOffset(0); }}>Favourites</button>
+          <button type="button" className="air-lane-skip" role="tab" data-active={lane === "recent"} onClick={() => { setLane("recent"); setGroup(""); setOffset(0); }}>Recent</button>
+          {topicNames.map((name) => (
+            <button key={name} type="button" role="tab" data-active={lane === "all" && group === name} onClick={() => { setLane("all"); setGroup(name); setQuery(""); setOffset(0); }}>{name}</button>
+          ))}
+        </div>
         {query.trim() ? <p className="note">{matchTotal ? `${matchTotal} stations` : "No stations match"}{group ? ` in ${group}` : ""}</p> : null}
         {catalogNote ? <p className="note">{catalogNote}</p> : null}
         </div>
+        <div className="air-side-scroll">
+        {lane === "all" && !query.trim() && sections.length ? (
+          <div className="air-rows">
+            {sections.map((section) => (
+              <section key={section.name} className="air-row">
+                <h3>{section.name}</h3>
+                <div className="air-posters">
+                  {section.channels.map((card) => (
+                    <button key={card.id} type="button" className="air-poster" data-playing={feed.id === card.id} onClick={() => choose(asSaved({ ...card, kind: kind === "radio" ? "radio" : "tv" }))}>
+                      <span className="air-poster-art">{card.title}</span>
+                      <strong>{card.title}</strong>
+                      <em>{section.name}</em>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+        ) : null}
         <div className="air-lineup-list" role="listbox" aria-label="Channels" tabIndex={0} onKeyDown={onGuideKey}>
           {rows.map((row, index) => (
             <div
@@ -1291,6 +1291,7 @@ export default function Broadcast({
           {lane === "all" && !query.trim() && !group && sections.length < groupTotal ? (
             <button type="button" className="ghost" onClick={() => setOffset(sections.length)}>More countries</button>
           ) : null}
+        </div>
         </div>
       </aside>
     </div>

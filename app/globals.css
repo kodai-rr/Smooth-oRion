@@ -1689,7 +1689,14 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 }
 .stations .air-side-tools {
   flex: none;
-  max-height: 46%;
+  min-height: 0;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.stations .air-side-scroll {
+  flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   display: flex;
@@ -3231,6 +3238,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .app.shell-android .stations .air-dock { order: 2; }
 .app.shell-android .stations .air-side { order: 3; overflow: auto; }
 .app.shell-android .stations .air-side-tools { max-height: none; overflow: visible; }
+.app.shell-android .stations .air-side-scroll { overflow: visible; flex: none; }
 .app.shell-android .stations .air-lineup-list { overflow: visible; flex: none; }
 .app.shell-android .stations .air-chat {
   order: 4;
