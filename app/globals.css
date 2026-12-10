@@ -2331,25 +2331,17 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .chat-entry button:disabled { opacity: 0.35; cursor: default; }
 .chat-entry button.auto-reply {
   background: transparent;
-  color: var(--reply, #3b82f6);
-  border: 1px solid var(--reply, #3b82f6);
+  color: #7adcc8;
+  border: 1px solid #7adcc8;
 }
 .chat-entry button.auto-reply[data-active="true"] {
-  background: var(--reply, #3b82f6);
-  color: #fff;
+  background: #7adcc8;
+  color: #042028;
   border-color: transparent;
   animation: auto-reply-blink 0.9s steps(2, end) infinite;
 }
 @keyframes auto-reply-blink {
-  50% { background: transparent; color: var(--reply, #3b82f6); }
-}
-.chat-entry input[type="color"] {
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
+  50% { background: transparent; color: #7adcc8; }
 }
 @media (max-width: 860px) {
   .talk.room { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(160px, 34dvh) minmax(0, 1fr); }

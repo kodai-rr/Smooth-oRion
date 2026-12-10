@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Bell, BellOff, Eye, EyeOff, Image, KeyRound, Link2, LogOut, Phone, Plus, Radio, Search, Send, Smile, Sparkles, Sticker, Unlink, UserRound, Users, Video, X } from "lucide-react";
 import { isStationRef, stationById } from "@/lib/broadcast";
 import type { Headline } from "@/lib/news";
@@ -43,12 +43,6 @@ const PUBLIC_PASS = "smooth-orion-public";
 const STREAM_PASS = "smooth-orion-stream";
 const STAND_IN_KEY = "smooth-orion-standin";
 const ROOM_NOTIFY = "smooth-orion-room-notify";
-const REPLY_COLOR_KEY = "smooth-orion-reply-color";
-const REPLY_BLUE = "#3b82f6";
-
-function replyColor(value: string) {
-  return /^#[0-9a-fA-F]{6}$/.test(value) ? value : REPLY_BLUE;
-}
 const LINK_CHOICE = "smooth-orion-link-choice";
 const PUBLIC_LINK = "public";
 
@@ -250,7 +244,6 @@ export default function Room({
   const [nameCheck, setNameCheck] = useState("");
   const [blocked, setBlocked] = useState<Record<string, string>>({});
   const [standIn, setStandIn] = useState(false);
-  const [replyTint, setReplyTint] = useState(REPLY_BLUE);
   const blockedRef = useRef<Record<string, string>>({});
   const standInRef = useRef(false);
   const standInBusy = useRef(false);
@@ -334,10 +327,6 @@ export default function Room({
     if (!kept) return;
     nameRef.current = kept;
     setSmon(kept);
-  }, []);
-
-  useEffect(() => {
-    setReplyTint(replyColor(window.localStorage.getItem(REPLY_COLOR_KEY) || ""));
   }, []);
 
   useEffect(() => {
@@ -1471,12 +1460,6 @@ export default function Room({
       window.localStorage.setItem(ROOM_NOTIFY, on ? "on" : "off");
       setFault(on ? "" : "Room notifications stay off until the browser allows them.");
     });
-  }
-
-  function chooseReplyColor(value: string) {
-    const next = replyColor(value);
-    setReplyTint(next);
-    window.localStorage.setItem(REPLY_COLOR_KEY, next);
   }
 
   async function replyForUser(which: "public" | "private", line: Line) {
@@ -2822,7 +2805,6 @@ export default function Room({
             <button
               type="button"
               className="auto-reply"
-              style={{ "--reply": replyTint } as CSSProperties}
               title={standIn ? "Turn off auto reply" : "Auto reply"}
               aria-label={standIn ? "Turn off auto reply" : "Auto reply"}
               aria-pressed={standIn}
@@ -2831,13 +2813,6 @@ export default function Room({
             >
               <Sparkles size={16} strokeWidth={1.75} />
             </button>
-            <input
-              type="color"
-              value={replyTint}
-              aria-label="Auto reply color"
-              title="Auto reply color"
-              onChange={(event) => chooseReplyColor(event.target.value)}
-            />
             <button
               type="submit"
               title={sendLabel}
