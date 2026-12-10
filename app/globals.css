@@ -1588,6 +1588,38 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .stations .air-screen-shade p { margin: 0; max-width: 36rem; }
 .stations .air-hero-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 0; justify-content: flex-start; }
 .stations .air-hero-actions .ghost[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.stations .air-overlay {
+  position: absolute;
+  z-index: 4;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+.stations .air-overlay-play { display: none; }
+.stations .air-overlay-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  pointer-events: auto;
+}
+.stations .air-overlay-btn {
+  border: 0;
+  border-radius: 999px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 8px 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  cursor: pointer;
+}
+.stations .air-overlay-btn[aria-pressed="true"] { background: rgba(92, 225, 255, 0.92); color: #042028; }
+.stations .air-screen:has(audio) .air-overlay { bottom: 62px; }
 .stations .air-phase { display: block; margin-top: 10px; color: var(--accent); font-size: 0.82rem; }
 .stations .air-picks { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-content: stretch; }
 .stations .air-picks button {
@@ -2334,6 +2366,8 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .shell-android .talk.room { flex: 1; min-height: 0; width: 100%; }
 
 .app.shell-android {
+  --shell-inline-start: calc(var(--safe-left, env(safe-area-inset-left, 0px)) + 16px);
+  --shell-inline-end: calc(var(--safe-right, env(safe-area-inset-right, 0px)) + 16px);
   height: var(--app-h, 100dvh);
   max-height: var(--app-h, 100dvh);
   min-height: 0;
@@ -2342,9 +2376,9 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   grid-template-columns: 1fr;
   grid-template-rows: minmax(0, 1fr) auto;
   padding-top: calc(max(24px, var(--safe-top, env(safe-area-inset-top, 0px))) + 12px);
-  padding-right: calc(var(--safe-right, env(safe-area-inset-right, 0px)) + 16px);
+  padding-right: var(--shell-inline-end);
   padding-bottom: calc(max(24px, var(--safe-bottom, env(safe-area-inset-bottom, 0px))) + 8px);
-  padding-left: calc(var(--safe-left, env(safe-area-inset-left, 0px)) + 16px);
+  padding-left: var(--shell-inline-start);
 }
 .app.shell-android .rail {
   position: relative;
@@ -3185,6 +3219,13 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   border-radius: 20px;
   overflow: hidden;
 }
+.app.shell-android .stations[data-float="off"] .air-screen,
+.app.shell-android .stations[data-float="off"] .air-cinematic[data-theatre="on"] .air-screen {
+  border: 0;
+  border-radius: 0;
+  max-height: none;
+  box-shadow: none;
+}
 .app.shell-android .stations .air-screen video {
   width: 100%;
   height: 100%;
@@ -3199,13 +3240,89 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   padding: 0;
 }
 .app.shell-android .stations .air-dock-copy h2 { font-size: 1.15rem; }
-.app.shell-android .stations .air-hero-actions {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 2px;
+.app.shell-android .stations .air-hero-actions { display: none; }
+.app.shell-android .stations[data-float="off"] {
+  overflow: auto;
+  padding-bottom: 12px;
 }
+.app.shell-android .stations[data-float="off"] .air-cinematic,
+.app.shell-android .stations[data-float="off"] .air-cinematic[data-chat="off"],
+.app.shell-android .stations[data-float="off"] .air-cinematic[data-sidebar="closed"],
+.app.shell-android .stations[data-float="off"] .air-cinematic[data-sidebar="closed"][data-chat="off"],
+.app.shell-android .stations[data-float="off"] .air-cinematic[data-theatre="on"] {
+  height: auto;
+  min-height: 0;
+  overflow: visible;
+}
+.app.shell-android .stations[data-float="off"] .air-feature { display: contents; }
+.app.shell-android .stations[data-float="off"] .air-stage-fit { order: 1; }
+.app.shell-android .stations[data-float="off"] .air-dock { order: 2; }
+.app.shell-android .stations[data-float="off"] .air-side { order: 3; }
+.app.shell-android .stations[data-float="off"] .air-chat { order: 4; }
+.app.shell-android .stations[data-float="off"] .air-stage-fit {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  flex: none;
+  height: auto;
+  overflow: visible;
+  margin-left: calc(var(--shell-inline-start) * -1);
+  margin-right: calc(var(--shell-inline-end) * -1);
+  width: calc(100% + var(--shell-inline-start) + var(--shell-inline-end));
+  max-width: none;
+  background: #000;
+}
+.app.shell-android .stations[data-float="off"] .air-screen {
+  width: 100%;
+  max-width: none;
+}
+.app.shell-android .stations[data-float="off"] .air-side,
+.app.shell-android .stations[data-float="off"] .air-chat {
+  flex: none;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+}
+.app.shell-android .stations[data-float="off"] .air-side-tools,
+.app.shell-android .stations[data-float="off"] .air-lineup-list,
+.app.shell-android .stations[data-float="off"] .air-chat-log {
+  max-height: none;
+  overflow: visible;
+}
+.app.shell-android .stations[data-float="off"] .air-chat-log { min-height: 160px; }
+.app.shell-android .stations[data-float="off"] .air-side-head button { display: none; }
+.app.shell-android .stations[data-float="off"] .air-overlay,
+html[data-wide="on"] .app.shell-android .stations .air-overlay {
+  inset: 0;
+  right: 0;
+  bottom: 0;
+  display: block;
+}
+.app.shell-android .stations[data-float="off"] .air-overlay-play,
+html[data-wide="on"] .app.shell-android .stations .air-overlay-play {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 64px;
+  height: 64px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  pointer-events: auto;
+}
+.app.shell-android .stations[data-float="off"] .air-overlay-tools,
+html[data-wide="on"] .app.shell-android .stations .air-overlay-tools {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+}
+.app.shell-android .stage:has(> .stations[data-float="off"]) .stage-bar { display: none; }
 .app.shell-android .stations .air-hero-actions .ghost,
 .app.shell-android .stations .air-hero-actions .primary {
   flex: 0 0 auto;
@@ -3376,7 +3493,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   letter-spacing: 0.04em;
 }
 
-@media (min-width: 720px) {
+@media (min-width: 981px) {
   .app.shell-android .stations[data-float="off"] .air-cinematic,
   .app.shell-android .stations[data-float="dock"] .air-cinematic {
     display: grid;
@@ -3577,10 +3694,12 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
     grid-template-columns: 72px minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
     column-gap: 16px;
+    --shell-inline-start: calc(var(--safe-left, env(safe-area-inset-left, 0px)) + 12px);
+    --shell-inline-end: calc(var(--safe-right, env(safe-area-inset-right, 0px)) + 16px);
     padding-top: calc(max(8px, var(--safe-top, env(safe-area-inset-top, 0px))) + 12px);
-    padding-right: calc(var(--safe-right, env(safe-area-inset-right, 0px)) + 16px);
+    padding-right: var(--shell-inline-end);
     padding-bottom: calc(max(8px, var(--safe-bottom, env(safe-area-inset-bottom, 0px))) + 12px);
-    padding-left: calc(var(--safe-left, env(safe-area-inset-left, 0px)) + 12px);
+    padding-left: var(--shell-inline-start);
   }
   .app.shell-android .rail {
     order: 0;
@@ -3646,8 +3765,8 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   .app.shell-android .stations[data-float="away"] {
     bottom: calc(16px + max(8px, var(--safe-bottom, 0px)));
   }
-  .app.shell-android .stations .air-screen {
-    max-height: calc(100dvh - 148px);
+  .app.shell-android .stations[data-float="off"] .air-screen {
+    max-height: 56dvh;
   }
 }
 
@@ -3670,19 +3789,32 @@ html[data-wide="on"] .app.shell-android .stations .air-stage-fit {
 }
 html[data-wide="on"] .app.shell-android .stations .air-screen {
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 60;
-  width: 100vw;
-  height: 100dvh;
+  width: auto;
+  height: auto;
+  max-width: none;
   max-height: none;
   aspect-ratio: auto;
   margin: 0;
+  padding: 0;
+  border: 0;
   border-radius: 0;
+  box-shadow: none;
   background: #000;
 }
 html[data-wide="on"] .app.shell-android .stations .air-screen video {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
   object-fit: contain;
   background: #000;
 }
@@ -3776,3 +3908,71 @@ html[data-kb="open"] .app.shell-android .stations .air-screen {
 .app.shell-android .code code { width: 100%; }
 .app.shell-android .identity-emoji-row button { width: 44px; height: 44px; }
 .app.shell-android .link-tile { min-height: 64px; }
+
+html[data-kb="open"] .app.shell-android {
+  top: 0;
+  padding-bottom: 1px;
+}
+html[data-kb="open"] .app.shell-android .account,
+html[data-kb="open"] .app.shell-android .update-screen,
+html[data-kb="open"] .app.shell-android .identity,
+html[data-kb="open"] .app.shell-android .chat-compose {
+  padding-bottom: 0;
+}
+html[data-kb="open"] .app.shell-android .stage:has(form[data-seated="1"]) {
+  overflow: hidden;
+}
+html[data-kb="open"] form[data-seated="1"] {
+  box-sizing: border-box;
+  margin-bottom: 0;
+  padding-bottom: 0;
+  min-height: 0;
+}
+
+html[data-wide="on"],
+html[data-wide="on"] body {
+  background: #000;
+  overflow: hidden;
+}
+html[data-wide="on"] .app .stations .air-screen,
+.stations .air-screen:fullscreen,
+.stations .air-screen:-webkit-full-screen {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 80;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  aspect-ratio: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  outline: 0;
+  background: #000;
+}
+html[data-wide="on"] .app .stations .air-screen video,
+.stations .air-screen:fullscreen video,
+.stations .air-screen:-webkit-full-screen video {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  object-fit: contain;
+  object-position: center;
+  background: #000;
+}

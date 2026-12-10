@@ -486,7 +486,7 @@ public class MainActivity extends AppCompatActivity {
     private void applyChrome() {
         if (web == null) return;
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), web);
-        if (landscape()) {
+        if (wideRequested || landscape()) {
             controller.hide(WindowInsetsCompat.Type.systemBars());
             controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         } else {

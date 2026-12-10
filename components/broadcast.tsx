@@ -988,6 +988,33 @@ export default function Broadcast({
             {feed.kind === "tv" || feed.kind === "radio" ? (
               <span className="air-live-badge" data-phase={phase}>{phase === "live" ? "Live" : phase === "opening" ? "Opening" : phase === "error" ? "Unavailable" : phase === "paused" ? "Paused" : "Ready"}</span>
             ) : null}
+            {!floating ? (
+              <div className="air-overlay" onPointerDown={(event) => event.stopPropagation()}>
+                {feed.kind === "tv" || feed.kind === "radio" ? (
+                  <button
+                    type="button"
+                    className="air-overlay-play"
+                    aria-label={phase === "paused" ? "Resume" : playing ? "Pause" : "Play"}
+                    onClick={() => { if (phase === "paused") playFrom("here"); else togglePlayback(); }}
+                  >
+                    {playing ? <Pause size={22} strokeWidth={1.75} /> : <Play size={22} strokeWidth={1.75} />}
+                  </button>
+                ) : null}
+                <div className="air-overlay-tools">
+                  {feed.kind === "tv" || feed.kind === "radio" ? (
+                    <button type="button" className="air-overlay-btn" onClick={() => playFrom("live")}>Live</button>
+                  ) : null}
+                  {feed.kind === "tv" || feed.kind === "radio" ? (
+                    <button type="button" className="air-overlay-btn" aria-label={muted ? "Unmute" : "Mute"} aria-pressed={muted} onClick={toggleMute}>
+                      {muted ? <VolumeX size={16} strokeWidth={1.75} /> : <Volume2 size={16} strokeWidth={1.75} />}
+                    </button>
+                  ) : null}
+                  <button type="button" className="air-overlay-btn" aria-label={full ? "Exit full screen" : "Full screen"} aria-pressed={full} onClick={toggleFull}>
+                    {full ? <Minimize2 size={16} strokeWidth={1.75} /> : <Maximize2 size={16} strokeWidth={1.75} />}
+                  </button>
+                </div>
+              </div>
+            ) : null}
             <button type="button" className="air-exit-wide" onPointerDown={(event) => event.stopPropagation()} onClick={toggleFull}>Exit full screen</button>
             {floating && feed.kind === "tv" ? (
               <div className="air-pip">
@@ -1018,40 +1045,23 @@ export default function Broadcast({
             </button>
             {feed.kind === "tv" || feed.kind === "radio" ? (
               phase === "paused" ? (
-                <>
-                  <button type="button" className="primary" onClick={() => playFrom("here")}>
-                    <Play size={16} strokeWidth={1.75} />
-                    Resume
-                  </button>
-                  <button type="button" className="ghost" onClick={() => playFrom("live")}>
-                    Live
-                  </button>
-                </>
+                <button type="button" className="primary" onClick={() => playFrom("here")}>
+                  <Play size={16} strokeWidth={1.75} />
+                  Resume
+                </button>
               ) : (
-                <>
-                  <button type="button" className="primary" onClick={togglePlayback}>
-                    {playing ? <Pause size={16} strokeWidth={1.75} /> : <Play size={16} strokeWidth={1.75} />}
-                    {playing ? "Pause" : "Play"}
-                  </button>
-                  {behind ? (
-                    <button type="button" className="ghost" onClick={() => playFrom("live")}>Live</button>
-                  ) : null}
-                </>
+                <button type="button" className="primary" onClick={togglePlayback}>
+                  {playing ? <Pause size={16} strokeWidth={1.75} /> : <Play size={16} strokeWidth={1.75} />}
+                  {playing ? "Pause" : "Play"}
+                </button>
               )
             ) : null}
-            <button type="button" className="ghost icon" aria-label={muted ? "Unmute" : "Mute"} aria-pressed={muted} onClick={toggleMute}>
-              {muted ? <VolumeX size={16} strokeWidth={1.75} /> : <Volume2 size={16} strokeWidth={1.75} />}
-            </button>
             {feed.kind === "tv" || feed.kind === "radio" ? (
               <button type="button" className="ghost" aria-pressed={theatre} onClick={toggleTheatre}>
                 <RectangleHorizontal size={16} strokeWidth={1.75} />
                 {theatre ? "Exit theatre" : "Theatre"}
               </button>
             ) : null}
-            <button type="button" className="ghost" aria-pressed={full} onClick={toggleFull}>
-              {full ? <Minimize2 size={16} strokeWidth={1.75} /> : <Maximize2 size={16} strokeWidth={1.75} />}
-              {full ? "Exit full screen" : "Full screen"}
-            </button>
             {feed.kind === "tv" && phase !== "idle" && phase !== "error" ? (
               <button type="button" className="ghost icon" aria-label="Picture in picture" aria-pressed={floating} onClick={() => onFloat?.(!floating)}>
                 <PictureInPicture2 size={16} strokeWidth={1.75} />
