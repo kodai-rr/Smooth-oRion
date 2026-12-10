@@ -1239,7 +1239,9 @@ export default function Broadcast({
                 <div className="air-posters">
                   {section.channels.map((card) => (
                     <button key={card.id} type="button" className="air-poster" data-playing={feed.id === card.id} onClick={() => choose(asSaved({ ...card, kind: kind === "radio" ? "radio" : "tv" }))}>
-                      <span className="air-poster-art" aria-hidden="true" />
+                      <span className="air-poster-art" aria-hidden="true">
+                        <StationIcon logo={card.logo} kind={kind === "radio" ? "radio" : "tv"} />
+                      </span>
                       <strong>{card.title}</strong>
                     </button>
                   ))}

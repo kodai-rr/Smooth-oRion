@@ -1426,8 +1426,26 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 }
 .air-hero-actions .air-on-video { display: none; }
 .air-library { display: none; }
-.air-rows { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.air-row h3 { margin: 0; font-size: 0.95rem; letter-spacing: -0.02em; }
+.air-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border-radius: 14px;
+  background: #07141e;
+}
+.air-row h3 {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #0c1c28;
+  color: #f4fbff;
+  font-size: 0.95rem;
+  letter-spacing: -0.02em;
+}
 .air-posters { display: flex; gap: 10px; overflow-x: auto; padding: 2px 2px 8px; scroll-snap-type: x mandatory; }
 .air-poster {
   flex: 0 0 148px;
@@ -1441,11 +1459,14 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   transition: transform 160ms ease;
 }
 .air-poster-art {
-  display: block;
+  display: grid;
+  place-items: center;
   height: 56px;
   border-radius: 8px 8px 0 0;
-  background: linear-gradient(160deg, color-mix(in srgb, var(--accent, #5ce1ff) 35%, #10202c), #0b1016 72%);
+  background: #10202c;
 }
+.air-poster-art img { width: 72px; height: 40px; object-fit: contain; }
+.air-poster-art .air-mark { width: 40px; height: 40px; background: transparent; color: #d7f6ff; }
 .air-poster strong {
   display: block;
   padding: 6px 8px 0;
@@ -1905,6 +1926,15 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 8px 10px;
+}
+.stations .air-guide-tools select {
+  background: #0e1c28;
+  color: #e7f4fb;
+  color-scheme: dark;
+}
+.stations .air-guide-tools select option {
+  background: #0e1c28;
+  color: #e7f4fb;
 }
 .stations .air-guide-tools input { min-width: 180px; flex: 1; }
 .stations .air-guide .ghost[data-active="true"] { border-color: var(--accent); color: var(--accent); }
