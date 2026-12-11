@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { activeHolder, claimName, connectedPeerHas, isKeptName, keptHandle, loadChain, localRecovery, nameInUse, normalizeName, releaseName, relinquishLostName, restoreName } from "@/lib/name-chain";
+import { loadPrefs } from "@/lib/chat-keep";
 import { ensureSmon } from "@/lib/smon";
 
 const EMOJI = ["🪐", "🌙", "⭐", "🚀", "👁️", "🌊", "🔥", "🦊", "🐉", "🌸", "⚡", "🧿"];
@@ -19,16 +20,21 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
   const [showRecovery, setShowRecovery] = useState(false);
   const [copiedKey, setCopiedKey] = useState(false);
   const [tick, setTick] = useState(0);
+  const [photo, setPhoto] = useState("");
   const fieldRef = useRef<HTMLInputElement>(null);
   const ownedRef = useRef("");
 
   useEffect(() => {
     const saved = window.localStorage.getItem(AVATAR_KEY);
     if (saved) setEmoji(saved);
+    const pullPhoto = () => setPhoto(loadPrefs().photo);
+    pullPhoto();
+    window.addEventListener("orion-chat-prefs", pullPhoto);
     const onChain = () => setTick((value) => value + 1);
     window.addEventListener("orion-chain", onChain);
     return () => {
       window.removeEventListener("orion-chain", onChain);
+      window.removeEventListener("orion-chat-prefs", pullPhoto);
     };
   }, []);
 
@@ -151,7 +157,7 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
   return (
     <section className="identity" aria-label="Permanent name">
       <div className="identity-orb" data-state={state} data-live={pulse ? "1" : "0"}>
-        <span className="identity-emoji" aria-hidden="true">{emoji}</span>
+        {photo ? <img src={photo} alt="" /> : <span className="identity-emoji" aria-hidden="true">{emoji}</span>}
         <strong>{owned || clean || "Name"}</strong>
         <em>{status}</em>
       </div>

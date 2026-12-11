@@ -18,6 +18,12 @@ function coverScale(image: HTMLImageElement, view: number) {
   return Math.max(view / image.naturalWidth, view / image.naturalHeight);
 }
 
+function minZoom(image: HTMLImageElement) {
+  const cover = coverScale(image, VIEW);
+  const contain = Math.min(VIEW / image.naturalWidth, VIEW / image.naturalHeight);
+  return Math.min(0.2, contain / cover);
+}
+
 function clampPan(image: HTMLImageElement, zoom: number, pan: { x: number; y: number }) {
   const scale = coverScale(image, VIEW) * zoom;
   const maxX = Math.max(0, (image.naturalWidth * scale - VIEW) / 2);
@@ -34,6 +40,8 @@ function exportPortrait(image: HTMLImageElement, zoom: number, pan: { x: number;
   canvas.height = PORTRAIT;
   const ctx = canvas.getContext("2d");
   if (!ctx) return "";
+  ctx.fillStyle = "#07131c";
+  ctx.fillRect(0, 0, PORTRAIT, PORTRAIT);
   const ratio = PORTRAIT / VIEW;
   const scale = coverScale(image, VIEW) * zoom * ratio;
   const dw = image.naturalWidth * scale;
@@ -141,7 +149,7 @@ export default function ChatSettings() {
             event.target.value = "";
           }}
         />
-        <p className="field-hint">Square, 512 × 512. Drag the picture and use the slider to choose the part friends see.</p>
+        <p className="field-hint">Square, 512 × 512. Drag the picture. Zoom out until the whole picture fits, then choose the part friends see.</p>
         {fault ? <p className="field-hint" role="status">{fault}</p> : null}
         {crop && placed ? (
           <div className="portrait-crop">
@@ -167,7 +175,7 @@ export default function ChatSettings() {
             <input
               id="portrait-zoom"
               type="range"
-              min={1}
+              min={minZoom(crop.image)}
               max={3}
               step={0.01}
               value={crop.zoom}

@@ -37,6 +37,20 @@ export function portraitPhoto(value: unknown) {
   return typeof value === "string" && value.startsWith("data:image/jpeg;base64,") && value.length <= 90000 ? value : "";
 }
 
+export function loadPortraits() {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem("smooth-orion-portraits") || "{}") as Record<string, unknown>;
+    const next: Record<string, string> = {};
+    for (const [name, value] of Object.entries(parsed)) {
+      const photo = portraitPhoto(value);
+      if (photo) next[name] = photo;
+    }
+    return next;
+  } catch {
+    return {};
+  }
+}
+
 const FRIENDS = "smooth-orion-friends-v2";
 const GROUPS = "smooth-orion-groups-v1";
 const LEGACY = "smooth-orion-friends";

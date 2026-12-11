@@ -7,7 +7,7 @@ import Room from "./room";
 import EyeView from "./eye";
 import Broadcast from "./broadcast";
 import { stationById } from "@/lib/broadcast";
-import { loadFriends, type KeptFriend } from "@/lib/chat-keep";
+import { loadFriends, loadPortraits, loadPrefs, type KeptFriend } from "@/lib/chat-keep";
 import { modelLabel, PROVIDERS, type ProviderId } from "@/lib/models";
 import pkg from "@/package.json";
 import { keptHandle } from "@/lib/name-chain";
@@ -111,6 +111,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [floatTv, setFloatTv] = useState(false);
   const [roomOpen, setRoomOpen] = useState(true);
   const [onlineFriends, setOnlineFriends] = useState<string[]>([]);
+  const [portrait, setPortrait] = useState("");
   const [syncNames, setSyncNames] = useState(false);
   const [roomOn, setRoomOn] = useState(false);
   const [network, setNetwork] = useState<{ on: boolean; peers: number; since: number | null; privateNet: boolean; people: { id: string; name: string }[] }>({ on: false, peers: 0, since: null, privateNet: false, people: [] });
@@ -179,6 +180,13 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const updateLogRef = useRef<HTMLOListElement>(null);
   const INSTALL_KEY = "smooth-orion-install";
   const version = updateInfo?.current || pkg.version;
+
+  useEffect(() => {
+    const pull = () => setPortrait(loadPrefs().photo);
+    pull();
+    window.addEventListener("orion-chat-prefs", pull);
+    return () => window.removeEventListener("orion-chat-prefs", pull);
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -782,7 +790,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             {status?.llm ? `${voice} on` : "Model off"}
           </div>
           <div className="status">
-            <Smile size={16} strokeWidth={1.75} className="status-icon on" />
+            {portrait ? <img className="rail-portrait" src={portrait} alt="" /> : <Smile size={16} strokeWidth={1.75} className="status-icon on" />}
             {smon ? smonHandle(smon) : "guest"}
           </div>
           <div className="status">
@@ -1651,6 +1659,11 @@ const FEATURES: { id: View; title: string; text: string; icon: LucideIcon }[] = 
   { id: "account", title: "Account", text: "Your name, keys, and the services this studio uses.", icon: KeyRound },
 ];
 
+function DashFace({ name, photo }: { name: string; photo?: string }) {
+  const letter = name.trim().slice(0, 1).toUpperCase() || "?";
+  return photo ? <img className="dash-portrait" src={photo} alt="" /> : <span className="dash-portrait">{letter}</span>;
+}
+
 function Dashboard({
   status,
   now,
@@ -1686,6 +1699,17 @@ function Dashboard({
     : 0;
   const [moment, setMoment] = useState(() => Date.now());
   const [friends, setFriends] = useState<KeptFriend[]>([]);
+  const [portraits, setPortraits] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const pull = () => setPortraits(loadPortraits());
+    pull();
+    window.addEventListener("orion-portraits", pull);
+    window.addEventListener("orion-chat-prefs", pull);
+    return () => {
+      window.removeEventListener("orion-portraits", pull);
+      window.removeEventListener("orion-chat-prefs", pull);
+    };
+  }, []);
   useEffect(() => {
     let gone = false;
     const pull = () => {
@@ -1787,6 +1811,7 @@ function Dashboard({
               {rankedFriends.map((friend) => (
                 <li key={friend.room}>
                   <button type="button" onClick={() => onFriend(friend.room)}>
+                    <DashFace name={friend.display || friend.name} photo={portraits[smonHandle(friend.name)]} />
                     <strong>{friend.display || friend.name}</strong>
                     <span data-online={onlineFriends.includes(friend.name) ? "on" : "off"}>{onlineFriends.includes(friend.name) ? "Online" : "Offline"}</span>
                   </button>
@@ -1807,6 +1832,7 @@ function Dashboard({
               {network.people.map((person) => (
                 <li key={person.id}>
                   <button type="button" onClick={() => onOpen("room")}>
+                    <DashFace name={person.name} photo={portraits[smonHandle(person.name)]} />
                     <strong>{person.name}</strong>
                     <span>In the public room</span>
                   </button>

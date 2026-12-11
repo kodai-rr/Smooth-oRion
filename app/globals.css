@@ -167,6 +167,7 @@ button { cursor: pointer; }
   color: rgba(246, 241, 232, 0.86);
 }
 .status-icon { color: #8d8378; flex: none; }
+.rail-portrait { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex: none; }
 .status-icon.on { color: #8fbf9d; }
 .who {
   display: flex;
@@ -779,6 +780,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .identity-orb[data-state="yours"] { box-shadow: 0 0 0 1px rgba(200, 245, 220, 0.75), 0 0 32px rgba(200, 245, 220, 0.22); }
 .identity-orb[data-state="taken"], .identity-orb[data-state="invalid"] { box-shadow: 0 0 0 1px rgba(255, 107, 90, 0.75), 0 0 32px rgba(255, 107, 90, 0.24); }
 .identity-emoji { font-size: 4.5rem; line-height: 1; filter: drop-shadow(0 0 18px rgba(92, 225, 255, 0.45)); }
+.identity-orb img { width: 112px; height: 112px; border-radius: 50%; object-fit: cover; }
 .identity form { display: grid; align-content: start; gap: 8px; }
 .identity h2 { margin: 0; letter-spacing: -0.04em; }
 .identity-scheme { margin: 0 0 8px; color: var(--gold); font-size: 0.82rem; }
@@ -2574,8 +2576,11 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .chat-stream { flex: 1; min-height: 0; display: flex; }
 .chat-stream .thread { flex: 1; overflow: auto; padding: 16px 20px 8px; display: flex; flex-direction: column; gap: 8px; }
 .chat-day { align-self: center; margin: 8px 0; color: var(--muted); font-size: 0.78rem; }
-.msg { max-width: min(520px, 78%); align-self: flex-start; display: grid; gap: 2px; }
-.msg.self { align-self: flex-end; }
+.msg { max-width: min(520px, 78%); align-self: flex-start; display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 8px; row-gap: 2px; }
+.msg > .chat-avatar { grid-row: 1 / span 6; align-self: end; width: 28px; height: 28px; font-size: 0.62rem; }
+.msg.self { align-self: flex-end; grid-template-columns: minmax(0, 1fr) 28px; }
+.msg.self > .chat-avatar { grid-column: 2; }
+.msg.self > :not(.chat-avatar) { grid-column: 1; }
 .msg p { margin: 0; padding: 10px 14px; border-radius: 16px; background: #31445c; color: var(--text); border: 1px solid rgba(186, 204, 222, 0.34); }
 .msg.self p { background: rgba(92, 225, 255, 0.26); color: var(--text); border-color: rgba(92, 225, 255, 0.55); border-radius: 16px 16px 4px 16px; }
 .msg:not(.self) p { border-radius: 16px 16px 16px 4px; }
@@ -3180,11 +3185,24 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .dash-mix li i { width: 10px; height: 10px; border-radius: 3px; }
 .dash-mix strong { color: #f4f1f6; font-variant-numeric: tabular-nums; }
 .dash-friends { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.dash-portrait {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: rgba(92, 225, 255, 0.16);
+  color: #d7fff4;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
 .dash-friends button {
   width: 100%;
   min-height: 48px;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   border: 0;
   border-radius: 12px;

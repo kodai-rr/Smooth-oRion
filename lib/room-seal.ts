@@ -80,6 +80,22 @@ export async function openFriendChannel(roomName: string, shared: ArrayBuffer): 
   return { roomId, password, key };
 }
 
+export async function openFriendDirect(shared: ArrayBuffer): Promise<RoomChannel> {
+  const raw = new Uint8Array(shared);
+  const token = bytesToB64(raw);
+  const roomId = (await shaHex(`smooth-orion-friend-direct:${token}`)).slice(0, 32);
+  const password = await shaHex(`smooth-orion-friend-direct-signal:${token}`);
+  const material = await crypto.subtle.importKey("raw", raw, "HKDF", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: encoder.encode("smooth-orion-friend-direct-key"), info: encoder.encode("aes-gcm") },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+  return { roomId, password, key };
+}
+
 export async function sealNote(payload: RoomNote, key: CryptoKey): Promise<SealedMessage> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoder.encode(JSON.stringify(payload)));
