@@ -35,6 +35,19 @@ await build({
   minify: true,
 });
 
+await build({
+  absWorkingDir: root,
+  entryPoints: ["lib/live-translation/speech-worker.ts"],
+  bundle: true,
+  format: "esm",
+  platform: "browser",
+  conditions: ["browser", "default"],
+  target: "es2022",
+  outfile: path.join(out, "speech-worker.js"),
+  legalComments: "none",
+  minify: true,
+});
+
 await writeFile(
   path.join(out, "index.html"),
   `<!DOCTYPE html>
