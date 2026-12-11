@@ -21,7 +21,7 @@ type CallVia = "room" | "direct" | "link";
 type CallMedia = { addStream: (stream: MediaStream, options?: { target?: string }) => void; removeStream: (stream: MediaStream, options?: { target?: string }) => void };
 type FriendPipe = {
   key: CryptoKey;
-  send: (payload: import("@/lib/room-seal").SealedMessage) => Promise<void>;
+  send: (payload: import("@/lib/room-seal").SealedMessage, peerId?: string) => Promise<void>;
   leave: () => Promise<void>;
   peers: () => number;
   peerId: () => string;
@@ -125,7 +125,9 @@ function filePost(text: string) {
   return { id: match[1], kind: match[2] as RoomFileKind };
 }
 
-const ROOM_RECOVERY = "orionroom1.";
+const ACCESS_KEY = "orionaccess1.";
+const LEGACY_ROOM_KEY = "orionroom1.";
+const ENDED_GROUPS = "smooth-orion-ended-groups";
 
 function packKey(room: string, pass: string, title = "") {
   const bytes = new TextEncoder().encode(JSON.stringify(title ? [room, pass, title] : [room, pass]));
@@ -134,15 +136,21 @@ function packKey(room: string, pass: string, title = "") {
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
-function recoveryKey(room: string, pass: string, title = "") {
-  return ROOM_RECOVERY + packKey(room, pass, title);
+function accessKey(room: string, pass: string, title = "") {
+  return ACCESS_KEY + packKey(room, pass, title);
+}
+
+function accessBody(value: string) {
+  const trimmed = value.trim();
+  if (trimmed.startsWith(ACCESS_KEY)) return trimmed.slice(ACCESS_KEY.length);
+  if (trimmed.startsWith(LEGACY_ROOM_KEY)) return trimmed.slice(LEGACY_ROOM_KEY.length);
+  return "";
 }
 
 function unpackKey(value: string) {
   try {
-    const trimmed = value.trim();
-    const creator = trimmed.startsWith(ROOM_RECOVERY);
-    const body = creator ? trimmed.slice(ROOM_RECOVERY.length) : trimmed;
+    const body = accessBody(value);
+    if (!body) return null;
     const padded = body.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - (body.length % 4)) % 4);
     const binary = atob(padded);
     const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
@@ -152,10 +160,30 @@ function unpackKey(value: string) {
     const pass = parsed[1];
     if (room.length < 2 || pass.length < 8) return null;
     const title = typeof parsed[2] === "string" ? parsed[2] : "";
-    return { room, pass, creator, title };
+    return { room, pass, title };
   } catch {
     return null;
   }
+}
+
+function endedGroups() {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(ENDED_GROUPS) || "[]") as unknown;
+    return new Set(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : []);
+  } catch {
+    return new Set<string>();
+  }
+}
+
+function markEnded(id: string) {
+  if (!id) return;
+  const next = endedGroups();
+  next.add(id);
+  window.localStorage.setItem(ENDED_GROUPS, JSON.stringify([...next].slice(-200)));
+}
+
+function groupEnded(id: string) {
+  return endedGroups().has(id);
 }
 
 function sameName(left: string, right: string) {
@@ -249,6 +277,7 @@ export default function Room({
   const [privatePeople, setPrivatePeople] = useState<Person[]>([]);
   const [grants, setGrants] = useState<Record<string, Privilege[]>>({});
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [invitePick, setInvitePick] = useState("");
   const [shareActivity, setShareActivity] = useState(false);
   const [draft, setDraft] = useState("");
   const [quoting, setQuoting] = useState<Quote | null>(null);
@@ -1080,6 +1109,13 @@ export default function Room({
           }
           if (message.kind === "hello") return;
           if (message.kind === "close") {
+            if (message.text === "delete") {
+              const id = roomNameRef.current;
+              markEnded(id);
+              dropGroupRef.current(id);
+              setFault("That group was deleted. An access key cannot bring it back.");
+              return;
+            }
             if (roleRef.current !== "creator" && message.name === hostRef.current) endLocalRef.current();
             return;
           }
@@ -1808,12 +1844,17 @@ export default function Room({
       setTab("private");
       return;
     }
+    if (!created && groupEnded(label)) {
+      setFault("That group was deleted. An access key cannot bring it back.");
+      setTab("private");
+      return;
+    }
     if (!label.startsWith("friends-")) {
       const known = groupsRef.current.find((item) => item.id === label);
       const shown = cleanDisplay(title) || known?.title || (label.startsWith("room") ? "Group" : cleanDisplay(label) || "Group");
       const creator = created || known?.creator === true;
       saveGroup({ id: label, title: shown, pass: secret, creator });
-      setRoomRecovery(creator ? recoveryKey(label, secret, shown) : "");
+      setRoomRecovery(creator ? accessKey(label, secret, shown) : "");
     }
     setFault("");
     setRoomName(label);
@@ -1857,7 +1898,7 @@ export default function Room({
     setKeyNote("");
     openPrivate(id, secret, true, title);
     setThreadOpen(true);
-    const key = recoveryKey(id, secret, title);
+    const key = accessKey(id, secret, title);
     void navigator.clipboard.writeText(key).catch(() => undefined);
   }
 
@@ -2306,7 +2347,8 @@ export default function Room({
     }
     await ensureFriendLink(friend);
     const link = friendLinks.current.get(friend.room);
-    if (!link || link.peers() < 1) {
+    const peerId = link?.peerId() || "";
+    if (!link || link.peers() < 1 || !peerId) {
       setFault(`${friend.display || friend.name} is not connected right now.`);
       return;
     }
@@ -2319,8 +2361,9 @@ export default function Room({
       room: group.id,
       pass: secret,
     }, link.key);
-    await link.send(sealed);
+    await link.send(sealed, peerId);
     setFault("");
+    setInvitePick("");
     setInviteOpen(false);
   }
 
@@ -2382,9 +2425,10 @@ export default function Room({
       return;
     }
     if (roomNameRef.current === group.id && privateKey.current && privateSend.current) {
-      const sealed = await sealNote({ name: smonHandle(nameRef.current), text: "end", at: Date.now(), kind: "close" }, privateKey.current.key);
+      const sealed = await sealNote({ name: smonHandle(nameRef.current), text: "delete", at: Date.now(), kind: "close" }, privateKey.current.key);
       await privateSend.current(sealed);
     }
+    markEnded(group.id);
     forgetGroup(group.id);
   }
 
@@ -2733,7 +2777,7 @@ export default function Room({
       const peers = () => Object.keys(joined.getPeers()).length;
       const link = {
         key: channel.key,
-        send: (payload: SealedMessage) => chat.send(payload),
+        send: (payload: SealedMessage, peerId?: string) => chat.send(payload, peerId ? { target: peerId } : undefined),
         leave: () => joined.leave(),
         peers,
         peerId: () => Object.keys(joined.getPeers())[0] || "",
@@ -2800,7 +2844,7 @@ export default function Room({
       const peers = () => Object.keys(joined.getPeers()).length;
       const link = {
         key: channel.key,
-        send: (payload: SealedMessage) => chat.send(payload),
+        send: (payload: SealedMessage, peerId?: string) => chat.send(payload, peerId ? { target: peerId } : undefined),
         leave: () => joined.leave(),
         peers,
         peerId: () => Object.keys(joined.getPeers())[0] || "",
@@ -2883,7 +2927,7 @@ export default function Room({
     const label = roomName.trim();
     if (!secret || label.length < 2) return;
     const title = groupsRef.current.find((item) => item.id === label)?.title || "";
-    const key = packKey(label, secret, title);
+    const key = accessKey(label, secret, title);
     setKeyNote(key);
     try {
       await navigator.clipboard.writeText(key);
@@ -2892,27 +2936,28 @@ export default function Room({
     }
   }
 
-  function joinWithKey() {
-    const parsed = unpackKey(joinKey);
+  function joinWithKey(raw = joinKey) {
+    const parsed = unpackKey(raw);
     if (!parsed) {
-      setFault("That recovery key is not valid.");
+      setFault("That access key is not valid.");
       setTab("private");
       return;
     }
-    const kept = joinKey.trim();
+    if (groupEnded(parsed.room)) {
+      setFault("That group was deleted. An access key cannot bring it back.");
+      setTab("private");
+      setJoinKey("");
+      return;
+    }
+    const known = groupsRef.current.find((item) => item.id === parsed.room);
     setJoinKey("");
-    openPrivate(parsed.room, parsed.pass, parsed.creator, parsed.title);
-    if (parsed.creator) setRoomRecovery(kept);
+    setDraft("");
+    openPrivate(parsed.room, parsed.pass, known?.creator === true, parsed.title || known?.title || "");
+    setThreadOpen(true);
   }
 
-  function restoreRoom(event: FormEvent) {
+  function joinRoom(event: FormEvent) {
     event.preventDefault();
-    const token = joinKey.trim();
-    if (!token.startsWith(ROOM_RECOVERY)) {
-      setFault("That recovery key is not valid.");
-      setTab("private");
-      return;
-    }
     joinWithKey();
   }
 
@@ -2943,7 +2988,7 @@ export default function Room({
   const needle = find.trim().toLowerCase();
   const roster = (tab === "public" ? people : privatePeople).filter((person) => !needle || person.name.includes(needle));
   const publicPreview = publicLines.at(-1);
-  const sendLabel = tab === "private" && !privateOn && recoveryMode && joinKey.trim().startsWith(ROOM_RECOVERY) ? "Restore room" : "Send";
+  const sendLabel = unpackKey(draft) || (tab === "private" && !privateOn && recoveryMode && unpackKey(joinKey)) ? "Join" : "Send";
   const postureTitle = posture === "safe" ? "Network safe" : posture === "probing" ? "Network being probed" : "Network compromised";
   const typingNames = typers[tab];
   const typingLabel = typingNames.length === 0 ? "" : typingNames.length === 1 ? `${typingNames[0]} is typing` : `${typingNames.slice(0, 3).join(", ")} are typing`;
@@ -3303,7 +3348,7 @@ export default function Room({
                   </button>
                 ) : null}
                 {openGroupRoom && myPowers.includes("invite") ? (
-                  <button type="button" title="Invite friends" aria-label="Invite friends" aria-pressed={inviteOpen} data-active={inviteOpen} onClick={() => setInviteOpen((open) => !open)}>
+                  <button type="button" title="Invite a friend" aria-label="Invite a friend" aria-pressed={inviteOpen} data-active={inviteOpen} onClick={() => { setInviteOpen((open) => !open); setInvitePick(""); }}>
                     <UserPlus size={18} strokeWidth={1.75} />
                   </button>
                 ) : null}
@@ -3317,7 +3362,7 @@ export default function Room({
                   </button>
                 ) : null}
                 {roomName.startsWith("friends-") ? null : (
-                  <button type="button" title="Copy room key" aria-label="Copy room key" onClick={() => void copyKey()}>
+                  <button type="button" title="Copy access key" aria-label="Copy access key" onClick={() => void copyKey()}>
                     <Link2 size={18} strokeWidth={1.75} />
                   </button>
                 )}
@@ -3342,8 +3387,8 @@ export default function Room({
             {tab === "private" && !roomName.startsWith("friends-") ? (
               <button
                 type="button"
-                title="Recovery"
-                aria-label="Recovery"
+                title="Access key"
+                aria-label="Access key"
                 aria-pressed={recoveryMode}
                 data-active={recoveryMode}
                 onClick={() => setRecoveryMode((on) => !on)}
@@ -3377,11 +3422,34 @@ export default function Room({
           </div>
         ) : null}
         {inviteOpen && openGroupRoom ? (
-          <div className="chat-panel" aria-label="Invite friends">
-            {friends.filter((friend) => !friend.blocked).length ? friends.filter((friend) => !friend.blocked).map((friend) => (
-              <button key={friend.room} type="button" onClick={() => void inviteFriend(friend)}>{friend.display || friend.name}</button>
-            )) : <span>Add a friend in Chat before inviting them to this group.</span>}
-          </div>
+          <form
+            className="chat-panel"
+            aria-label="Choose a friend to invite"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const friend = friends.find((item) => item.room === invitePick && !item.blocked);
+              if (!friend) {
+                setFault("Choose one friend to invite.");
+                return;
+              }
+              void inviteFriend(friend);
+            }}
+          >
+            {friends.some((friend) => !friend.blocked) ? (
+              <>
+                <label>
+                  Choose a friend
+                  <select aria-label="Choose a friend" value={invitePick} onChange={(event) => setInvitePick(event.target.value)}>
+                    <option value="">Choose a friend</option>
+                    {friends.filter((friend) => !friend.blocked).map((friend) => (
+                      <option key={friend.room} value={friend.room}>{friend.display || friend.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <button type="submit" disabled={!invitePick}>Invite</button>
+              </>
+            ) : <span>Add a friend in Chat before inviting them to this group.</span>}
+          </form>
         ) : null}
         {groupTools && openGroupRoom?.creator ? (
           <div className="chat-panel">
@@ -3468,16 +3536,34 @@ export default function Room({
             </button>
           </div>
         ) : null}
-        {recoveryMode && roomRecovery ? (
-          <section className="restore-flow" aria-label="Recovery key">
-            <label>
-              Recovery key
-              <input readOnly value={roomRecovery} aria-label="Room recovery key" title="Recovery key" />
-            </label>
-            <button type="button" onClick={() => void navigator.clipboard.writeText(roomRecovery).then(() => setKeyNote(roomRecovery), () => setKeyNote(roomRecovery))}>Copy recovery key</button>
+        {recoveryMode ? (
+          <section className="restore-flow" aria-label="Access key">
+            {roomRecovery ? (
+              <label>
+                Share this access key
+                <textarea readOnly rows={3} value={roomRecovery} aria-label="Access key" title="Access key" />
+              </label>
+            ) : null}
+            {roomRecovery ? (
+              <button type="button" onClick={() => void navigator.clipboard.writeText(roomRecovery).then(() => setKeyNote(roomRecovery), () => setKeyNote(roomRecovery))}>Copy access key</button>
+            ) : null}
+            <form onSubmit={joinRoom}>
+              <label>
+                Type an access key to join
+                <textarea
+                  value={joinKey}
+                  rows={3}
+                  placeholder="Type an access key"
+                  aria-label="Type an access key"
+                  title="Access key"
+                  onChange={(event) => { setJoinKey(event.target.value); setFault(""); }}
+                />
+              </label>
+              <button type="submit" disabled={!unpackKey(joinKey)}>Join</button>
+            </form>
           </section>
         ) : null}
-        {recoveryMode && keyNote ? <p className="chat-fault">Recovery key copied</p> : null}
+        {recoveryMode && keyNote ? <p className="chat-fault">Access key copied</p> : null}
         <div className="chat-stream">
           {tab === "private" && (callPhase || localCall || remoteCall) ? (
             <section className="call-sheet" role="dialog" aria-label={callPhase === "incoming" ? "Incoming call" : callPhase === "outgoing" ? "Outgoing call" : "Call"}>
@@ -3523,24 +3609,7 @@ export default function Room({
             </section>
           ) : null}
           <div className="thread" ref={threadRef}>
-            {lines.length === 0 ? (
-              tab === "private" && !privateOn && recoveryMode ? (
-                <form className="restore-flow" aria-label="Restore a private room" onSubmit={restoreRoom}>
-                  <label>
-                    Recovery key
-                    <textarea
-                      value={joinKey}
-                      rows={3}
-                      placeholder="Recovery key"
-                      aria-label="Room recovery key"
-                      title="Recovery key"
-                      onChange={(event) => { setJoinKey(event.target.value.trim()); setFault(""); }}
-                    />
-                  </label>
-                  <button type="submit" disabled={!joinKey.trim().startsWith(ROOM_RECOVERY)}>Restore</button>
-                </form>
-              ) : null
-            ) : (
+            {lines.length === 0 ? null : (
               <>
                 <p className="chat-day">Today {clockLabel(lines[0].at)}</p>
                 {lines.map((line) => (
@@ -3710,9 +3779,14 @@ export default function Room({
           className="chat-compose"
           onSubmit={(event) => {
             event.preventDefault();
+            if (unpackKey(draft)) {
+              joinWithKey(draft);
+              return;
+            }
             const which = tab === "public" ? "public" : "private";
             if (tab === "private" && !privateReady && !friendQueue) {
-              if (recoveryMode && joinKey.trim()) joinWithKey();
+              if (unpackKey(joinKey)) joinWithKey();
+              else setFault("Type an access key to join a private group.");
               return;
             }
             void (async () => {
@@ -3795,15 +3869,20 @@ export default function Room({
             <textarea
               value={draft}
               rows={1}
-              placeholder="Type a message"
-              title="Type a message"
-              disabled={(tab === "public" && (!publicReady || Boolean(nameCheck))) || (tab === "private" && !privateReady && !friendQueue)}
+              placeholder={tab === "private" && !privateReady && !friendQueue ? "Type an access key" : "Type a message"}
+              title={tab === "private" && !privateReady && !friendQueue ? "Type an access key" : "Type a message"}
+              disabled={tab === "public" && (!publicReady || Boolean(nameCheck))}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
+                  if (unpackKey(draft)) {
+                    joinWithKey(draft);
+                    return;
+                  }
                   if (tab === "public") void sendPublic();
                   else if (privateReady || friendQueue) void sendPrivate();
+                  else setFault("Type an access key to join a private group.");
                 }
               }}
             />
@@ -3822,7 +3901,7 @@ export default function Room({
               type="submit"
               title={sendLabel}
               aria-label={sendLabel}
-              disabled={tab === "public" ? !publicReady || Boolean(nameCheck) || (!draft.trim() && !stagedFile && !stagedSticker) : (privateReady || friendQueue) ? (!draft.trim() && !stagedFile && !stagedSticker) : !(recoveryMode && joinKey.trim().startsWith(ROOM_RECOVERY))}
+              disabled={unpackKey(draft) ? false : tab === "public" ? !publicReady || Boolean(nameCheck) || (!draft.trim() && !stagedFile && !stagedSticker) : (privateReady || friendQueue) ? (!draft.trim() && !stagedFile && !stagedSticker) : !unpackKey(joinKey)}
             >
               <Send size={16} strokeWidth={1.75} />
             </button>

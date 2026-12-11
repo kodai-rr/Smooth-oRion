@@ -2568,7 +2568,9 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .posture-dot[data-level="compromised"] { background: #ff8d8d; }
 .chat-panel, .chat-banner, .chat-fault, .chat-activity { padding: 8px 16px; }
 .chat-panel form { display: flex; gap: 8px; margin-top: 8px; }
-.chat-panel input, .chat-setup input {
+.chat-panel label { display: grid; gap: 4px; font-size: 0.78rem; color: var(--muted); }
+.chat-panel select { min-width: min(240px, 100%); }
+.chat-panel select, .chat-panel input, .chat-setup input {
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 8px 10px;
@@ -2639,7 +2641,9 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .msg.self { align-self: flex-end; grid-template-columns: minmax(0, 1fr) 28px; }
 .msg.self > .chat-avatar { grid-column: 2; }
 .msg.self > :not(.chat-avatar) { grid-column: 1; }
-.msg p { margin: 0; padding: 10px 14px; border-radius: 16px; background: #31445c; color: var(--text); border: 1px solid rgba(186, 204, 222, 0.34); }
+.msg-bubble { min-width: 0; max-width: 100%; }
+.msg p, .msg .msg-quote { min-width: 0; max-width: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+.msg p { padding: 10px 14px; border-radius: 16px; background: #31445c; color: var(--text); border: 1px solid rgba(186, 204, 222, 0.34); }
 .msg.self p { background: rgba(92, 225, 255, 0.26); color: var(--text); border-color: rgba(92, 225, 255, 0.55); border-radius: 16px 16px 4px 16px; }
 .msg:not(.self) p { border-radius: 16px 16px 16px 4px; }
 .msg-meta { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
@@ -2707,6 +2711,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 }
 .chat-main > .restore-flow { margin: 12px 16px 0; width: auto; }
 .restore-flow label { display: grid; gap: 6px; font-size: 0.78rem; color: var(--muted); }
+.restore-flow form { display: grid; }
 .restore-flow input, .restore-flow textarea {
   width: 100%;
   border: 1px solid var(--line);
@@ -2717,6 +2722,9 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   font: inherit;
   font-size: 0.85rem;
   resize: vertical;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .restore-flow button {
   margin-top: 10px;
@@ -2764,6 +2772,8 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   background: rgba(6, 16, 24, 0.45);
 }
 .chat-entry textarea {
+  overflow-wrap: anywhere;
+  word-break: break-word;
   flex: 1;
   border: 0;
   resize: none;
