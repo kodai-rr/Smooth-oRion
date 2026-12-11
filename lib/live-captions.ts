@@ -18,14 +18,22 @@ export function liveAudio(node: HTMLMediaElement) {
   if (!capture) return null;
   try {
     const stream = capture.call(node);
+    stream.getVideoTracks().forEach((track) => track.stop());
     const tracks = stream.getAudioTracks();
-    return tracks.length ? new MediaStream(tracks) : null;
+    if (!tracks.length) return null;
+    return new MediaStream(tracks);
   } catch {
     return null;
   }
 }
 
-export function recordClip(stream: MediaStream, mime: string, ms: number, signal: AbortSignal) {
+export function releaseAudio(stream: MediaStream | null) {
+  stream?.getTracks().forEach((track) => {
+    try { track.stop(); } catch { /* The tap is already closed. */ }
+  });
+}
+
+export function recordClip(stream: MediaStream, mime: string, ms: number, signal: AbortSignal, bits = 12000) {
   return new Promise<Blob | null>((resolve) => {
     if (signal.aborted) {
       resolve(null);
@@ -33,7 +41,7 @@ export function recordClip(stream: MediaStream, mime: string, ms: number, signal
     }
     let rec: MediaRecorder;
     try {
-      rec = new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 24000 });
+      rec = new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: bits });
     } catch {
       resolve(null);
       return;

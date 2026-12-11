@@ -1698,10 +1698,20 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .stations .air-screen .air-hero-actions {
   flex-wrap: nowrap;
   gap: 6px;
-  overflow-x: auto;
+  overflow: hidden;
   padding: 8px 10px;
   scrollbar-width: none;
 }
+.stations .air-screen .air-hero-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.stations .air-screen .air-full { flex: none; }
 .stations .air-screen .air-hero-actions .ghost,
 .stations .air-screen .air-hero-actions .primary,
 .stations .air-screen .air-hero-actions .air-share button {
@@ -3671,8 +3681,6 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 }
 .stations .air-screen:fullscreen,
 .stations .air-screen:-webkit-full-screen {
-  position: fixed;
-  inset: 0;
   width: 100%;
   height: 100%;
   max-width: none;
@@ -3690,22 +3698,31 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 }
 .stations .air-screen:fullscreen video,
 .stations .air-screen:-webkit-full-screen video {
-  position: absolute;
-  inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   background: #000;
 }
 .stations .air-screen:fullscreen .air-bars,
 .stations .air-screen:fullscreen .air-pip,
 .stations .air-screen:fullscreen .air-screen-shade,
-.stations .air-screen:fullscreen audio,
 .stations .air-screen:-webkit-full-screen .air-bars,
 .stations .air-screen:-webkit-full-screen .air-pip,
-.stations .air-screen:-webkit-full-screen .air-screen-shade,
-.stations .air-screen:-webkit-full-screen audio {
+.stations .air-screen:-webkit-full-screen .air-screen-shade {
   display: none;
+}
+.stations .air-screen:fullscreen .air-exit-wide,
+.stations .air-screen:-webkit-full-screen .air-exit-wide {
+  display: inline-flex;
+  position: absolute;
+  z-index: 6;
+  top: 12px;
+  right: 12px;
+  border: 0;
+  border-radius: 999px;
+  padding: 10px 14px;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
 }
 
 @media (prefers-reduced-motion: reduce) {

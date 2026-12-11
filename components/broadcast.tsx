@@ -4,9 +4,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Keyboard
 import { Captions, Check, ChevronLeft, CircleAlert, CircleDot, Clock, Globe, Heart, LoaderCircle, Lock, Maximize2, MessageSquare, Minimize2, PanelRightClose, PanelRightOpen, Pause, PictureInPicture2, Pin, Play, Radio, RectangleHorizontal, Share2, Star, Tv, Volume2, VolumeX, X } from "lucide-react";
 import { BROADCASTS, isStationRef, stationById, type FeedKind } from "@/lib/broadcast";
 import { CAPTION_LANGS } from "@/lib/captions";
-import { captionMime, clipName, liveAudio, recordClip, wait } from "@/lib/live-captions";
-import { LiveTranslationController, type TranslationLine } from "@/lib/live-translation/controller";
-import { TRANSLATE_LANGS, isTranslateLang } from "@/lib/live-translation/languages";
+import { captionMime, clipName, liveAudio, recordClip, releaseAudio, wait } from "@/lib/live-captions";
 import { subtitleLines } from "@/lib/live-translation/text";
 import { shellPhone } from "@/lib/shell-host";
 import { GIF_BYTES, GIF_EDGE, REACTION_GIFS, TEXT_LIMIT, gifEdge, reactionGif } from "@/lib/reaction";
@@ -38,6 +36,12 @@ type Card = { id: string; title: string; group: string; country: string; logo: s
 type Section = { name: string; total: number; channels: Card[] };
 type Saved = Card & { kind: "tv" | "radio" };
 type Lane = "all" | "fav" | "recent";
+type TranslationLine = { id: string; at: number; source: string; text: string; language: string };
+
+function fullscreenNode() {
+  const doc = document as Document & { webkitFullscreenElement?: Element | null };
+  return document.fullscreenElement || doc.webkitFullscreenElement || null;
+}
 
 const FAV_KEY = "smooth-orion-favs";
 const RECENT_KEY = "smooth-orion-recent";
@@ -368,7 +372,6 @@ export default function Broadcast({
   const subsOnRef = useRef(false);
   const subLangRef = useRef("orig");
   const mutedRef = useRef(muted);
-  const audioTap = useRef<{ node: HTMLMediaElement; stream: MediaStream } | null>(null);
   subsOnRef.current = subsOn;
   subLangRef.current = subLang;
   mutedRef.current = muted;
@@ -438,8 +441,9 @@ export default function Broadcast({
   }, []);
 
   useEffect(() => {
-    const onFull = () => setFull(document.fullscreenElement === screenRef.current || document.documentElement.dataset.wide === "on");
+    const onFull = () => setFull(fullscreenNode() === screenRef.current || document.documentElement.dataset.wide === "on");
     document.addEventListener("fullscreenchange", onFull);
+    document.addEventListener("webkitfullscreenchange", onFull);
     const page = window as Window & { smoothOrionWide?: (on: boolean) => void };
     page.smoothOrionWide = (on) => {
       if (!on) document.documentElement.dataset.wide = "off";
@@ -447,6 +451,7 @@ export default function Broadcast({
     };
     return () => {
       document.removeEventListener("fullscreenchange", onFull);
+      document.removeEventListener("webkitfullscreenchange", onFull);
       delete page.smoothOrionWide;
     };
   }, []);
@@ -655,7 +660,7 @@ export default function Broadcast({
     const saved = window.localStorage.getItem(SUB_KEY);
     const lang = window.localStorage.getItem(SUB_LANG_KEY) || "orig";
     if (saved === "on") setSubsOn(true);
-    if (lang === "orig" || isTranslateLang(lang) || CAPTION_LANGS.some(([id]) => id === lang)) setSubLang(lang);
+    if (lang === "orig" || CAPTION_LANGS.some(([id]) => id === lang)) setSubLang(lang);
     const size = window.localStorage.getItem("smooth-orion-sub-size");
     if (size === "s" || size === "m" || size === "l") setSubSize(size);
   }, []);
@@ -665,85 +670,78 @@ export default function Broadcast({
     setCaptionHeard("");
     setCaptionNote("");
     setTranscript([]);
-    audioTap.current = null;
   }, [feed.id]);
 
   useEffect(() => {
-    if (!subsOn || !isTranslateLang(subLang) || (feed.kind !== "tv" && feed.kind !== "radio")) return;
-    const node = feed.kind === "tv" ? video.current : audio.current;
-    if (!node) return;
-    const target = subLang;
-    const controller = new LiveTranslationController(node, () => (isTranslateLang(subLangRef.current) ? subLangRef.current : target), (status) => {
-      setCaptionNote(status.note);
-      setCaption(status.line);
-      setCaptionHeard(status.heard);
-      setTranscript(status.transcript);
-    });
-    void controller.start();
-    return () => controller.stop();
-  }, [subsOn, isTranslateLang(subLang), feed.kind, feed.id, feed.stream]);
-
-  useEffect(() => {
-    if (!subsOn || isTranslateLang(subLang) || (feed.kind !== "tv" && feed.kind !== "radio")) return;
+    if (!subsOn || (feed.kind !== "tv" && feed.kind !== "radio")) return;
     const node = feed.kind === "tv" ? video.current : audio.current;
     const mime = captionMime();
+    const radio = feed.kind === "radio";
     if (!node || !mime) {
       setCaptionNote(mime ? "Subtitles cannot hear this stream." : "This device cannot caption the stream.");
       return;
     }
     const ctrl = new AbortController();
-    let pending: Blob | null = null;
-    let busy = false;
-    let blanks = 0;
-    const send = async () => {
-      busy = true;
-      while (pending && !ctrl.signal.aborted) {
-        const blob = pending;
-        pending = null;
+    let lastText = "";
+    const note = (value: string) => setCaptionNote((current) => (current === value ? current : value));
+    const run = async () => {
+      while (!ctrl.signal.aborted) {
+        if (document.hidden || node.paused || node.readyState < 2 || mutedRef.current) {
+          if (mutedRef.current && subsOnRef.current) note("Unmute the stream so subtitles can hear it.");
+          await wait(1500, ctrl.signal);
+          continue;
+        }
+        setCaptionNote((current) => (current.startsWith("Unmute") ? "" : current));
+        const stream = liveAudio(node);
+        if (!stream) {
+          note("Subtitles cannot hear this stream.");
+          await wait(8000, ctrl.signal);
+          continue;
+        }
+        let blob: Blob | null = null;
+        try {
+          blob = await recordClip(stream, mime, 3500, ctrl.signal, 12000);
+        } finally {
+          releaseAudio(stream);
+        }
+        if (ctrl.signal.aborted || !blob || blob.size < 800 || blob.size > 80_000) {
+          await wait(8000, ctrl.signal);
+          continue;
+        }
         const lang = subLangRef.current;
         const form = new FormData();
         form.set("audio", blob, clipName(mime));
         form.set("lang", lang);
+        blob = null;
         try {
           const response = await fetch("/api/captions", { method: "POST", body: form, signal: ctrl.signal });
           const payload = await response.json().catch(() => ({})) as { text?: string; heard?: string; note?: string; error?: string };
           if (ctrl.signal.aborted || lang !== subLangRef.current) continue;
           if (!response.ok) {
-            setCaptionNote(payload.error || "Subtitles failed.");
+            note(payload.error || "Subtitles failed.");
+            await wait(20000, ctrl.signal);
             continue;
           }
-          setCaptionNote(payload.note || "");
-          if (payload.heard) setCaptionHeard(payload.heard);
-          if (payload.text) {
-            blanks = 0;
-            setCaption(payload.text);
-          } else if (++blanks >= 2) setCaption("");
+          note(payload.note || "");
+          const heard = payload.heard || "";
+          if (heard) setCaptionHeard((current) => (current === heard ? current : heard));
+          const text = (payload.text || "").replace(/\s+/g, " ").trim();
+          if (text && text !== lastText) {
+            lastText = text;
+            setCaption(text);
+            if (radio) {
+              setTranscript((current) => {
+                if (current[current.length - 1]?.text === text) return current;
+                return [...current, { id: `${Date.now()}`, at: Date.now(), source: heard, text, language: lang }].slice(-6);
+              });
+            }
+          }
+          await wait(12000, ctrl.signal);
         } catch {
-          if (!ctrl.signal.aborted) setCaptionNote("Subtitles could not reach the caption service.");
+          if (ctrl.signal.aborted) return;
+          note("Subtitles could not reach the caption service.");
+          await wait(20000, ctrl.signal);
         }
-      }
-      busy = false;
-    };
-    const run = async () => {
-      while (!ctrl.signal.aborted) {
-        if (node.paused || node.readyState < 2 || mutedRef.current) {
-          if (mutedRef.current && subsOnRef.current) setCaptionNote("Unmute the stream so subtitles can hear it.");
-          await wait(500, ctrl.signal);
-          continue;
-        }
-        const held = audioTap.current;
-        const stream = held?.node === node && held.stream.getAudioTracks().some((track) => track.readyState === "live") ? held.stream : liveAudio(node);
-        if (!stream) {
-          setCaptionNote("Subtitles cannot hear this stream.");
-          await wait(1500, ctrl.signal);
-          continue;
-        }
-        audioTap.current = { node, stream };
-        setCaptionNote((note) => (note.startsWith("Unmute") ? "" : note));
-        const blob = await recordClip(stream, mime, 7000, ctrl.signal);
-        if (ctrl.signal.aborted || !blob || blob.size < 800 || blob.size > 500_000) continue;
-        pending = blob;
-        if (!busy) void send();
       }
     };
     void run();
@@ -967,7 +965,7 @@ export default function Broadcast({
   }
 
   function chooseSubLang(lang: string) {
-    const next = lang === "orig" || isTranslateLang(lang) || CAPTION_LANGS.some(([id]) => id === lang) ? lang : "orig";
+    const next = lang === "orig" || CAPTION_LANGS.some(([id]) => id === lang) ? lang : "orig";
     subLangRef.current = next;
     setSubLang(next);
     setCaption("");
@@ -1014,39 +1012,37 @@ export default function Broadcast({
 
   function phoneWide(on: boolean) {
     const host = (window as Window & { SmoothOrion?: { setWide?: (wide: boolean) => void } }).SmoothOrion;
-    if (host && typeof host.setWide === "function") {
-      host.setWide(on);
-      return true;
-    }
+    if (shellPhone() && host && typeof host.setWide === "function") host.setWide(on);
     const orientation = screen.orientation as ScreenOrientation & { lock?: (mode: string) => Promise<void>; unlock?: () => void };
     if (!on) {
       try { orientation.unlock?.(); } catch { /* the browser keeps its own orientation */ }
     }
-    return false;
   }
 
   function toggleFull() {
     const node = screenRef.current;
     if (!node) return;
-    const wide = document.documentElement.dataset.wide === "on" || document.fullscreenElement === node;
+    const phone = shellPhone();
+    const wide = phone ? document.documentElement.dataset.wide === "on" : fullscreenNode() === node;
     if (wide) {
       document.documentElement.dataset.wide = "off";
       setFull(false);
       phoneWide(false);
-      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+      if (fullscreenNode()) void document.exitFullscreen().catch(() => undefined);
       return;
     }
     if (floating) onFloat?.(false);
-    document.documentElement.dataset.wide = "on";
-    setFull(true);
-    if (phoneWide(true)) return;
-    const screenNode = node as HTMLElement & { webkitRequestFullscreen?: () => void };
+    revealControls(3200);
+    if (phone) {
+      document.documentElement.dataset.wide = "on";
+      setFull(true);
+      phoneWide(true);
+      return;
+    }
+    const screenNode = node as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
     const request = screenNode.requestFullscreen?.bind(screenNode) || screenNode.webkitRequestFullscreen?.bind(screenNode);
     if (!request) return;
-    void Promise.resolve(request()).then(() => {
-      const orientation = screen.orientation as ScreenOrientation & { lock?: (mode: string) => Promise<void> };
-      return orientation.lock?.("landscape");
-    }).catch(() => undefined);
+    void Promise.resolve(request()).catch(() => setFull(false));
   }
 
   function markShared(where: "public" | "private") {
@@ -1183,8 +1179,7 @@ export default function Broadcast({
                 <>
                   <select className="air-sub-lang" aria-label="Subtitle language" value={subLang} onChange={(event) => chooseSubLang(event.target.value)}>
                     <option value="orig">Original</option>
-                    {TRANSLATE_LANGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-                    {CAPTION_LANGS.filter(([id]) => !isTranslateLang(id)).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                    {CAPTION_LANGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                   </select>
                   <select className="air-sub-lang" aria-label="Subtitle size" value={subSize} onChange={(event) => {
                     const next = event.target.value === "s" || event.target.value === "l" ? event.target.value : "m";
@@ -1268,6 +1263,7 @@ export default function Broadcast({
             </button>
             {floating ? null : (
               <div className="air-overlay air-hero-actions" onPointerDown={(event) => event.stopPropagation()}>
+                <div className="air-hero-scroll">
                 <button type="button" className="ghost icon" aria-label="Previous channel" disabled={!before} onClick={goBack}>
                   <ChevronLeft size={16} strokeWidth={1.75} />
                 </button>
@@ -1311,8 +1307,7 @@ export default function Broadcast({
                 {subsOn && (feed.kind === "tv" || feed.kind === "radio") ? (
                   <select className="air-sub-lang" aria-label="Subtitle language" value={subLang} onChange={(event) => chooseSubLang(event.target.value)}>
                     <option value="orig">Original</option>
-                    {TRANSLATE_LANGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-                    {CAPTION_LANGS.filter(([id]) => !isTranslateLang(id)).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                    {CAPTION_LANGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                   </select>
                 ) : null}
                 <button type="button" className="ghost icon" aria-label={muted || volume === 0 ? "Unmute" : "Mute"} aria-pressed={muted || volume === 0} onClick={toggleMute}>
@@ -1330,9 +1325,6 @@ export default function Broadcast({
                     onChange={(event) => applyLevel(Number(event.target.value))}
                   />
                 </label>
-                <button type="button" className="ghost icon" aria-pressed={full} aria-label={full ? "Exit full screen" : "Full screen"} onClick={toggleFull}>
-                  {full ? <Minimize2 size={16} strokeWidth={1.75} /> : <Maximize2 size={16} strokeWidth={1.75} />}
-                </button>
                 {onFloat && feed.kind === "tv" && phase !== "idle" && phase !== "error" ? (
                   <button type="button" className="ghost icon" aria-label="Picture in picture" aria-pressed={floating} onClick={() => onFloat(!floating)}>
                     <PictureInPicture2 size={16} strokeWidth={1.75} />
@@ -1358,6 +1350,10 @@ export default function Broadcast({
                 <span className="air-phase" role="status" aria-label={phaseLabel} title={phaseLabel}>
                   {phase === "live" ? <Play size={14} strokeWidth={1.75} /> : phase === "opening" ? <LoaderCircle size={14} strokeWidth={1.75} /> : phase === "paused" ? <Pause size={14} strokeWidth={1.75} /> : phase === "error" ? <CircleAlert size={14} strokeWidth={1.75} /> : <Radio size={14} strokeWidth={1.75} />}
                 </span>
+                </div>
+                <button type="button" className="ghost icon air-full" aria-pressed={full} aria-label={full ? "Exit full screen" : "Full screen"} onClick={toggleFull}>
+                  {full ? <Minimize2 size={16} strokeWidth={1.75} /> : <Maximize2 size={16} strokeWidth={1.75} />}
+                </button>
               </div>
             )}
             {floating && feed.kind === "tv" ? (
