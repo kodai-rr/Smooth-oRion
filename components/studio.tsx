@@ -1061,15 +1061,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                     Windows 64-bit installer
                   </button>
                 ) : null}
-                {(updateInfo?.latest ?? updateInfo?.releases?.[0]) ? (
-                  <button className="secondary" type="button" onClick={() => {
-                    const tag = (updateInfo?.latest ?? updateInfo?.releases?.[0])?.tag || "";
-                    const file = releaseInstaller("ios", tag.replace(/^v/, ""));
-                    if (file) openExternal(`https://github.com/kodai-rr/Smooth-oRion/releases/download/${tag}/${file}`);
-                  }}>
-                    iOS app
-                  </button>
-                ) : null}
               </div>
               {updateInfo?.latest?.url ? (
                 <a href={updateInfo.latest.url} target="_blank" rel="noreferrer" onClick={(event) => { if (packaged) { event.preventDefault(); openExternal(updateInfo.latest?.url || ""); } }}>

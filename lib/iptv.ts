@@ -17,6 +17,23 @@ const SOURCES: Record<CatalogSource, string> = {
 
 const ID = /^(free|org|radio):[A-Za-z0-9][A-Za-z0-9._@+-]{0,80}$/;
 const TTL = 15 * 60 * 1000;
+const POOL_LANES = [
+  {
+    url: "https://iptv-org.github.io/iptv/categories/animation.m3u",
+    group: "Anime",
+    match: /anime|animax|aniplus/i,
+  },
+  {
+    url: "https://iptv-org.github.io/iptv/categories/series.m3u",
+    group: "K-drama",
+    match: /k-drama|kdrama|korean drama|dramas coreanos|mbc drama usa/i,
+  },
+  {
+    url: "https://iptv-org.github.io/iptv/languages/kor.m3u",
+    group: "K-drama",
+    match: /k-drama|kdrama|korean drama|mbc drama usa|mbc america/i,
+  },
+];
 const RADIO_API = "https://de1.api.radio-browser.info/json";
 
 type Cache = { at: number; channels: CatalogChannel[] };
@@ -69,12 +86,65 @@ export function isCatalogId(value: string) {
   return ID.test(value);
 }
 
+function relayed(stream: string) {
+  try {
+    const host = new URL(stream).hostname;
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return true;
+    return /(^|\.)jmp2\.uk$|freem3u|dothome/i.test(host);
+  } catch {
+    return true;
+  }
+}
+
+async function liveStream(stream: string) {
+  try {
+    const response = await fetch(stream, { cache: "no-store", signal: AbortSignal.timeout(8000) });
+    if (!response.ok || !response.body) return false;
+    const reader = response.body.getReader();
+    const { value } = await reader.read();
+    await reader.cancel();
+    return new TextDecoder().decode(value || new Uint8Array()).includes("#EXTM3U");
+  } catch {
+    return false;
+  }
+}
+
+async function poolChannels() {
+  const found: CatalogChannel[] = [];
+  const seen = new Set<string>();
+  for (const lane of POOL_LANES) {
+    try {
+      const response = await fetch(lane.url, { cache: "no-store" });
+      if (!response.ok) continue;
+      for (const item of parsePlaylist(await response.text(), "org")) {
+        if (!lane.match.test(`${item.title} ${item.id}`)) continue;
+        if (relayed(item.stream) || seen.has(item.stream)) continue;
+        const slug = `pool${lane.group === "Anime" ? "Anime" : "Kdrama"}${item.id.slice("org:".length)}`.replace(/[^A-Za-z0-9._@+-]/g, "").slice(0, 80);
+        const id = `org:${slug}`;
+        if (!ID.test(id)) continue;
+        seen.add(item.stream);
+        found.push({ ...item, id, group: lane.group, country: lane.group });
+      }
+    } catch {
+      continue;
+    }
+  }
+  const checked = await Promise.all(found.map(async (item) => (await liveStream(item.stream)) ? item : null));
+  return checked.filter((item): item is CatalogChannel => Boolean(item));
+}
+
 async function load(source: CatalogSource) {
   const hit = buckets.get(source);
   if (hit && Date.now() - hit.at < TTL) return hit.channels;
   const response = await fetch(SOURCES[source], { cache: "no-store" });
   if (!response.ok) return hit?.channels ?? [];
   const channels = parsePlaylist(await response.text(), source);
+  if (source === "org") {
+    const extra = await poolChannels();
+    const ids = new Set(channels.map((item) => item.id));
+    const front = extra.filter((item) => !ids.has(item.id));
+    channels.unshift(...front);
+  }
   buckets.set(source, { at: Date.now(), channels });
   return channels;
 }
@@ -187,13 +257,15 @@ async function catalogChannels(source: CatalogSource) {
   if (source !== "free") return channels;
   const org = await load("org");
   const seen = new Set(channels.map((item) => item.stream));
+  const lanes = org.filter((item) => (item.group === "Anime" || item.group === "K-drama") && !seen.has(item.stream));
+  for (const item of lanes) seen.add(item.stream);
   const philippines = org.filter((item) => (item.group === "Philippines" || item.country === "Philippines") && item.stream.startsWith("https://") && !seen.has(item.stream));
-  return [...philippines, ...channels];
+  return [...lanes, ...philippines, ...channels];
 }
 
 function countryOrder(names: string[]) {
-  if (!names.includes("Philippines")) return names;
-  return ["Philippines", ...names.filter((name) => name !== "Philippines")];
+  const front = ["Anime", "K-drama", "Philippines"].filter((name) => names.includes(name));
+  return [...front, ...names.filter((name) => !front.includes(name))];
 }
 
 export async function listChannels(source: CatalogSource, query: { q?: string; group?: string; offset?: number; limit?: number }) {

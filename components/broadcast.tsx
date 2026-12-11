@@ -1031,7 +1031,7 @@ export default function Broadcast({
   const rows = lane === "all"
     ? ((group || query) ? catalogRows : (catalogRows.length ? catalogRows : studioRows.filter((item) => !blockedDefault(item.id, item.title))))
     : library.filter((item) => !query || `${item.title} ${item.group} ${item.country}`.toLowerCase().includes(query.toLowerCase()));
-  const topicNames = ["News", "Sports", "Movies", "Entertainment"].filter((name) => groups.some((item) => item.toLowerCase() === name.toLowerCase()));
+  const topicNames = ["Anime", "K-drama", "News", "Sports", "Movies", "Entertainment"].filter((name) => groups.some((item) => item.toLowerCase() === name.toLowerCase()));
 
   function onGuideKey(event: KeyboardEvent) {
     if (!rows.length) return;

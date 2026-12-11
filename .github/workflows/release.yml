@@ -105,60 +105,22 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Build Mac silicon, Mac Intel, and Windows
+      - name: Build Windows
         env:
           ORION_VERSION: ${{ github.ref_name }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           npm ci
           version="${ORION_VERSION#v}"
-          ORION_VERSION="$version" node scripts/package-apps.mjs mac-arm64 mac-x64 windows
-      - name: Attach the desktop installers
+          ORION_VERSION="$version" node scripts/package-apps.mjs windows
+      - name: Attach the Windows installers
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version="${GITHUB_REF_NAME#v}"
           gh release upload "$GITHUB_REF_NAME" \
-            "dist-installers/Smooth-Orion-mac-arm64-${version}.dmg" \
-            "dist-installers/Smooth-Orion-mac-arm64-${version}.zip" \
-            "dist-installers/Smooth-Orion-mac-x64-${version}.dmg" \
-            "dist-installers/Smooth-Orion-mac-x64-${version}.zip" \
             "dist-installers/Smooth-Orion-windows-${version}.zip" \
             "dist-installers/Smooth-Orion-windows-x64-${version}.exe" \
-            --repo "$GITHUB_REPOSITORY" \
-            --clobber
-
-  ios:
-    needs: publish
-    runs-on: macos-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Fetch the app
-        uses: actions/checkout@v4
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - name: Build the iOS app
-        env:
-          ORION_VERSION: ${{ github.ref_name }}
-        run: |
-          npm ci
-          version="${ORION_VERSION#v}"
-          ORION_VERSION="$version" node scripts/package-apps.mjs ios
-      - name: Attach the iOS app
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          gh release upload "$GITHUB_REF_NAME" \
-            "dist-installers/Smooth-Orion-ios-${version}.zip" \
-            "dist-installers/Smooth-Orion-ios-${version}.ipa" \
             --repo "$GITHUB_REPOSITORY" \
             --clobber
