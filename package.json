@@ -55,7 +55,7 @@
     "mac": {
       "icon": "build/icon.icns",
       "category": "public.app-category.productivity",
-      "identity": null,
+      "sign": true,
       "target": [
         "dmg",
         "zip"

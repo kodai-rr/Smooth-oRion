@@ -1,6 +1,7 @@
-import { spawn } from "node:child_process";
-import { access, mkdir } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { access, cp, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 
 const root = process.cwd();
 const version = process.env.ORION_VERSION || "";
@@ -29,9 +30,11 @@ for (const target of targets) {
     if (target === "mac-arm64" || target === "mac-x64") {
       const arch = target === "mac-arm64" ? "arm64" : "x64";
       await run("npx", ["electron-builder", "--config", "desktop/electron-shell.cjs", "--mac", "dmg", `--${arch}`, "--publish", "never"], {
-        CSC_IDENTITY_AUTO_DISCOVERY: "false",
         ORION_VERSION: version,
       });
+      const app = await macApp(arch);
+      if (!app) throw new Error("the Mac app bundle was not produced");
+      await run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
       built.push(target);
       continue;
     }
@@ -55,8 +58,15 @@ for (const target of targets) {
       ]);
       const app = path.join(root, "apple/build/Build/Products/Release-iphoneos/SmoothOrion.app");
       const zip = path.join(root, "dist-installers", `Smooth-Orion-ios-${version || "local"}.zip`);
+      const payload = path.join(root, "dist-installers", "ios-payload");
+      const ipa = path.join(root, "dist-installers", `Smooth-Orion-ios-${version || "local"}.ipa`);
       await mkdir(path.dirname(zip), { recursive: true });
       await run("ditto", ["-c", "-k", "--keepParent", app, zip]);
+      await rm(payload, { recursive: true, force: true });
+      await mkdir(path.join(payload, "Payload"), { recursive: true });
+      await cp(app, path.join(payload, "Payload", "SmoothOrion.app"), { recursive: true });
+      await rm(ipa, { force: true });
+      await run("ditto", ["-c", "-k", "--keepParent", path.join(payload, "Payload"), ipa]);
       built.push(target);
       continue;
     }
@@ -68,3 +78,35 @@ for (const target of targets) {
 
 console.log(JSON.stringify({ built, skipped }, null, 2));
 if (skipped.length || built.length === 0) process.exit(1);
+
+const exec = promisify(execFile);
+
+async function macApp(arch) {
+  const names = arch === "arm64" ? ["mac-arm64", "mac"] : ["mac-x64", "mac"];
+  const needle = arch === "arm64" ? "arm64" : "x86_64";
+  for (const name of names) {
+    const app = await findApp(path.join(root, "dist-installers", name));
+    if (!app) continue;
+    const binary = path.join(app, "Contents", "MacOS");
+    const listed = await readdir(binary);
+    const exe = listed.find((item) => !item.startsWith("."));
+    if (!exe) continue;
+    const { stdout } = await exec("/usr/bin/file", [path.join(binary, exe)]);
+    if (stdout.includes(needle)) return app;
+  }
+  return "";
+}
+
+async function findApp(dir) {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.name.endsWith(".app")) return full;
+    if (entry.name.startsWith("mac")) {
+      const nested = await findApp(full);
+      if (nested) return nested;
+    }
+  }
+  return "";
+}

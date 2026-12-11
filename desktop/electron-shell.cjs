@@ -25,9 +25,19 @@ module.exports = {
   mac: {
     icon: "build/icon.icns",
     category: "public.app-category.entertainment",
-    identity: null,
     target: ["dmg"],
     artifactName: "Smooth-Orion-mac-${arch}-${version}.${ext}",
+    // Sign the whole bundle. A linker signature is not sealed, so macOS
+    // calls the downloaded app damaged and offers to move it to the Trash.
+    sign: true,
+    hardenedRuntime: true,
+    gatekeeperAssess: false,
+    entitlements: "build/entitlements.mac.plist",
+    entitlementsInherit: "build/entitlements.mac.plist",
+    extendInfo: {
+      NSCameraUsageDescription: "Smooth Orion uses the camera for video calls.",
+      NSMicrophoneUsageDescription: "Smooth Orion uses the microphone for voice and video calls.",
+    },
   },
   win: {
     icon: "build/icon.ico",
