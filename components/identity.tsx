@@ -215,7 +215,7 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
         {recovery ? (
           <div className="field-block">
             <label htmlFor="kept-recovery">Recovery key</label>
-            <p className="field-hint">Save this. It restores the name if you leave this phone.</p>
+            <p className="field-hint">Save this. It restores the name if you leave this device.</p>
             <div className="secret-wrap">
               <input id="kept-recovery" className="field" readOnly type={showRecovery ? "text" : "password"} value={recovery} aria-label="Name recovery key" autoComplete="off" />
               <button className="ghost" type="button" onClick={() => setShowRecovery((value) => !value)}>{showRecovery ? "Hide" : "Show"}</button>
@@ -234,7 +234,7 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
         {owned ? null : (
           <div className="field-block">
             <label htmlFor="name-recovery">Name recovery key</label>
-            <p className="field-hint">Optional. Paste a key from another phone to bring that name here.</p>
+            <p className="field-hint">Optional. Paste a key from another device to bring that name here.</p>
             <input
               id="name-recovery"
               className="field"

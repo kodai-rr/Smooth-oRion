@@ -9,11 +9,14 @@ export type Heard = {
 };
 
 type Pipe = (audio: Float32Array, options: Record<string, unknown>) => Promise<{ text?: string; language?: string } | string>;
+type LoadProgress = (progress: number | null) => void;
 
 let loading: Promise<Pipe> | null = null;
 let activeModel = "";
+let failedModel = "";
 
-async function recognizer(model: string, onProgress: (note: string) => void) {
+async function recognizer(model: string, onProgress: LoadProgress) {
+  if (failedModel === model) throw new Error("The speech model did not load.");
   if (loading && activeModel === model) return loading;
   activeModel = model;
   loading = (async () => {
@@ -22,27 +25,34 @@ async function recognizer(model: string, onProgress: (note: string) => void) {
     if (free < 250_000_000) throw new Error("This device does not have enough free storage for the speech model.");
     const transformers = await import("@huggingface/transformers");
     transformers.env.allowLocalModels = false;
-    transformers.env.backends.onnx.wasm.numThreads = 1;
-    onProgress("Downloading the speech model. The broadcast keeps playing.");
+    const wasm = transformers.env.backends.onnx.wasm as { numThreads?: number; proxy?: boolean };
+    wasm.numThreads = 1;
+    wasm.proxy = true;
+    const files = new Map<string, number>();
+    onProgress(0);
     const pipe = await transformers.pipeline("automatic-speech-recognition", model, {
       dtype: "q8",
       revision: model === WHISPER_MODEL ? WHISPER_REVISION : undefined,
       progress_callback: (event: { status?: string; progress?: number; file?: string }) => {
-        if (event.status === "progress" && event.file) onProgress(`Speech model ${Math.round(event.progress || 0)}%`);
-        if (event.status === "done") onProgress("Checking the speech model.");
+        if (event.status !== "progress" || !event.file) return;
+        files.set(event.file, Math.max(0, Math.min(100, event.progress || 0)));
+        const values = [...files.values()];
+        onProgress(Math.round(values.reduce((sum, value) => sum + value, 0) / values.length));
       },
     });
+    onProgress(null);
     return pipe as unknown as Pipe;
   })();
   try {
     return await loading;
   } catch (error) {
     loading = null;
+    failedModel = model;
     throw error;
   }
 }
 
-export async function hearBroadcast(samples: Float32Array, model: string, onProgress: (note: string) => void): Promise<Heard> {
+export async function hearBroadcast(samples: Float32Array, model: string, onProgress: LoadProgress): Promise<Heard> {
   const pipe = await recognizer(model, onProgress);
   const result = await pipe(samples, { sampling_rate: 16_000, return_timestamps: false, task: "transcribe" });
   const text = (typeof result === "string" ? result : result.text || "").replace(/\s+/g, " ").trim();
@@ -50,7 +60,7 @@ export async function hearBroadcast(samples: Float32Array, model: string, onProg
   return { text, language };
 }
 
-export async function hearEnglish(samples: Float32Array, model: string, onProgress: (note: string) => void) {
+export async function hearEnglish(samples: Float32Array, model: string, onProgress: LoadProgress) {
   const pipe = await recognizer(model, onProgress);
   const result = await pipe(samples, { sampling_rate: 16_000, return_timestamps: false, task: "translate", language: "english" });
   return (typeof result === "string" ? result : result.text || "").replace(/\s+/g, " ").trim();

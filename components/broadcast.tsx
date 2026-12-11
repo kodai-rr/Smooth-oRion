@@ -5,7 +5,6 @@ import { Captions, Check, ChevronLeft, CircleAlert, CircleDot, Clock, Globe, Hea
 import { BROADCASTS, isStationRef, stationById, type FeedKind } from "@/lib/broadcast";
 import { CAPTION_LANGS } from "@/lib/captions";
 import { LiveTranslationController } from "@/lib/live-translation/controller";
-import { subtitleLines } from "@/lib/live-translation/text";
 import { shellPhone } from "@/lib/shell-host";
 import { GIF_BYTES, GIF_EDGE, REACTION_GIFS, TEXT_LIMIT, gifEdge, reactionGif } from "@/lib/reaction";
 
@@ -36,8 +35,6 @@ type Card = { id: string; title: string; group: string; country: string; logo: s
 type Section = { name: string; total: number; channels: Card[] };
 type Saved = Card & { kind: "tv" | "radio" };
 type Lane = "all" | "fav" | "recent";
-type TranslationLine = { id: string; at: number; source: string; text: string; language: string };
-
 function fullscreenNode() {
   const doc = document as Document & { webkitFullscreenElement?: Element | null };
   return document.fullscreenElement || doc.webkitFullscreenElement || null;
@@ -351,11 +348,9 @@ export default function Broadcast({
   const [subsOn, setSubsOn] = useState(false);
   const [subLang, setSubLang] = useState("orig");
   const [caption, setCaption] = useState("");
-  const [captionHeard, setCaptionHeard] = useState("");
   const [captionNote, setCaptionNote] = useState("");
+  const [loadProgress, setLoadProgress] = useState<number | null>(null);
   const [subSize, setSubSize] = useState<"s" | "m" | "l">("m");
-  const [transcript, setTranscript] = useState<TranslationLine[]>([]);
-  const transcriptRef = useRef<HTMLOListElement>(null);
   const heard = useRef(readVolume() > 0 ? readVolume() : 0.8);
   const [full, setFull] = useState(false);
   const [pipAt, setPipAt] = useState<{ x: number; y: number } | null>(null);
@@ -620,8 +615,8 @@ export default function Broadcast({
       if (Hls.isSupported()) {
         const onPhone = shellPhone();
         const next = new Hls(onPhone
-          ? { enableWorker: false, capLevelToPlayerSize: true, maxBufferLength: 20, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3 }
-          : { enableWorker: true, manifestLoadingMaxRetry: 0, levelLoadingMaxRetry: 0 });
+          ? { enableWorker: false, capLevelToPlayerSize: true, maxBufferLength: 20, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3, subtitleDisplay: false, renderTextTracksNatively: false, enableWebVTT: false, enableIMSC1: false, enableCEA708Captions: false }
+          : { enableWorker: true, manifestLoadingMaxRetry: 0, levelLoadingMaxRetry: 0, subtitleDisplay: false, renderTextTracksNatively: false, enableWebVTT: false, enableIMSC1: false, enableCEA708Captions: false });
         next.loadSource(stream);
         next.attachMedia(node);
         next.on(Hls.Events.MANIFEST_PARSED, start);
@@ -667,42 +662,36 @@ export default function Broadcast({
 
   useEffect(() => {
     setCaption("");
-    setCaptionHeard("");
     setCaptionNote("");
-    setTranscript([]);
+    setLoadProgress(null);
   }, [feed.id]);
 
   useEffect(() => {
     if (!subsOn || (feed.kind !== "tv" && feed.kind !== "radio")) return;
     const node = feed.kind === "tv" ? video.current : audio.current;
-    const radio = feed.kind === "radio";
     if (!node) {
       setCaptionNote("Subtitles cannot hear this stream.");
       return;
     }
-    let controller: LiveTranslationController | null = null;
-    const sync = () => {
-      if (document.hidden || node.paused || node.readyState < 2 || mutedRef.current) {
-        if (mutedRef.current && subsOnRef.current) setCaptionNote("Unmute the stream so subtitles can hear it.");
-        controller?.stop();
-        controller = null;
-        return;
-      }
-      if (controller) return;
-      setCaptionNote((current) => (current.startsWith("Unmute") ? "" : current));
-      controller = new LiveTranslationController(node, () => subLangRef.current, (status) => {
-        setCaptionNote(status.note);
-        if (status.heard) setCaptionHeard(status.heard);
-        if (status.line) setCaption(status.line);
-        if (radio) setTranscript(status.transcript.slice(-6));
-      });
-      void controller.start();
+    const hideEmbedded = () => {
+      const tracks = node.textTracks;
+      for (let index = 0; index < tracks.length; index += 1) tracks[index].mode = "disabled";
     };
-    sync();
-    const timer = window.setInterval(sync, 700);
+    hideEmbedded();
+    node.textTracks.addEventListener("addtrack", hideEmbedded);
+    const controller = new LiveTranslationController(node, () => subLangRef.current, (status) => {
+      setLoadProgress(status.progress);
+      setCaptionNote(status.note);
+      if (status.line) setCaption(status.line);
+    }, () => {
+      if (mutedRef.current) return "muted";
+      if (document.hidden || node.paused || node.readyState < 2) return "wait";
+      return "";
+    });
+    void controller.start();
     return () => {
-      window.clearInterval(timer);
-      controller?.stop();
+      node.textTracks.removeEventListener("addtrack", hideEmbedded);
+      controller.stop();
     };
   }, [subsOn, feed.kind, feed.id, feed.stream]);
 
@@ -915,8 +904,8 @@ export default function Broadcast({
       window.localStorage.setItem(SUB_KEY, next ? "on" : "off");
       if (!next) {
         setCaption("");
-        setCaptionHeard("");
         setCaptionNote("");
+        setLoadProgress(null);
       }
       return next;
     });
@@ -1067,23 +1056,18 @@ export default function Broadcast({
       {feed.kind === "tv" ? <video ref={video} controls={!cinematic} playsInline disablePictureInPicture={!onFloat} /> : null}
       {feed.kind === "radio" && feed.stream ? <audio ref={audio} controls src={feed.stream} preload="none" /> : null}
       {feed.kind === "camera" && feed.still ? <img src={stamp ? `${feed.still}?t=${stamp}` : feed.still} alt={feed.title} /> : null}
-      {subsOn && feed.kind === "tv" ? (
-        <p className="air-subs" data-size={subSize} role="status" aria-live="polite">
-          {captionHeard ? <small>{captionHeard}</small> : null}
-          <span>{caption ? subtitleLines(caption).join("\n") : (captionNote ? "" : phase === "live" ? "Listening…" : "Play the stream to start subtitles.")}</span>
-          {captionNote ? <em>{captionNote}</em> : null}
+      {subsOn && (feed.kind === "tv" || feed.kind === "radio") ? (
+        <p className={feed.kind === "tv" ? "air-subs" : "air-subs air-subs-radio"} data-size={subSize} role="status" aria-live="polite">
+          {loadProgress != null ? (
+            <span className="air-sub-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={loadProgress}>
+              <i style={{ width: `${loadProgress}%` }} />
+            </span>
+          ) : caption ? (
+            <span className="air-sub-line">{caption}</span>
+          ) : (
+            <em>{captionNote || (phase === "live" ? "Listening…" : "Play the stream to start subtitles.")}</em>
+          )}
         </p>
-      ) : null}
-      {subsOn && feed.kind === "radio" ? (
-        <ol className="air-transcript" ref={transcriptRef} aria-label="Live transcript" aria-live="polite">
-          {transcript.length ? transcript.map((line) => (
-            <li key={line.id}>
-              <time dateTime={new Date(line.at).toISOString()}>{new Date(line.at).toLocaleTimeString("en-SG", { timeZone: "Asia/Singapore", hour: "2-digit", minute: "2-digit", second: "2-digit" })}</time>
-              <strong>{line.text}</strong>
-              {line.source && line.source !== line.text ? <small>{line.source}</small> : null}
-            </li>
-          )) : <li>{captionNote || (phase === "live" ? "Listening…" : "Play the station to start the transcript.")}</li>}
-        </ol>
       ) : null}
     </>
   );

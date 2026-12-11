@@ -18,6 +18,7 @@ export type TranslationStatus = {
   note: string;
   line: string;
   heard: string;
+  progress: number | null;
   transcript: TranslationLine[];
 };
 
@@ -35,11 +36,15 @@ export class LiveTranslationController {
   private queue = new OrderedTranslations();
   private transcript: TranslationLine[] = [];
   private model = WHISPER_MODEL;
+  private working = false;
+  private failed = false;
+  private blockNote = "";
 
   constructor(
     private readonly media: HTMLMediaElement,
     private readonly target: () => string,
     private readonly publish: (status: TranslationStatus) => void,
+    private readonly blocked: () => "" | "muted" | "wait" = () => "",
   ) {}
 
   async start() {
@@ -64,12 +69,22 @@ export class LiveTranslationController {
     stopBroadcastListen();
   }
 
-  private status(note: string, line = "", heard = ""): TranslationStatus {
-    return { note, line, heard, transcript: this.transcript };
+  private status(note: string, line = "", heard = "", progress: number | null = null): TranslationStatus {
+    return { note, line, heard, progress, transcript: this.transcript };
   }
 
   private async tick() {
-    if (this.closed || this.media.paused) return;
+    if (this.closed || this.working || this.failed) return;
+    const block = this.blocked();
+    if (block === "muted") {
+      if (this.blockNote !== "muted") {
+        this.blockNote = "muted";
+        this.publish(this.status("Unmute the stream so subtitles can hear it."));
+      }
+      return;
+    }
+    if (block === "wait" || this.media.paused) return;
+    this.blockNote = "";
     const end = this.buffer.origin + this.buffer.length;
     if (this.speechFrom === 0) this.speechFrom = end;
     const recent = this.buffer.slice(Math.max(this.buffer.origin, end - 16_000), end);
@@ -86,28 +101,44 @@ export class LiveTranslationController {
     const id = windowId(start, end);
     if (!this.queue.remember(id)) return;
     const target = this.target();
-    void this.queue.enqueue(() => this.finish(id, samples, target));
+    this.working = true;
+    try {
+      await this.finish(id, samples, target);
+    } finally {
+      this.working = false;
+    }
+  }
+
+  private report(progress: number | null) {
+    if (this.closed || progress == null) return;
+    this.publish(this.status("", "", "", progress));
   }
 
   private async finish(id: string, samples: Float32Array, target: string) {
     try {
-      const heard = await hearBroadcast(samples, this.model, (note) => this.publish(this.status(note)));
-      const sourceText = heard.text;
-      if (!sourceText || normalizeSpeech(sourceText) === this.lastText) return;
-      this.lastText = normalizeSpeech(sourceText);
-      let text = sourceText;
-      if (freeStationLine(target, heard.language) === "english") {
-        const key = `${heard.language}|en|${normalizeSpeech(sourceText)}`;
-        const saved = this.queue.cached(key);
-        text = saved || await hearEnglish(samples, this.model, (note) => this.publish(this.status(note)));
-        if (text) this.queue.store(key, text);
+      const english = freeStationLine(target, "") === "english";
+      const report = (progress: number | null) => this.report(progress);
+      let text = "";
+      let sourceText = "";
+      if (english) {
+        text = await hearEnglish(samples, this.model, report);
+        sourceText = text;
+      } else {
+        const heard = await hearBroadcast(samples, this.model, report);
+        text = heard.text;
+        sourceText = heard.text;
       }
-      if (!text || this.closed || this.target() !== target) return;
+      text = text.replace(/\s+/g, " ").trim();
+      if (!text || normalizeSpeech(text) === this.lastText) return;
+      this.lastText = normalizeSpeech(text);
+      if (this.closed || this.target() !== target) return;
       const line = { id, at: Date.now(), source: sourceText, text, language: target };
-      this.transcript = [...this.transcript, line].slice(-40);
-      this.publish({ note: "", line: text, heard: sourceText, transcript: this.transcript });
+      this.transcript = [...this.transcript.slice(-1), line];
+      this.publish({ note: "", line: text, heard: "", progress: null, transcript: this.transcript });
     } catch (error) {
       if (this.closed) return;
+      this.failed = true;
+      window.clearInterval(this.timer);
       const message = error instanceof Error && error.message ? error.message : "Translation failed. The broadcast is still playing.";
       this.publish(this.status(message));
     }
