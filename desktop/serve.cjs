@@ -312,7 +312,13 @@ function createShellServer(root, port) {
         return;
       }
       const type = TYPES[path.extname(file).toLowerCase()] || "application/octet-stream";
-      response.writeHead(200, { "Content-Type": type, "Content-Length": stat.size, "Cache-Control": "no-store" });
+      response.writeHead(200, {
+        "Content-Type": type,
+        "Content-Length": stat.size,
+        "Cache-Control": "no-store",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "credentialless",
+      });
       if (request.method === "HEAD") {
         response.end();
         return;

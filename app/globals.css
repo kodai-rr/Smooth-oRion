@@ -1565,6 +1565,19 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   border-radius: 10px;
   pointer-events: none;
 }
+.air-subs[data-size="s"] span { font-size: 0.85rem; }
+.air-subs[data-size="l"] span { font-size: 1.35rem; }
+.air-subs span { white-space: pre-line; }
+.air-transcript {
+  max-height: 220px;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+.air-transcript li { margin: 0 0 8px; }
+.air-transcript time, .air-transcript small { display: block; color: var(--muted); font-size: 0.75rem; }
 .air-subs small {
   display: block;
   margin-bottom: 2px;

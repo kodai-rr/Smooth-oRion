@@ -1,0 +1,30 @@
+name: Licences
+
+on:
+  push:
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "android/app/build.gradle"
+      - "scripts/license-audit.mjs"
+      - "license-review.json"
+  pull_request:
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "android/app/build.gradle"
+      - "scripts/license-audit.mjs"
+      - "license-review.json"
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/license-audit.mjs
+      - run: git diff --exit-code -- THIRD_PARTY_NOTICES.md public/oss-inventory.json

@@ -201,7 +201,10 @@ public class MainActivity extends AppCompatActivity {
                 Uri uri = request.getUrl();
                 if ("appassets.androidplatform.net".equals(uri.getHost())) {
                     WebResourceResponse local = assets.shouldInterceptRequest(uri);
-                    if (local != null) return local;
+                    if (local != null) {
+                        local.setResponseHeaders(isolated(local.getResponseHeaders()));
+                        return local;
+                    }
                     if (uri.getPath() != null && uri.getPath().startsWith("/api/")) return apiPage();
                     return local;
                 }
@@ -959,6 +962,14 @@ public class MainActivity extends AppCompatActivity {
             return info.signingInfo.getApkContentsSigners();
         }
         return info.signatures;
+    }
+
+    private static Map<String, String> isolated(Map<String, String> headers) {
+        Map<String, String> next = new HashMap<>();
+        if (headers != null) next.putAll(headers);
+        next.put("Cross-Origin-Opener-Policy", "same-origin");
+        next.put("Cross-Origin-Embedder-Policy", "credentialless");
+        return next;
     }
 
     private static boolean releaseHost(String host) {

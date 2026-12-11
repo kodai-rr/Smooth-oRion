@@ -1,0 +1,788 @@
+{
+  "generatedFrom": "npm ls --omit=dev",
+  "packages": [
+    {
+      "name": "@emnapi/runtime",
+      "version": "1.11.3",
+      "license": "MIT",
+      "repository": "https://github.com/toyobayashi/emnapi",
+      "author": "toyobayashi",
+      "missing": false
+    },
+    {
+      "name": "@fortawesome/fontawesome-common-types",
+      "version": "7.3.1",
+      "license": "MIT",
+      "repository": "https://github.com/FortAwesome/Font-Awesome",
+      "author": "The Font Awesome Team (https://github.com/orgs/FortAwesome/people)",
+      "missing": false
+    },
+    {
+      "name": "@fortawesome/fontawesome-svg-core",
+      "version": "7.3.1",
+      "license": "MIT",
+      "repository": "https://github.com/FortAwesome/Font-Awesome",
+      "author": "The Font Awesome Team (https://github.com/orgs/FortAwesome/people)",
+      "missing": false
+    },
+    {
+      "name": "@fortawesome/free-solid-svg-icons",
+      "version": "7.3.1",
+      "license": "(CC-BY-4.0 AND MIT)",
+      "repository": "https://github.com/FortAwesome/Font-Awesome",
+      "author": "The Font Awesome Team (https://github.com/orgs/FortAwesome/people)",
+      "missing": false
+    },
+    {
+      "name": "@fortawesome/react-fontawesome",
+      "version": "3.5.0",
+      "license": "MIT",
+      "repository": "https://github.com/FortAwesome/react-fontawesome",
+      "author": "",
+      "missing": false
+    },
+    {
+      "name": "@huggingface/jinja",
+      "version": "0.5.13",
+      "license": "MIT",
+      "repository": "https://github.com/huggingface/huggingface.js",
+      "author": "Hugging Face",
+      "missing": false
+    },
+    {
+      "name": "@huggingface/tokenizers",
+      "version": "0.2.0",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/huggingface/tokenizers.js",
+      "author": "Hugging Face",
+      "missing": false
+    },
+    {
+      "name": "@huggingface/transformers",
+      "version": "4.3.2",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/huggingface/transformers.js",
+      "author": "Hugging Face",
+      "missing": false
+    },
+    {
+      "name": "@img/colour",
+      "version": "1.1.0",
+      "license": "MIT",
+      "repository": "https://github.com/lovell/colour",
+      "author": "",
+      "missing": false
+    },
+    {
+      "name": "@img/sharp-darwin-arm64",
+      "version": "0.35.5",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/lovell/sharp",
+      "author": "Lovell Fuller <npm@lovell.info>",
+      "missing": false
+    },
+    {
+      "name": "@img/sharp-libvips-darwin-arm64",
+      "version": "1.3.4",
+      "license": "LGPL-3.0-or-later",
+      "repository": "https://github.com/lovell/sharp-libvips",
+      "author": "Lovell Fuller <npm@lovell.info>",
+      "missing": false
+    },
+    {
+      "name": "@img/sharp-wasm32",
+      "version": "0.35.5",
+      "license": "Apache-2.0 AND LGPL-3.0-or-later AND MIT",
+      "repository": "https://github.com/lovell/sharp",
+      "author": "Lovell Fuller <npm@lovell.info>",
+      "missing": false
+    },
+    {
+      "name": "@next/env",
+      "version": "15.5.28",
+      "license": "MIT",
+      "repository": "https://github.com/vercel/next.js",
+      "author": "Next.js Team <support@vercel.com>",
+      "missing": false
+    },
+    {
+      "name": "@next/swc-darwin-arm64",
+      "version": "15.5.28",
+      "license": "MIT",
+      "repository": "https://github.com/vercel/next.js",
+      "author": "",
+      "missing": false
+    },
+    {
+      "name": "@noble/ciphers",
+      "version": "1.3.0",
+      "license": "MIT",
+      "repository": "https://github.com/paulmillr/noble-ciphers",
+      "author": "Paul Miller (https://paulmillr.com)",
+      "missing": false
+    },
+    {
+      "name": "@noble/curves",
+      "version": "2.4.0",
+      "license": "MIT",
+      "repository": "https://github.com/paulmillr/noble-curves",
+      "author": "Paul Miller (https://paulmillr.com)",
+      "missing": false
+    },
+    {
+      "name": "@noble/hashes",
+      "version": "1.8.0",
+      "license": "MIT",
+      "repository": "https://github.com/paulmillr/noble-hashes",
+      "author": "Paul Miller (https://paulmillr.com)",
+      "missing": false
+    },
+    {
+      "name": "@noble/post-quantum",
+      "version": "0.7.1",
+      "license": "MIT",
+      "repository": "https://github.com/paulmillr/noble-post-quantum",
+      "author": "Paul Miller (https://paulmillr.com)",
+      "missing": false
+    },
+    {
+      "name": "@noble/secp256k1",
+      "version": "3.2.0",
+      "license": "MIT",
+      "repository": "https://github.com/paulmillr/noble-secp256k1",
+      "author": "Paul Miller (https://paulmillr.com)",
+      "missing": false
+    },
+    {
+      "name": "@protobufjs/aspromise",
+      "version": "1.1.2",
+      "license": "BSD-3-Clause",
+      "repository": "https://github.com/dcodeIO/protobuf.js",
+      "author": "Daniel Wirtz <dcode+protobufjs@dcode.io>",
+      "missing": false
+    },
+    {
+      "name": "@protobufjs/base64",
+      "version": "1.1.2",
+      "license": "BSD-3-Clause",
+      "repository": "https://github.com/dcodeIO/protobuf.js",
+      "author": "Daniel Wirtz <dcode+protobufjs@dcode.io>",
+      "missing": false
+    },
+    {
+      "name": "@protobufjs/codegen",
+      "version": "2.0.5",
+      "license": "BSD-3-Clause",
+      "repository": "https://github.com/dcodeIO/protobuf.js",
+      "author": "Daniel Wirtz <dcode+protobufjs@dcode.io>",
+      "missing": false
+    },
+    {
+      "name": "@protobufjs/eventemitter",
+      "version": "1.1.1",
+      "license": "BSD-3-Clause",
+      "repository": "https://github.com/dcodeIO/protobuf.js",
+      "author": "Daniel Wirtz <dcode+protobufjs@dcode.io>",
+      "missing": false
+    },
+    {
+      "name": "@protobufjs/fetch",
+      "version": "1.1.1",
+      "license": "BSD-3-Clause",
+      "repository": "https://github.com/dcodeIO/protobuf.js",
+      "author": "Daniel Wirtz <dcode+protobufjs@dcode.io>",
+      "missing": false
+    },
+    {
+      "name": "@protobufjs/float",
+      "version": "1.0.2",
+      "license": "BSD-3-Clause",
+      "repository": "https://github.com/dcodeIO/protobuf.js",
+      "author": "Daniel Wirtz <dcode+protobufjs@dcode.io>",
+      "missing": false
+    },
+    {
+      "name": "@protobufjs/path",
+      "version": "1.1.2",
+      "license": "BSD-3-Clause",
+      "repository": "https://github.com/dcodeIO/protobuf.js",
+      "author": "Daniel Wirtz <dcode+protobufjs@dcode.io>",
+      "missing": false
+    },
+    {
+      "name": "@protobufjs/pool",
+      "version": "1.1.0",
+      "license": "BSD-3-Clause",
+      "repository": "https://github.com/dcodeIO/protobuf.js",
+      "author": "Daniel Wirtz <dcode+protobufjs@dcode.io>",
+      "missing": false
+    },
+    {
+      "name": "@protobufjs/utf8",
+      "version": "1.1.2",
+      "license": "BSD-3-Clause",
+      "repository": "https://github.com/protobufjs/protobuf.js",
+      "author": "Daniel Wirtz <dcode+protobufjs@dcode.io>",
+      "missing": false
+    },
+    {
+      "name": "@swc/helpers",
+      "version": "0.5.15",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/swc-project/swc",
+      "author": "강동윤 <kdy1997.dev@gmail.com>",
+      "missing": false
+    },
+    {
+      "name": "@trystero-p2p/core",
+      "version": "0.26.0",
+      "license": "MIT",
+      "repository": "",
+      "author": "Dan Motzenbecker",
+      "missing": false
+    },
+    {
+      "name": "@trystero-p2p/nostr",
+      "version": "0.26.0",
+      "license": "MIT",
+      "repository": "",
+      "author": "Dan Motzenbecker",
+      "missing": false
+    },
+    {
+      "name": "@types/node",
+      "version": "22.20.5",
+      "license": "MIT",
+      "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped",
+      "author": "",
+      "missing": false
+    },
+    {
+      "name": "@types/react",
+      "version": "19.3.0",
+      "license": "MIT",
+      "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped",
+      "author": "",
+      "missing": false
+    },
+    {
+      "name": "adm-zip",
+      "version": "0.6.1",
+      "license": "MIT",
+      "repository": "https://github.com/cthackers/adm-zip",
+      "author": "Nasca Iacob <adm-zip@pm.me> (https://github.com/cthackers)",
+      "missing": false
+    },
+    {
+      "name": "argparse",
+      "version": "2.0.1",
+      "license": "Python-2.0",
+      "repository": "nodeca/argparse",
+      "author": "",
+      "missing": false
+    },
+    {
+      "name": "astronomy-engine",
+      "version": "2.1.19",
+      "license": "MIT",
+      "repository": "https://github.com/cosinekitty/astronomy",
+      "author": "Donald Cross",
+      "missing": false
+    },
+    {
+      "name": "builder-util-runtime",
+      "version": "9.3.1",
+      "license": "MIT",
+      "repository": "https://github.com/electron-userland/electron-builder",
+      "author": "Vladimir Krivosheev",
+      "missing": false
+    },
+    {
+      "name": "caniuse-lite",
+      "version": "1.0.30001816",
+      "license": "CC-BY-4.0",
+      "repository": "browserslist/caniuse-lite",
+      "author": "Ben Briggs",
+      "missing": false
+    },
+    {
+      "name": "client-only",
+      "version": "0.0.1",
+      "license": "MIT",
+      "repository": "",
+      "author": "",
+      "missing": false
+    },
+    {
+      "name": "csstype",
+      "version": "3.2.3",
+      "license": "MIT",
+      "repository": "https://github.com/frenic/csstype",
+      "author": "Fredrik Nicol <fredrik.nicol@gmail.com>",
+      "missing": false
+    },
+    {
+      "name": "debug",
+      "version": "4.4.3",
+      "license": "MIT",
+      "repository": "git://github.com/debug-js/debug",
+      "author": "Josh Junon (https://github.com/qix-)",
+      "missing": false
+    },
+    {
+      "name": "define-data-property",
+      "version": "1.1.4",
+      "license": "MIT",
+      "repository": "https://github.com/ljharb/define-data-property",
+      "author": "Jordan Harband <ljharb@gmail.com>",
+      "missing": false
+    },
+    {
+      "name": "define-properties",
+      "version": "1.2.1",
+      "license": "MIT",
+      "repository": "git://github.com/ljharb/define-properties",
+      "author": "Jordan Harband <ljharb@gmail.com>",
+      "missing": false
+    },
+    {
+      "name": "detect-libc",
+      "version": "2.1.2",
+      "license": "Apache-2.0",
+      "repository": "git://github.com/lovell/detect-libc",
+      "author": "Lovell Fuller <npm@lovell.info>",
+      "missing": false
+    },
+    {
+      "name": "electron-updater",
+      "version": "6.6.2",
+      "license": "MIT",
+      "repository": "https://github.com/electron-userland/electron-builder",
+      "author": "Vladimir Krivosheev",
+      "missing": false
+    },
+    {
+      "name": "es-define-property",
+      "version": "1.0.1",
+      "license": "MIT",
+      "repository": "https://github.com/ljharb/es-define-property",
+      "author": "Jordan Harband <ljharb@gmail.com>",
+      "missing": false
+    },
+    {
+      "name": "es-errors",
+      "version": "1.3.0",
+      "license": "MIT",
+      "repository": "https://github.com/ljharb/es-errors",
+      "author": "Jordan Harband <ljharb@gmail.com>",
+      "missing": false
+    },
+    {
+      "name": "escape-string-regexp",
+      "version": "4.0.0",
+      "license": "MIT",
+      "repository": "sindresorhus/escape-string-regexp",
+      "author": "Sindre Sorhus",
+      "missing": false
+    },
+    {
+      "name": "flatbuffers",
+      "version": "25.9.23",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/google/flatbuffers",
+      "author": "The FlatBuffers project",
+      "missing": false
+    },
+    {
+      "name": "fs-extra",
+      "version": "8.1.0",
+      "license": "MIT",
+      "repository": "https://github.com/jprichardson/node-fs-extra",
+      "author": "JP Richardson <jprichardson@gmail.com>",
+      "missing": false
+    },
+    {
+      "name": "global-agent",
+      "version": "3.0.0",
+      "license": "BSD-3-Clause",
+      "repository": "https://github.com/gajus/global-agent",
+      "author": "Gajus Kuizinas",
+      "missing": false
+    },
+    {
+      "name": "globalthis",
+      "version": "1.0.4",
+      "license": "MIT",
+      "repository": "git://github.com/ljharb/System.global",
+      "author": "Jordan Harband <ljharb@gmail.com>",
+      "missing": false
+    },
+    {
+      "name": "gopd",
+      "version": "1.2.0",
+      "license": "MIT",
+      "repository": "https://github.com/ljharb/gopd",
+      "author": "Jordan Harband <ljharb@gmail.com>",
+      "missing": false
+    },
+    {
+      "name": "graceful-fs",
+      "version": "4.2.11",
+      "license": "ISC",
+      "repository": "https://github.com/isaacs/node-graceful-fs",
+      "author": "",
+      "missing": false
+    },
+    {
+      "name": "guid-typescript",
+      "version": "1.0.9",
+      "license": "ISC",
+      "repository": "https://github.com/NicolasDeveloper/guid-typescript",
+      "author": "nicolas",
+      "missing": false
+    },
+    {
+      "name": "has-property-descriptors",
+      "version": "1.0.2",
+      "license": "MIT",
+      "repository": "https://github.com/inspect-js/has-property-descriptors",
+      "author": "Jordan Harband <ljharb@gmail.com>",
+      "missing": false
+    },
+    {
+      "name": "hls.js",
+      "version": "1.6.13",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/video-dev/hls.js",
+      "author": "",
+      "missing": false
+    },
+    {
+      "name": "js-yaml",
+      "version": "4.3.2",
+      "license": "MIT",
+      "repository": "nodeca/js-yaml",
+      "author": "Vladimir Zapparov <dervus.grim@gmail.com>",
+      "missing": false
+    },
+    {
+      "name": "jsonfile",
+      "version": "4.0.0",
+      "license": "MIT",
+      "repository": "git@github.com:jprichardson/node-jsonfile",
+      "author": "JP Richardson <jprichardson@gmail.com>",
+      "missing": false
+    },
+    {
+      "name": "lazy-val",
+      "version": "1.0.5",
+      "license": "MIT",
+      "repository": "develar/lazy-val",
+      "author": "Vladimir Krivosheev",
+      "missing": false
+    },
+    {
+      "name": "lodash.escaperegexp",
+      "version": "4.1.2",
+      "license": "MIT",
+      "repository": "lodash/lodash",
+      "author": "John-David Dalton <john.david.dalton@gmail.com> (http://allyoucanleet.com/)",
+      "missing": false
+    },
+    {
+      "name": "lodash.isequal",
+      "version": "4.5.0",
+      "license": "MIT",
+      "repository": "lodash/lodash",
+      "author": "John-David Dalton <john.david.dalton@gmail.com> (http://allyoucanleet.com/)",
+      "missing": false
+    },
+    {
+      "name": "long",
+      "version": "5.3.2",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/dcodeIO/long.js",
+      "author": "Daniel Wirtz <dcode@dcode.io>",
+      "missing": false
+    },
+    {
+      "name": "lucide-react",
+      "version": "1.57.0",
+      "license": "ISC",
+      "repository": "https://github.com/lucide-icons/lucide",
+      "author": "Eric Fennis",
+      "missing": false
+    },
+    {
+      "name": "matcher",
+      "version": "3.0.0",
+      "license": "MIT",
+      "repository": "sindresorhus/matcher",
+      "author": "Sindre Sorhus",
+      "missing": false
+    },
+    {
+      "name": "ms",
+      "version": "2.1.3",
+      "license": "MIT",
+      "repository": "vercel/ms",
+      "author": "",
+      "missing": false
+    },
+    {
+      "name": "nanoid",
+      "version": "3.3.20",
+      "license": "MIT",
+      "repository": "ai/nanoid",
+      "author": "Andrey Sitnik <andrey@sitnik.ru>",
+      "missing": false
+    },
+    {
+      "name": "next",
+      "version": "15.5.28",
+      "license": "MIT",
+      "repository": "vercel/next.js",
+      "author": "",
+      "missing": false
+    },
+    {
+      "name": "object-keys",
+      "version": "1.1.1",
+      "license": "MIT",
+      "repository": "git://github.com/ljharb/object-keys",
+      "author": "Jordan Harband",
+      "missing": false
+    },
+    {
+      "name": "onnxruntime-common",
+      "version": "1.30.0",
+      "license": "MIT",
+      "repository": "https://github.com/Microsoft/onnxruntime",
+      "author": "fs-eire",
+      "missing": false
+    },
+    {
+      "name": "onnxruntime-node",
+      "version": "1.30.0",
+      "license": "MIT",
+      "repository": "https://github.com/Microsoft/onnxruntime",
+      "author": "fs-eire",
+      "missing": false
+    },
+    {
+      "name": "onnxruntime-web",
+      "version": "1.31.0-dev.20260914-8d85527a0",
+      "license": "MIT",
+      "repository": "https://github.com/Microsoft/onnxruntime",
+      "author": "fs-eire",
+      "missing": false
+    },
+    {
+      "name": "picocolors",
+      "version": "1.1.1",
+      "license": "ISC",
+      "repository": "alexeyraspopov/picocolors",
+      "author": "Alexey Raspopov",
+      "missing": false
+    },
+    {
+      "name": "platform",
+      "version": "1.3.6",
+      "license": "MIT",
+      "repository": "bestiejs/platform.js",
+      "author": "Benjamin Tan <demoneaux@gmail.com>",
+      "missing": false
+    },
+    {
+      "name": "postcss",
+      "version": "8.4.31",
+      "license": "MIT",
+      "repository": "postcss/postcss",
+      "author": "Andrey Sitnik <andrey@sitnik.ru>",
+      "missing": false
+    },
+    {
+      "name": "protobufjs",
+      "version": "7.6.6",
+      "license": "BSD-3-Clause",
+      "repository": "protobufjs/protobuf.js",
+      "author": "Daniel Wirtz <dcode+protobufjs@dcode.io>",
+      "missing": false
+    },
+    {
+      "name": "react",
+      "version": "19.3.1",
+      "license": "MIT",
+      "repository": "https://github.com/react/react",
+      "author": "",
+      "missing": false
+    },
+    {
+      "name": "react-dom",
+      "version": "19.3.1",
+      "license": "MIT",
+      "repository": "https://github.com/react/react",
+      "author": "",
+      "missing": false
+    },
+    {
+      "name": "satellite.js",
+      "version": "5.0.0",
+      "license": "MIT",
+      "repository": "git://github.com/shashwatak/satellite-js",
+      "author": "Shashwat Kandadai <shashwatak@gmail.com> (https://github.com/shashwatak)",
+      "missing": false
+    },
+    {
+      "name": "sax",
+      "version": "1.6.1",
+      "license": "BlueOak-1.0.0",
+      "repository": "ssh://git@github.com/isaacs/sax-js",
+      "author": "Isaac Z. Schlueter <i@izs.me> (http://blog.izs.me/)",
+      "missing": false
+    },
+    {
+      "name": "scheduler",
+      "version": "0.28.0",
+      "license": "MIT",
+      "repository": "https://github.com/react/react",
+      "author": "",
+      "missing": false
+    },
+    {
+      "name": "semver",
+      "version": "7.8.5",
+      "license": "ISC",
+      "repository": "https://github.com/npm/node-semver",
+      "author": "GitHub Inc.",
+      "missing": false
+    },
+    {
+      "name": "serialize-error",
+      "version": "7.0.1",
+      "license": "MIT",
+      "repository": "sindresorhus/serialize-error",
+      "author": "Sindre Sorhus",
+      "missing": false
+    },
+    {
+      "name": "sharp",
+      "version": "0.35.5",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/lovell/sharp",
+      "author": "Lovell Fuller <npm@lovell.info>",
+      "missing": false
+    },
+    {
+      "name": "source-map-js",
+      "version": "1.2.2",
+      "license": "BSD-3-Clause",
+      "repository": "7rulnik/source-map-js",
+      "author": "Valentin 7rulnik Semirulnik <v7rulnik@gmail.com>",
+      "missing": false
+    },
+    {
+      "name": "styled-jsx",
+      "version": "5.1.6",
+      "license": "MIT",
+      "repository": "vercel/styled-jsx",
+      "author": "",
+      "missing": false
+    },
+    {
+      "name": "tiny-typed-emitter",
+      "version": "2.1.0",
+      "license": "MIT",
+      "repository": "https://github.com/binier/tiny-typed-emitter",
+      "author": "Zurab Benashvili <zura.benashvili@gmail.com>",
+      "missing": false
+    },
+    {
+      "name": "trystero",
+      "version": "0.26.0",
+      "license": "MIT",
+      "repository": "",
+      "author": "Dan Motzenbecker",
+      "missing": false
+    },
+    {
+      "name": "tslib",
+      "version": "2.8.1",
+      "license": "0BSD",
+      "repository": "https://github.com/Microsoft/tslib",
+      "author": "Microsoft Corp.",
+      "missing": false
+    },
+    {
+      "name": "type-fest",
+      "version": "0.13.1",
+      "license": "(MIT OR CC0-1.0)",
+      "repository": "sindresorhus/type-fest",
+      "author": "Sindre Sorhus",
+      "missing": false
+    },
+    {
+      "name": "undici-types",
+      "version": "6.21.0",
+      "license": "MIT",
+      "repository": "https://github.com/nodejs/undici",
+      "author": "",
+      "missing": false
+    },
+    {
+      "name": "universalify",
+      "version": "0.1.2",
+      "license": "MIT",
+      "repository": "https://github.com/RyanZim/universalify",
+      "author": "Ryan Zimmerman <opensrc@ryanzim.com>",
+      "missing": false
+    }
+  ],
+  "flagged": [
+    {
+      "name": "@img/sharp-libvips-darwin-arm64",
+      "version": "1.3.4",
+      "license": "LGPL-3.0-or-later",
+      "repository": "https://github.com/lovell/sharp-libvips",
+      "author": "Lovell Fuller <npm@lovell.info>",
+      "missing": false
+    }
+  ],
+  "unknown": [],
+  "absent": [
+    "@img/sharp-darwin-x64",
+    "@img/sharp-freebsd-wasm32",
+    "@img/sharp-libvips-darwin-x64",
+    "@img/sharp-libvips-linux-arm",
+    "@img/sharp-libvips-linux-arm64",
+    "@img/sharp-libvips-linux-ppc64",
+    "@img/sharp-libvips-linux-riscv64",
+    "@img/sharp-libvips-linux-s390x",
+    "@img/sharp-libvips-linux-x64",
+    "@img/sharp-libvips-linuxmusl-arm64",
+    "@img/sharp-libvips-linuxmusl-x64",
+    "@img/sharp-linux-arm",
+    "@img/sharp-linux-arm64",
+    "@img/sharp-linux-ppc64",
+    "@img/sharp-linux-riscv64",
+    "@img/sharp-linux-s390x",
+    "@img/sharp-linux-x64",
+    "@img/sharp-linuxmusl-arm64",
+    "@img/sharp-linuxmusl-x64",
+    "@img/sharp-webcontainers-wasm32",
+    "@img/sharp-win32-arm64",
+    "@img/sharp-win32-ia32",
+    "@img/sharp-win32-x64",
+    "@next/swc-darwin-x64",
+    "@next/swc-linux-arm64-gnu",
+    "@next/swc-linux-arm64-musl",
+    "@next/swc-linux-x64-gnu",
+    "@next/swc-linux-x64-musl",
+    "@next/swc-win32-arm64-msvc",
+    "@next/swc-win32-x64-msvc",
+    "@opentelemetry/api",
+    "@playwright/test",
+    "babel-plugin-react-compiler",
+    "sass"
+  ]
+}

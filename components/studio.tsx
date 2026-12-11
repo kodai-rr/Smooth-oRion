@@ -6,6 +6,7 @@ import ChatSettings from "./chat-settings";
 import Room from "./room";
 import EyeView from "./eye";
 import Broadcast from "./broadcast";
+import OssLicences from "./oss-licences";
 import { stationById } from "@/lib/broadcast";
 import { loadFriends, loadPortraits, loadPrefs, type KeptFriend } from "@/lib/chat-keep";
 import { modelLabel, PROVIDERS, type ProviderId } from "@/lib/models";
@@ -1163,6 +1164,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 </ul>
               </article>
             ) : null}
+            <OssLicences />
             <article className="card">
               <h2>Log</h2>
               <ol className="update-log" ref={updateLogRef}>

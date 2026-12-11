@@ -5,6 +5,9 @@ import { Captions, Check, ChevronLeft, CircleAlert, CircleDot, Clock, Globe, Hea
 import { BROADCASTS, isStationRef, stationById, type FeedKind } from "@/lib/broadcast";
 import { CAPTION_LANGS } from "@/lib/captions";
 import { captionMime, clipName, liveAudio, recordClip, wait } from "@/lib/live-captions";
+import { LiveTranslationController, type TranslationLine } from "@/lib/live-translation/controller";
+import { TRANSLATE_LANGS, isTranslateLang } from "@/lib/live-translation/languages";
+import { subtitleLines } from "@/lib/live-translation/text";
 import { shellPhone } from "@/lib/shell-host";
 import { GIF_BYTES, GIF_EDGE, REACTION_GIFS, TEXT_LIMIT, gifEdge, reactionGif } from "@/lib/reaction";
 
@@ -346,6 +349,9 @@ export default function Broadcast({
   const [caption, setCaption] = useState("");
   const [captionHeard, setCaptionHeard] = useState("");
   const [captionNote, setCaptionNote] = useState("");
+  const [subSize, setSubSize] = useState<"s" | "m" | "l">("m");
+  const [transcript, setTranscript] = useState<TranslationLine[]>([]);
+  const transcriptRef = useRef<HTMLOListElement>(null);
   const heard = useRef(readVolume() > 0 ? readVolume() : 0.8);
   const [full, setFull] = useState(false);
   const [pipAt, setPipAt] = useState<{ x: number; y: number } | null>(null);
@@ -649,18 +655,36 @@ export default function Broadcast({
     const saved = window.localStorage.getItem(SUB_KEY);
     const lang = window.localStorage.getItem(SUB_LANG_KEY) || "orig";
     if (saved === "on") setSubsOn(true);
-    if (lang === "orig" || CAPTION_LANGS.some(([id]) => id === lang)) setSubLang(lang);
+    if (lang === "orig" || isTranslateLang(lang) || CAPTION_LANGS.some(([id]) => id === lang)) setSubLang(lang);
+    const size = window.localStorage.getItem("smooth-orion-sub-size");
+    if (size === "s" || size === "m" || size === "l") setSubSize(size);
   }, []);
 
   useEffect(() => {
     setCaption("");
     setCaptionHeard("");
     setCaptionNote("");
+    setTranscript([]);
     audioTap.current = null;
   }, [feed.id]);
 
   useEffect(() => {
-    if (!subsOn || (feed.kind !== "tv" && feed.kind !== "radio")) return;
+    if (!subsOn || !isTranslateLang(subLang) || (feed.kind !== "tv" && feed.kind !== "radio")) return;
+    const node = feed.kind === "tv" ? video.current : audio.current;
+    if (!node) return;
+    const target = subLang;
+    const controller = new LiveTranslationController(node, () => (isTranslateLang(subLangRef.current) ? subLangRef.current : target), (status) => {
+      setCaptionNote(status.note);
+      setCaption(status.line);
+      setCaptionHeard(status.heard);
+      setTranscript(status.transcript);
+    });
+    void controller.start();
+    return () => controller.stop();
+  }, [subsOn, isTranslateLang(subLang), feed.kind, feed.id, feed.stream]);
+
+  useEffect(() => {
+    if (!subsOn || isTranslateLang(subLang) || (feed.kind !== "tv" && feed.kind !== "radio")) return;
     const node = feed.kind === "tv" ? video.current : audio.current;
     const mime = captionMime();
     if (!node || !mime) {
@@ -943,7 +967,7 @@ export default function Broadcast({
   }
 
   function chooseSubLang(lang: string) {
-    const next = lang === "orig" || CAPTION_LANGS.some(([id]) => id === lang) ? lang : "orig";
+    const next = lang === "orig" || isTranslateLang(lang) || CAPTION_LANGS.some(([id]) => id === lang) ? lang : "orig";
     subLangRef.current = next;
     setSubLang(next);
     setCaption("");
@@ -1089,12 +1113,23 @@ export default function Broadcast({
       {feed.kind === "tv" ? <video ref={video} controls={!cinematic} playsInline disablePictureInPicture={!onFloat} /> : null}
       {feed.kind === "radio" && feed.stream ? <audio ref={audio} controls src={feed.stream} preload="none" /> : null}
       {feed.kind === "camera" && feed.still ? <img src={stamp ? `${feed.still}?t=${stamp}` : feed.still} alt={feed.title} /> : null}
-      {subsOn && (feed.kind === "tv" || feed.kind === "radio") ? (
-        <p className="air-subs" role="status" aria-live="polite">
+      {subsOn && feed.kind === "tv" ? (
+        <p className="air-subs" data-size={subSize} role="status" aria-live="polite">
           {captionHeard ? <small>{captionHeard}</small> : null}
-          <span>{caption || (captionNote ? "" : phase === "live" ? "Listening…" : "Play the stream to start subtitles.")}</span>
+          <span>{caption ? subtitleLines(caption).join("\n") : (captionNote ? "" : phase === "live" ? "Listening…" : "Play the stream to start subtitles.")}</span>
           {captionNote ? <em>{captionNote}</em> : null}
         </p>
+      ) : null}
+      {subsOn && feed.kind === "radio" ? (
+        <ol className="air-transcript" ref={transcriptRef} aria-label="Live transcript" aria-live="polite">
+          {transcript.length ? transcript.map((line) => (
+            <li key={line.id}>
+              <time dateTime={new Date(line.at).toISOString()}>{new Date(line.at).toLocaleTimeString("en-SG", { timeZone: "Asia/Singapore", hour: "2-digit", minute: "2-digit", second: "2-digit" })}</time>
+              <strong>{line.text}</strong>
+              {line.source && line.source !== line.text ? <small>{line.source}</small> : null}
+            </li>
+          )) : <li>{captionNote || (phase === "live" ? "Listening…" : "Play the station to start the transcript.")}</li>}
+        </ol>
       ) : null}
     </>
   );
@@ -1147,7 +1182,17 @@ export default function Broadcast({
               {subsOn ? (
                 <select className="air-sub-lang" aria-label="Subtitle language" value={subLang} onChange={(event) => chooseSubLang(event.target.value)}>
                   <option value="orig">Original</option>
-                  {CAPTION_LANGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                  {TRANSLATE_LANGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                  {CAPTION_LANGS.filter(([id]) => !isTranslateLang(id)).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                </select>
+                <select className="air-sub-lang" aria-label="Subtitle size" value={subSize} onChange={(event) => {
+                  const next = event.target.value === "s" || event.target.value === "l" ? event.target.value : "m";
+                  setSubSize(next);
+                  window.localStorage.setItem("smooth-orion-sub-size", next);
+                }}>
+                  <option value="s">Small</option>
+                  <option value="m">Medium</option>
+                  <option value="l">Large</option>
                 </select>
               ) : null}
             </div>
@@ -1264,7 +1309,8 @@ export default function Broadcast({
                 {subsOn && (feed.kind === "tv" || feed.kind === "radio") ? (
                   <select className="air-sub-lang" aria-label="Subtitle language" value={subLang} onChange={(event) => chooseSubLang(event.target.value)}>
                     <option value="orig">Original</option>
-                    {CAPTION_LANGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                    {TRANSLATE_LANGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                    {CAPTION_LANGS.filter(([id]) => !isTranslateLang(id)).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                   </select>
                 ) : null}
                 <button type="button" className="ghost icon" aria-label={muted || volume === 0 ? "Unmute" : "Mute"} aria-pressed={muted || volume === 0} onClick={toggleMute}>

@@ -39,6 +39,9 @@ module.exports = {
   ],
   extraResources: [
     { from: "shell/www", to: "www" },
+    { from: "LICENSE", to: "LICENSE" },
+    { from: "THIRD_PARTY_NOTICES.md", to: "THIRD_PARTY_NOTICES.md" },
+    { from: "NOTICE", to: "NOTICE" },
   ],
   mac: {
     icon: "build/icon.icns",

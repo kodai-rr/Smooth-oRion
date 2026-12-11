@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { RollingPcm, hasSpeech, resample, speechRatio } from "./audio.ts";
+import { sameTarget } from "./languages.ts";
+import { OrderedTranslations, normalizeSpeech, subtitleLines } from "./text.ts";
+
+test("resampling keeps the duration", () => {
+  const input = new Float32Array(48_000);
+  for (let index = 0; index < input.length; index += 1) input[index] = Math.sin(index / 20);
+  const output = resample(input, 48_000, 16_000);
+  assert.equal(output.length, 16_000);
+});
+
+test("silence is not speech and a tone is", () => {
+  assert.equal(hasSpeech(new Float32Array(16_000)), false);
+  const tone = new Float32Array(16_000);
+  for (let index = 0; index < tone.length; index += 1) tone[index] = index % 100 < 50 ? 0.2 : -0.2;
+  assert.ok(speechRatio(tone) > 0.5);
+});
+
+test("the rolling buffer drops audio that is too old", () => {
+  const buffer = new RollingPcm(4);
+  buffer.push(new Float32Array([1, 2, 3]));
+  buffer.push(new Float32Array([4, 5]));
+  assert.deepEqual(Array.from(buffer.slice(buffer.origin, buffer.origin + buffer.length)), [4, 5]);
+});
+
+test("translations stay ordered and a segment is not repeated", () => {
+  const queue = new OrderedTranslations();
+  assert.equal(queue.remember("a"), true);
+  assert.equal(queue.remember("a"), false);
+  const order: number[] = [];
+  const first = queue.enqueue(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    order.push(1);
+  });
+  const second = queue.enqueue(async () => {
+    order.push(2);
+  });
+  return Promise.all([first, second]).then(() => {
+    assert.deepEqual(order, [1, 2]);
+  });
+});
+
+test("a finished translation is reused", () => {
+  const queue = new OrderedTranslations();
+  queue.store("en|sw|hello", "habari");
+  assert.equal(queue.cached("en|sw|hello"), "habari");
+});
+
+test("subtitles wrap and the same language is not translated again", () => {
+  const lines = subtitleLines("one two three four five six seven eight nine ten", 12);
+  assert.ok(lines.length >= 2);
+  assert.equal(sameTarget("swahili", "sw"), true);
+  assert.equal(sameTarget("english", "sw"), false);
+  assert.equal(normalizeSpeech("Hello,  world!"), "hello world");
+});

@@ -301,6 +301,22 @@ async function grok(data: SessionData, init?: RequestInit) {
   const provider = safeProvider(data.provider);
   const call = { provider, apiKey: savedKey(data, provider), model: safeModel(data.model, provider) };
   if (!call.apiKey) return json({ error: "Add an API key for this model in Account. X does not need to be connected." }, 400);
+  if (body.mode === "translate") {
+    const text = typeof body.text === "string" ? body.text.trim().slice(0, 800) : "";
+    const target = body.target === "Swahili" ? "Swahili" : "Filipino";
+    const source = typeof body.source === "string" ? body.source.slice(0, 40) : "the original language";
+    if (!text) return json({ error: "There was no speech to translate." }, 400);
+    try {
+      const translated = (await completeChat(call, [
+        { role: "system", content: `Translate the user's words from ${source} into ${target}. Keep names and punctuation. Return only the translation.` },
+        { role: "user", content: text },
+      ])).replace(/\s+/g, " ").trim().slice(0, 800);
+      if (!translated) return json({ error: "The translation was empty." }, 502);
+      return json({ text: translated });
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : "The translation did not finish." }, 502);
+    }
+  }
   if (body.mode !== "standin") return json({ error: "That model action is not available on this phone." }, 400);
   const name = typeof body.name === "string" ? body.name.trim().slice(0, 24) : "";
   const messages = Array.isArray(body.messages) ? body.messages : [];
