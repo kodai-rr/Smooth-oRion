@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { Check, ChevronLeft, CircleAlert, CircleDot, Clock, Globe, Heart, LoaderCircle, Lock, Maximize2, MessageSquare, Minimize2, PanelRightClose, PanelRightOpen, Pause, PictureInPicture2, Pin, Play, Radio, RectangleHorizontal, Share2, Star, Tv, Volume2, VolumeX, X } from "lucide-react";
+import { Captions, Check, ChevronLeft, CircleAlert, CircleDot, Clock, Globe, Heart, LoaderCircle, Lock, Maximize2, MessageSquare, Minimize2, PanelRightClose, PanelRightOpen, Pause, PictureInPicture2, Pin, Play, Radio, RectangleHorizontal, Share2, Star, Tv, Volume2, VolumeX, X } from "lucide-react";
 import { BROADCASTS, isStationRef, stationById, type FeedKind } from "@/lib/broadcast";
+import { CAPTION_LANGS } from "@/lib/captions";
+import { captionMime, clipName, liveAudio, recordClip, wait } from "@/lib/live-captions";
 import { shellPhone } from "@/lib/shell-host";
 import { GIF_BYTES, GIF_EDGE, REACTION_GIFS, TEXT_LIMIT, gifEdge, reactionGif } from "@/lib/reaction";
 
@@ -39,6 +41,8 @@ const RECENT_KEY = "smooth-orion-recent";
 const CHAT_KEY = "smooth-orion-stream-chat";
 const DEFAULT_TV_KEY = "smooth-orion-default-tv";
 const VOLUME_KEY = "smooth-orion-volume";
+const SUB_KEY = "smooth-orion-subs";
+const SUB_LANG_KEY = "smooth-orion-sub-lang";
 
 function readVolume() {
   if (typeof window === "undefined") return 1;
@@ -337,6 +341,11 @@ export default function Broadcast({
   const [before, setBefore] = useState<Saved | null>(null);
   const [volume, setVolume] = useState(readVolume);
   const [muted, setMuted] = useState(() => readVolume() === 0);
+  const [subsOn, setSubsOn] = useState(false);
+  const [subLang, setSubLang] = useState("orig");
+  const [caption, setCaption] = useState("");
+  const [captionHeard, setCaptionHeard] = useState("");
+  const [captionNote, setCaptionNote] = useState("");
   const heard = useRef(readVolume() > 0 ? readVolume() : 0.8);
   const [full, setFull] = useState(false);
   const [pipAt, setPipAt] = useState<{ x: number; y: number } | null>(null);
@@ -350,6 +359,13 @@ export default function Broadcast({
   const audio = useRef<HTMLAudioElement>(null);
   const hlsRef = useRef<{ destroy: () => void; startLoad: (startPosition?: number) => void; readonly liveSyncPosition: number | null } | null>(null);
   const wantPlay = useRef(false);
+  const subsOnRef = useRef(false);
+  const subLangRef = useRef("orig");
+  const mutedRef = useRef(muted);
+  const audioTap = useRef<{ node: HTMLMediaElement; stream: MediaStream } | null>(null);
+  subsOnRef.current = subsOn;
+  subLangRef.current = subLang;
+  mutedRef.current = muted;
   const sharedTimer = useRef(0);
   const feed = useMemo(() => {
     if (guide) return { ...guide, still: undefined as string | undefined };
@@ -629,6 +645,87 @@ export default function Broadcast({
     void node.play().catch(() => setPhase("error"));
   }, [feed]);
 
+  useEffect(() => {
+    const saved = window.localStorage.getItem(SUB_KEY);
+    const lang = window.localStorage.getItem(SUB_LANG_KEY) || "orig";
+    if (saved === "on") setSubsOn(true);
+    if (lang === "orig" || CAPTION_LANGS.some(([id]) => id === lang)) setSubLang(lang);
+  }, []);
+
+  useEffect(() => {
+    setCaption("");
+    setCaptionHeard("");
+    setCaptionNote("");
+    audioTap.current = null;
+  }, [feed.id]);
+
+  useEffect(() => {
+    if (!subsOn || (feed.kind !== "tv" && feed.kind !== "radio")) return;
+    const node = feed.kind === "tv" ? video.current : audio.current;
+    const mime = captionMime();
+    if (!node || !mime) {
+      setCaptionNote(mime ? "Subtitles cannot hear this stream." : "This device cannot caption the stream.");
+      return;
+    }
+    const ctrl = new AbortController();
+    let pending: Blob | null = null;
+    let busy = false;
+    let blanks = 0;
+    const send = async () => {
+      busy = true;
+      while (pending && !ctrl.signal.aborted) {
+        const blob = pending;
+        pending = null;
+        const lang = subLangRef.current;
+        const form = new FormData();
+        form.set("audio", blob, clipName(mime));
+        form.set("lang", lang);
+        try {
+          const response = await fetch("/api/captions", { method: "POST", body: form, signal: ctrl.signal });
+          const payload = await response.json().catch(() => ({})) as { text?: string; heard?: string; note?: string; error?: string };
+          if (ctrl.signal.aborted || lang !== subLangRef.current) continue;
+          if (!response.ok) {
+            setCaptionNote(payload.error || "Subtitles failed.");
+            continue;
+          }
+          setCaptionNote(payload.note || "");
+          if (payload.heard) setCaptionHeard(payload.heard);
+          if (payload.text) {
+            blanks = 0;
+            setCaption(payload.text);
+          } else if (++blanks >= 2) setCaption("");
+        } catch {
+          if (!ctrl.signal.aborted) setCaptionNote("Subtitles could not reach the caption service.");
+        }
+      }
+      busy = false;
+    };
+    const run = async () => {
+      while (!ctrl.signal.aborted) {
+        if (node.paused || node.readyState < 2 || mutedRef.current) {
+          if (mutedRef.current && subsOnRef.current) setCaptionNote("Unmute the stream so subtitles can hear it.");
+          await wait(500, ctrl.signal);
+          continue;
+        }
+        const held = audioTap.current;
+        const stream = held?.node === node && held.stream.getAudioTracks().some((track) => track.readyState === "live") ? held.stream : liveAudio(node);
+        if (!stream) {
+          setCaptionNote("Subtitles cannot hear this stream.");
+          await wait(1500, ctrl.signal);
+          continue;
+        }
+        audioTap.current = { node, stream };
+        setCaptionNote((note) => (note.startsWith("Unmute") ? "" : note));
+        const blob = await recordClip(stream, mime, 7000, ctrl.signal);
+        if (ctrl.signal.aborted || !blob || blob.size < 800 || blob.size > 500_000) continue;
+        pending = blob;
+        if (!busy) void send();
+      }
+    };
+    void run();
+    return () => ctrl.abort();
+  }, [subsOn, feed.kind, feed.id, feed.stream]);
+
   function openStation(nextId: string) {
     const station = BROADCASTS.find((item) => item.id === nextId);
     if (!station) return;
@@ -832,6 +929,27 @@ export default function Broadcast({
     else void openCatalog(prior);
   }
 
+  function toggleSubs() {
+    setSubsOn((open) => {
+      const next = !open;
+      window.localStorage.setItem(SUB_KEY, next ? "on" : "off");
+      if (!next) {
+        setCaption("");
+        setCaptionHeard("");
+        setCaptionNote("");
+      }
+      return next;
+    });
+  }
+
+  function chooseSubLang(lang: string) {
+    const next = lang === "orig" || CAPTION_LANGS.some(([id]) => id === lang) ? lang : "orig";
+    subLangRef.current = next;
+    setSubLang(next);
+    setCaption("");
+    window.localStorage.setItem(SUB_LANG_KEY, next);
+  }
+
   function applyLevel(level: number) {
     const next = Math.min(1, Math.max(0, level));
     if (next > 0) heard.current = next;
@@ -971,6 +1089,13 @@ export default function Broadcast({
       {feed.kind === "tv" ? <video ref={video} controls={!cinematic} playsInline disablePictureInPicture={!onFloat} /> : null}
       {feed.kind === "radio" && feed.stream ? <audio ref={audio} controls src={feed.stream} preload="none" /> : null}
       {feed.kind === "camera" && feed.still ? <img src={stamp ? `${feed.still}?t=${stamp}` : feed.still} alt={feed.title} /> : null}
+      {subsOn && (feed.kind === "tv" || feed.kind === "radio") ? (
+        <p className="air-subs" role="status" aria-live="polite">
+          {captionHeard ? <small>{captionHeard}</small> : null}
+          <span>{caption || (captionNote ? "" : phase === "live" ? "Listening…" : "Play the stream to start subtitles.")}</span>
+          {captionNote ? <em>{captionNote}</em> : null}
+        </p>
+      ) : null}
     </>
   );
 
@@ -1014,7 +1139,20 @@ export default function Broadcast({
           ))}
         </div>
         {list}
-        {player}
+        <div className="air-play">
+          {player}
+          {feed.kind === "tv" || feed.kind === "radio" ? (
+            <div className="air-sub-row">
+              <button type="button" className="ghost" aria-pressed={subsOn} onClick={toggleSubs}>Subtitles</button>
+              {subsOn ? (
+                <select className="air-sub-lang" aria-label="Subtitle language" value={subLang} onChange={(event) => chooseSubLang(event.target.value)}>
+                  <option value="orig">Original</option>
+                  {CAPTION_LANGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                </select>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
         <p className="note">{feed.credit}</p>
       </div>
     );
@@ -1117,6 +1255,17 @@ export default function Broadcast({
                   >
                     <Pin size={16} strokeWidth={1.75} />
                   </button>
+                ) : null}
+                {feed.kind === "tv" || feed.kind === "radio" ? (
+                  <button type="button" className="ghost icon" aria-pressed={subsOn} aria-label="Subtitles" title="Subtitles" onClick={toggleSubs}>
+                    <Captions size={16} strokeWidth={1.75} />
+                  </button>
+                ) : null}
+                {subsOn && (feed.kind === "tv" || feed.kind === "radio") ? (
+                  <select className="air-sub-lang" aria-label="Subtitle language" value={subLang} onChange={(event) => chooseSubLang(event.target.value)}>
+                    <option value="orig">Original</option>
+                    {CAPTION_LANGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                  </select>
                 ) : null}
                 <button type="button" className="ghost icon" aria-label={muted || volume === 0 ? "Unmute" : "Mute"} aria-pressed={muted || volume === 0} onClick={toggleMute}>
                   {muted || volume === 0 ? <VolumeX size={16} strokeWidth={1.75} /> : <Volume2 size={16} strokeWidth={1.75} />}

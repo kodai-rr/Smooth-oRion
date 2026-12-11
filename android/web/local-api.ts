@@ -1,3 +1,4 @@
+import { captionFromAudio, captionKeys } from "@/lib/captions";
 import { eyePicture } from "@/lib/eye";
 import { isCatalogId, listChannels, resolveChannel, type CatalogSource } from "@/lib/iptv";
 import { completeChat } from "@/lib/llm";
@@ -183,6 +184,7 @@ async function handleApi(url: URL, init?: RequestInit) {
   if (path === "/api/update" && method === "GET") return updateStatus();
   if (path === "/api/update" && method === "POST") return installUpdate(init);
   if (path === "/api/grok" && method === "POST") return grok(data, init);
+  if (path === "/api/captions" && method === "POST") return captions(data, init);
   if (path === "/api/x/connect" || path === "/api/spotify/connect") return signInPage();
   return json({ error: "That action is not available on this phone." }, 404);
 }
@@ -258,6 +260,21 @@ async function installUpdate(init?: RequestInit) {
     return json({ error: message }, 500);
   }
   return json({ started: true, log: "Downloading the update. The app will restart when it is ready." });
+}
+
+async function captions(data: SessionData, init?: RequestInit) {
+  const body = init?.body;
+  if (!(body instanceof FormData)) return json({ error: "That clip is the wrong size." }, 400);
+  const file = body.get("audio");
+  const lang = String(body.get("lang") || "orig");
+  if (!(file instanceof Blob) || file.size < 800 || file.size > 500_000) return json({ error: "That clip is the wrong size." }, 400);
+  try {
+    const line = await captionFromAudio(captionKeys(data, () => ""), new Uint8Array(await file.arrayBuffer()), file.type || "audio/webm", lang);
+    return json(line);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Captions failed.";
+    return json({ error: message }, message.includes("key in Account") ? 400 : 502);
+  }
 }
 
 async function grok(data: SessionData, init?: RequestInit) {

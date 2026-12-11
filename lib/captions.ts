@@ -4,12 +4,13 @@ import type { SessionData } from "./types";
 
 export const CAPTION_LANGS = [
   ["en", "English"],
+  ["fil", "Filipino"],
+  ["fr", "French"],
+  ["sw", "Swahili"],
   ["zh", "Chinese"],
   ["ms", "Malay"],
   ["ta", "Tamil"],
-  ["fil", "Filipino"],
   ["es", "Spanish"],
-  ["fr", "French"],
   ["de", "German"],
   ["pt", "Portuguese"],
   ["ja", "Japanese"],
@@ -64,13 +65,48 @@ export function captionKeys(data: SessionData, env: (name: string) => string): C
   };
 }
 
-export async function captionFromAudio(keys: CaptionKeys, bytes: Uint8Array, mime: string, lang: string) {
-  const label = captionLabel(lang);
+export type CaptionLine = { text: string; heard: string; note?: string };
+
+const HEARD_NAMES: Record<string, string> = {
+  en: "English", english: "English",
+  fil: "Filipino", tl: "Filipino", filipino: "Filipino", tagalog: "Filipino",
+  fr: "French", french: "French",
+  sw: "Swahili", swahili: "Swahili",
+  zh: "Chinese", chinese: "Chinese",
+  ms: "Malay", malay: "Malay",
+  ta: "Tamil", tamil: "Tamil",
+  es: "Spanish", spanish: "Spanish",
+  de: "German", german: "German",
+  pt: "Portuguese", portuguese: "Portuguese",
+  ja: "Japanese", japanese: "Japanese",
+  ko: "Korean", korean: "Korean",
+  ar: "Arabic", arabic: "Arabic",
+  hi: "Hindi", hindi: "Hindi",
+  id: "Indonesian", indonesian: "Indonesian",
+  vi: "Vietnamese", vietnamese: "Vietnamese",
+  th: "Thai", thai: "Thai",
+};
+
+export function heardName(code: string) {
+  const key = code.trim().toLowerCase();
+  if (!key) return "";
+  return HEARD_NAMES[key] || key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+export async function captionFromAudio(keys: CaptionKeys, bytes: Uint8Array, mime: string, lang: string): Promise<CaptionLine> {
+  const original = !lang || lang === "orig";
+  const label = original ? "" : captionLabel(lang);
   const type = mime.split(";")[0].trim() || "audio/webm";
   if (keys.groq || keys.openai) {
     const heard = await transcribe(keys, bytes, type);
-    if (!heard) return "";
-    return translate(keys, heard, label);
+    const name = heardName(heard.language);
+    if (!heard.text) return { text: "", heard: name };
+    if (original || name === label) return { text: heard.text, heard: name };
+    try {
+      return { text: await translate(keys, heard.text, name, label), heard: name };
+    } catch {
+      return { text: heard.text, heard: name, note: "Showing the original words. Translation failed." };
+    }
   }
   if (keys.gemini) return geminiCaption(keys.gemini, keys.chat?.provider === "gemini" ? keys.chat.model : "gemini-3.5-flash-lite", bytes, type, label);
   throw new Error(MISSING);
@@ -78,20 +114,34 @@ export async function captionFromAudio(keys: CaptionKeys, bytes: Uint8Array, mim
 
 async function transcribe(keys: CaptionKeys, bytes: Uint8Array, mime: string) {
   const groq = Boolean(keys.groq);
-  const boundary = `orion${Date.now().toString(36)}`;
-  const body = multipart(boundary, groq ? "whisper-large-v3-turbo" : "whisper-1", bytes, mime);
   const url = groq ? "https://api.groq.com/openai/v1/audio/transcriptions" : "https://api.openai.com/v1/audio/transcriptions";
-  const payload = await postBytes(url, body, `multipart/form-data; boundary=${boundary}`, `Bearer ${groq ? keys.groq : keys.openai}`);
-  const text = typeof payload.text === "string" ? payload.text.replace(/\s+/g, " ").trim() : "";
-  return text.slice(0, 800);
+  const model = groq ? "whisper-large-v3-turbo" : "whisper-1";
+  const ask = async (format: "verbose_json" | "json") => {
+    const boundary = `orion${Date.now().toString(36)}`;
+    const body = multipart(boundary, model, bytes, mime, format);
+    return postBytes(url, body, `multipart/form-data; boundary=${boundary}`, `Bearer ${groq ? keys.groq : keys.openai}`);
+  };
+  try {
+    const payload = await ask("verbose_json");
+    return {
+      text: spoken(typeof payload.text === "string" ? payload.text : ""),
+      language: typeof payload.language === "string" ? payload.language : "",
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (!/response_format|verbose/i.test(message)) throw error;
+    const payload = await ask("json");
+    return { text: spoken(typeof payload.text === "string" ? payload.text : ""), language: "" };
+  }
 }
 
-async function translate(keys: CaptionKeys, transcript: string, label: string) {
+async function translate(keys: CaptionKeys, transcript: string, heard: string, label: string) {
   const chat = keys.chat;
   if (!chat) throw new Error(MISSING);
+  const from = heard ? `The transcript is in ${heard}. ` : "";
   try {
     const text = await completeChat(chat, [
-      { role: "system", content: `You write on-screen captions. Translate the transcript into ${label}. Return only the spoken words in ${label}. If there is no speech, return an empty reply.` },
+      { role: "system", content: `You write on-screen captions. ${from}Translate the transcript into ${label}. Return only the spoken words in ${label}. If it is already in ${label}, return it unchanged. If there is no speech, return an empty reply.` },
       { role: "user", content: transcript },
     ]);
     return clean(text);
@@ -102,34 +152,65 @@ async function translate(keys: CaptionKeys, transcript: string, label: string) {
   }
 }
 
-async function geminiCaption(key: string, model: string, bytes: Uint8Array, mime: string, label: string) {
+async function geminiCaption(key: string, model: string, bytes: Uint8Array, mime: string, label: string): Promise<CaptionLine> {
+  const ask = label
+    ? `Listen to this audio. Detect the spoken language. Reply with JSON only: {"heard":"<language name>","text":"<spoken words translated into ${label}>"}. If there is no speech, use an empty text.`
+    : `Listen to this audio. Detect the spoken language. Reply with JSON only: {"heard":"<language name>","text":"<spoken words in that language>"}. If there is no speech, use an empty text.`;
   const payload = await postJson(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
     {
       contents: [{
         role: "user",
         parts: [
-          { text: `Write an on-screen caption. Listen to this audio and return only the spoken words in ${label}. If there is no speech, return an empty reply.` },
+          { text: ask },
           { inline_data: { mime_type: mime, data: bytesToBase64(bytes) } },
         ],
       }],
     },
   );
   const parts = payload.candidates?.[0]?.content?.parts;
-  const text = Array.isArray(parts) ? parts.map((part) => part.text || "").join(" ") : "";
-  return clean(text);
+  const raw = Array.isArray(parts) ? parts.map((part) => part.text || "").join(" ") : "";
+  return readGemini(raw);
+}
+
+function clipFile(mime: string) {
+  if (mime.includes("mp4")) return "clip.m4a";
+  if (mime.includes("ogg")) return "clip.ogg";
+  if (mime.includes("wav")) return "clip.wav";
+  return "clip.webm";
+}
+
+function spoken(text: string) {
+  const value = text.replace(/\s+/g, " ").trim();
+  if (!value || /^(\[[^\]]+\]|\([^)]+\))$/.test(value)) return "";
+  return value.slice(0, 800);
 }
 
 function clean(text: string) {
   return text.replace(/\s+/g, " ").replace(/^["']|["']$/g, "").trim().slice(0, 240);
 }
 
-function multipart(boundary: string, model: string, bytes: Uint8Array, mime: string) {
+function readGemini(raw: string): CaptionLine {
+  const trimmed = raw.trim();
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    try {
+      const parsed = JSON.parse(trimmed.slice(start, end + 1)) as { text?: string; heard?: string };
+      return { text: clean(typeof parsed.text === "string" ? parsed.text : ""), heard: heardName(typeof parsed.heard === "string" ? parsed.heard : "") };
+    } catch {
+      // The model returned a caption line instead of JSON.
+    }
+  }
+  return { text: clean(trimmed), heard: "" };
+}
+
+function multipart(boundary: string, model: string, bytes: Uint8Array, mime: string, format: "verbose_json" | "json") {
   const encoder = new TextEncoder();
   const head = encoder.encode(
     `--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n${model}\r\n` +
-    `--${boundary}\r\nContent-Disposition: form-data; name="response_format"\r\n\r\njson\r\n` +
-    `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.webm"\r\nContent-Type: ${mime}\r\n\r\n`,
+    `--${boundary}\r\nContent-Disposition: form-data; name="response_format"\r\n\r\n${format}\r\n` +
+    `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${clipFile(mime)}"\r\nContent-Type: ${mime}\r\n\r\n`,
   );
   const tail = encoder.encode(`\r\n--${boundary}--\r\n`);
   const out = new Uint8Array(head.length + bytes.length + tail.length);
@@ -158,7 +239,7 @@ async function postBytes(url: string, bytes: Uint8Array, contentType: string, au
     return unpack(packed);
   }
   const response = await fetch(url, { method: "POST", headers: { Authorization: authorization, "Content-Type": contentType }, body: bytes as BufferSource });
-  const payload = await response.json().catch(() => ({})) as { error?: { message?: string }; text?: string };
+  const payload = await response.json().catch(() => ({})) as { error?: { message?: string }; text?: string; language?: string };
   if (!response.ok) throw new Error(payload.error?.message || "The caption service rejected that clip.");
   return payload;
 }
@@ -179,7 +260,7 @@ function unpack(packed: string) {
   const status = Number(packed.slice(0, first));
   const encoded = second >= 0 ? packed.slice(second + 1) : "";
   const text = encoded ? atob(encoded) : "";
-  const payload = text ? JSON.parse(text) as { error?: { message?: string }; text?: string; candidates?: { content?: { parts?: { text?: string }[] } }[] } : {};
+  const payload = text ? JSON.parse(text) as { error?: { message?: string }; text?: string; language?: string; candidates?: { content?: { parts?: { text?: string }[] } }[] } : {};
   if (!status || status >= 400) throw new Error(payload.error?.message || text.slice(0, 180) || "The caption service rejected that clip.");
   return payload;
 }

@@ -1542,6 +1542,66 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   background: #000;
   box-shadow: var(--shadow);
 }
+.air-play { position: relative; width: 100%; }
+.air-sub-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.air-subs {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 3;
+  width: min(92%, 720px);
+  margin: 0;
+  padding: 8px 14px 10px;
+  text-align: center;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.62);
+  border-radius: 10px;
+  pointer-events: none;
+}
+.air-subs small {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #d7f6ff;
+}
+.air-subs span {
+  display: block;
+  min-width: 0;
+  font-size: clamp(0.95rem, 2.2vw, 1.28rem);
+  line-height: 1.35;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.air-subs em {
+  display: block;
+  margin-top: 4px;
+  font-style: normal;
+  font-size: 0.75rem;
+  color: #ffd0c8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.stations .air-screen[data-controls="on"] .air-subs { bottom: 58px; }
+.stations[data-float="away"] .air-subs,
+.stations[data-float="dock"] .air-subs { bottom: 8px; width: 94%; padding: 4px 8px; }
+.stations[data-float="away"] .air-subs span,
+.stations[data-float="dock"] .air-subs span { font-size: 0.78rem; }
+.air-sub-lang {
+  height: 32px;
+  max-width: 132px;
+  flex: none;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(8, 20, 32, 0.72);
+  color: var(--text);
+  color-scheme: dark;
+  font-size: 0.75rem;
+  padding: 0 8px;
+}
 .air-overlay {
   position: absolute;
   left: 0;
