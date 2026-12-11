@@ -2929,6 +2929,19 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   border-color: transparent;
   animation: auto-reply-blink 0.9s steps(2, end) infinite;
 }
+.chat-entry button.tool,
+.chat-entry button.capture {
+  background: transparent;
+  color: #7adcc8;
+  border: 1px solid #7adcc8;
+}
+.chat-entry button.capture[data-active="true"] {
+  background: #7adcc8;
+  color: #042028;
+}
+.msg-photo { width: 160px; max-height: 160px; object-fit: cover; border-radius: 8px; background: #071018; }
+.msg-audio { width: min(220px, 100%); height: 32px; }
+.msg-file { color: inherit; }
 @keyframes auto-reply-blink {
   50% { background: transparent; color: #7adcc8; }
 }

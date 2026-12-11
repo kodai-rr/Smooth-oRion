@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { Bell, BellOff, Eye, EyeOff, Image, KeyRound, Link2, LogOut, Phone, Plus, Radio, Search, Send, Smile, Sparkles, Sticker, Unlink, UserPlus, UserRound, Users, Video, X } from "lucide-react";
+import { Bell, BellOff, Camera, Eye, EyeOff, KeyRound, Link2, LogOut, Mic, Paperclip, Phone, Plus, Radio, Search, Send, Sparkles, Unlink, UserPlus, UserRound, Users, Video, X } from "lucide-react";
 import { isStationRef, stationById } from "@/lib/broadcast";
 import type { Headline } from "@/lib/news";
-import { filePlays, inspectRoomFile, type RoomFileKind } from "@/lib/room-media";
-import { GIF_BYTES, gifEdge, isReaction, REACTION_GIFS, reactionGif, reactionText } from "@/lib/reaction";
+import { attachName, encodeWav, filePlays, inspectRoomFile, type RoomFileKind } from "@/lib/room-media";
+import { GIF_BYTES, gifEdge, isReaction, reactionGif, reactionText } from "@/lib/reaction";
 import { browserAddressKey, sealAddresses } from "@/lib/pqc-address";
 import { openChannel, openFriendChannel, openFriendDirect, openNote, sealNote, type RoomChannel, type RoomNote, type SealedMessage } from "@/lib/room-seal";
 import { cleanDisplay, dropChat, friendSharedBits, keepChat, loadFriends, loadGroups, loadPortraits, loadPrefs, myFriendPublic, playChatSound, portraitPhoto, readChat, saveFriends, saveGroups, type ChatPrefs, type KeptFriend, type KeptGroup, type KeptLine } from "@/lib/chat-keep";
@@ -95,8 +95,6 @@ function showText(text: string) {
   return text.replace(/orionpqc1\.[A-Za-z0-9_-]+/g, "Sealed address");
 }
 
-const ROOM_EMOJIS = ["😭", "😍", "🤣", "👍", "🎉", "🙏", "😎", "🤝", "✨", "🥳", "🙌", "💖", "⭐", "🚀", "👋", "😅"];
-
 function newsPost(text: string) {
   try {
     const parsed = JSON.parse(text) as { id?: unknown; title?: unknown; url?: unknown; source?: unknown };
@@ -114,13 +112,15 @@ function newsPost(text: string) {
 
 function excerpt(text: string) {
   if (newsPost(text)) return "Breaking news";
-  if (reactionGif(text)) return "Sticker";
-  if (filePost(text)) return "Attachment";
+  const file = filePost(text);
+  if (file?.kind === "voice") return "Voice";
+  if (file?.kind === "photo") return "Photo";
+  if (file?.kind === "file") return "File";
   return showText(text).slice(0, 80);
 }
 
 function filePost(text: string) {
-  const match = text.match(/^file:([a-f0-9]{16}):(picture|sticker|gif|video)$/);
+  const match = text.match(/^file:([a-f0-9]{16}):(photo|voice|file)$/);
   if (!match) return null;
   return { id: match[1], kind: match[2] as RoomFileKind };
 }
@@ -310,11 +310,10 @@ export default function Room({
   const [unread, setUnread] = useState({ public: 0, private: 0 });
   const [reactOpen, setReactOpen] = useState<string | null>(null);
   const pressTimer = useRef(0);
-  const [roomTray, setRoomTray] = useState<null | "emoji" | "sticker">(null);
-  const [roomFiles, setRoomFiles] = useState<Record<string, { url: string; mime: string }>>({});
+  const [roomFiles, setRoomFiles] = useState<Record<string, { url: string; mime: string; name: string }>>({});
   const [rejectedFiles, setRejectedFiles] = useState<Record<string, true>>({});
-  const [stagedFile, setStagedFile] = useState<{ kind: RoomFileKind; bytes: Uint8Array; mime: string; preview: string } | null>(null);
-  const [stagedSticker, setStagedSticker] = useState("");
+  const [hearing, setHearing] = useState(false);
+  const [shooting, setShooting] = useState(false);
   const [fault, setFault] = useState("");
   const [roomNotify, setRoomNotify] = useState(false);
   const [standInNote, setStandInNote] = useState(true);
@@ -350,14 +349,14 @@ export default function Room({
   const standInReplyRef = useRef<(which: "public" | "private", line: Line) => void>(() => {});
   blockedRef.current = blocked;
   const publicSend = useRef<((payload: SealedMessage, peerId?: string) => Promise<void>) | null>(null);
-  const publicMediaSend = useRef<((part: { id: string; i: number; n: number; b64: string; kind: RoomFileKind; mime: string }) => Promise<void>) | null>(null);
-  const privateMediaSend = useRef<((part: { id: string; i: number; n: number; b64: string; kind: RoomFileKind; mime: string }) => Promise<void>) | null>(null);
-  const roomFileUrls = useRef<Record<string, { url: string; mime: string }>>({});
-  const mediaParts = useRef<Record<string, { bits: string[]; n: number; kind: RoomFileKind; mime: string }>>({});
+  const publicMediaSend = useRef<((part: { id: string; i: number; n: number; b64: string; kind: RoomFileKind; mime: string; name: string }) => Promise<void>) | null>(null);
+  const privateMediaSend = useRef<((part: { id: string; i: number; n: number; b64: string; kind: RoomFileKind; mime: string; name: string }) => Promise<void>) | null>(null);
+  const roomFileUrls = useRef<Record<string, { url: string; mime: string; name: string }>>({});
+  const mediaParts = useRef<Record<string, { bits: string[]; n: number; kind: RoomFileKind; mime: string; name: string }>>({});
   const seenNews = useRef(new Set<string>());
-  const filePicker = useRef<HTMLInputElement>(null);
-  const pickKindRef = useRef<RoomFileKind>("picture");
-  const takeMediaRef = useRef<(part: { id: string; i: number; n: number; b64: string; kind: RoomFileKind; mime: string }) => void>(() => {});
+  const attachPicker = useRef<HTMLInputElement>(null);
+  const voiceStop = useRef<(() => void) | null>(null);
+  const takeMediaRef = useRef<(part: { id: string; i: number; n: number; b64: string; kind: string; mime: string; name?: string }) => void>(() => {});
   const signalRef = useRef<(which: "public" | "private", name: string, text: string) => void>(() => {});
   const signalSendRef = useRef<(which: "public" | "private", text: string) => void>(() => {});
   const lastType = useRef(0);
@@ -616,7 +615,7 @@ export default function Room({
       }
       const chat = room.makeAction<SealedMessage>("chat");
       publicSend.current = (payload, peerId) => chat.send(payload, peerId ? { target: peerId } : undefined);
-      const media = room.makeAction<{ id: string; i: number; n: number; b64: string; kind: RoomFileKind; mime: string }>("media");
+      const media = room.makeAction<{ id: string; i: number; n: number; b64: string; kind: RoomFileKind; mime: string; name: string }>("media");
       publicMediaSend.current = (part) => media.send(part);
       media.onMessage = (part) => {
         if (part) takeMediaRef.current(part);
@@ -1080,7 +1079,7 @@ export default function Room({
       }
       const chat = room.makeAction<SealedMessage>("chat");
       privateSend.current = (payload, peerId) => chat.send(payload, peerId ? { target: peerId } : undefined);
-      const media = room.makeAction<{ id: string; i: number; n: number; b64: string; kind: RoomFileKind; mime: string }>("media");
+      const media = room.makeAction<{ id: string; i: number; n: number; b64: string; kind: RoomFileKind; mime: string; name: string }>("media");
       privateMediaSend.current = (part) => media.send(part);
       media.onMessage = (part) => {
         if (part) takeMediaRef.current(part);
@@ -1576,8 +1575,10 @@ export default function Room({
   takeMediaRef.current = (part) => {
     if (!part || !/^[a-f0-9]{16}$/.test(part.id) || !Number.isInteger(part.i) || !Number.isInteger(part.n)) return;
     if (part.n < 1 || part.n > 400 || part.i < 0 || part.i >= part.n || typeof part.b64 !== "string" || part.b64.length > 12000) return;
-    if (part.kind !== "picture" && part.kind !== "sticker" && part.kind !== "gif" && part.kind !== "video") return;
-    const bucket = mediaParts.current[part.id] || { bits: Array.from({ length: part.n }, () => ""), n: part.n, kind: part.kind, mime: part.mime };
+    if (part.kind !== "photo" && part.kind !== "voice" && part.kind !== "file") return;
+    const kind = part.kind as RoomFileKind;
+    const name = attachName(typeof part.name === "string" ? part.name : kind);
+    const bucket = mediaParts.current[part.id] || { bits: Array.from({ length: part.n }, () => ""), n: part.n, kind, mime: part.mime, name };
     if (bucket.n !== part.n || bucket.kind !== part.kind) return;
     bucket.bits[part.i] = part.b64;
     mediaParts.current[part.id] = bucket;
@@ -1607,13 +1608,13 @@ export default function Room({
       }
       const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
       const url = URL.createObjectURL(new Blob([body], { type: check.mime }));
-      const next = { ...roomFileUrls.current, [part.id]: { url, mime: check.mime } };
+      const next = { ...roomFileUrls.current, [part.id]: { url, mime: check.mime, name: bucket.name } };
       roomFileUrls.current = next;
       setRoomFiles(next);
     });
   };
 
-  async function sendRoomFile(which: "public" | "private", kind: RoomFileKind, bytes: Uint8Array) {
+  async function sendRoomFile(which: "public" | "private", kind: RoomFileKind, bytes: Uint8Array, label: string) {
     const check = inspectRoomFile(bytes, kind);
     if (!check.ok) {
       setFault(check.reason);
@@ -1626,9 +1627,10 @@ export default function Room({
     const send = which === "public" ? publicMediaSend.current : privateMediaSend.current;
     if (!send) return false;
     const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const name = attachName(label);
     const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     const url = URL.createObjectURL(new Blob([body], { type: check.mime }));
-    const next = { ...roomFileUrls.current, [id]: { url, mime: check.mime } };
+    const next = { ...roomFileUrls.current, [id]: { url, mime: check.mime, name } };
     roomFileUrls.current = next;
     setRoomFiles(next);
     const slice = 9000;
@@ -1637,25 +1639,132 @@ export default function Room({
       const part = bytes.subarray(index * slice, Math.min(bytes.length, (index + 1) * slice));
       let binary = "";
       for (const byte of part) binary += String.fromCharCode(byte);
-      await send({ id, i: index, n: count, b64: btoa(binary), kind, mime: check.mime });
+      await send({ id, i: index, n: count, b64: btoa(binary), kind, mime: check.mime, name });
     }
     return deliver(which, `file:${id}:${kind}`);
   }
 
-  async function stageRoomFile(kind: RoomFileKind, file: File) {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const check = inspectRoomFile(bytes, kind);
-    if (!check.ok || !(await filePlays(bytes, check.mime))) {
-      setFault("Corrupt file rejected.");
-      setStagedFile(null);
+  function shareRoom() {
+    if (tab === "public") return publicReady && !nameCheck ? "public" as const : null;
+    if (privateReady || (tab === "private" && privateOn && roomName.startsWith("friends-"))) return "private" as const;
+    return null;
+  }
+
+  async function takePhoto() {
+    if (shooting || hearing || voiceStop.current) return;
+    const which = shareRoom();
+    if (!which || !navigator.mediaDevices?.getUserMedia) {
+      setFault("The camera is not available.");
       return;
     }
-    if (stagedFile?.preview) URL.revokeObjectURL(stagedFile.preview);
-    const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-    setStagedFile({ kind, bytes, mime: check.mime, preview: URL.createObjectURL(new Blob([body], { type: check.mime })) });
-    setStagedSticker("");
-    setFault("");
+    setShooting(true);
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: "environment" } });
+      const node = document.createElement("video");
+      node.playsInline = true;
+      node.muted = true;
+      node.srcObject = stream;
+      await node.play();
+      if (!node.videoWidth) await new Promise((resolve) => { node.onloadeddata = () => resolve(null); });
+      const width = node.videoWidth || 640;
+      const height = node.videoHeight || 480;
+      const scale = Math.min(1, 960 / Math.max(width, height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("camera");
+      context.drawImage(node, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob((value) => resolve(value), "image/jpeg", 0.82));
+      if (!blob) throw new Error("camera");
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const sent = await sendRoomFile(which, "photo", bytes, "photo.jpg");
+      if (sent) setFault("");
+    } catch {
+      setFault("The camera is not available.");
+    } finally {
+      stream?.getTracks().forEach((track) => track.stop());
+      setShooting(false);
+    }
   }
+
+  async function toggleVoice() {
+    if (voiceStop.current) {
+      voiceStop.current();
+      return;
+    }
+    if (shooting) return;
+    const which = shareRoom();
+    if (!which || !navigator.mediaDevices?.getUserMedia) {
+      setFault("The microphone is not available.");
+      return;
+    }
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    } catch {
+      setFault("The microphone is not available.");
+      return;
+    }
+    const context = new AudioContext();
+    const source = context.createMediaStreamSource(stream);
+    const processor = context.createScriptProcessor(4096, 1, 1);
+    const mute = context.createGain();
+    mute.gain.value = 0;
+    const chunks: Float32Array[] = [];
+    let stopped = false;
+    processor.onaudioprocess = (event) => {
+      if (!stopped) chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+    };
+    source.connect(processor);
+    processor.connect(mute);
+    mute.connect(context.destination);
+    setHearing(true);
+    const timer = window.setTimeout(() => finish(), 20_000);
+    function finish() {
+      if (stopped) return;
+      stopped = true;
+      window.clearTimeout(timer);
+      voiceStop.current = null;
+      setHearing(false);
+      processor.onaudioprocess = null;
+      processor.disconnect();
+      source.disconnect();
+      mute.disconnect();
+      stream.getTracks().forEach((track) => track.stop());
+      const rate = context.sampleRate || 48000;
+      void context.close();
+      const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+      const samples = new Float32Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        samples.set(chunk, offset);
+        offset += chunk.length;
+      }
+      if (samples.length < rate * 0.2) {
+        setFault("Hold the microphone a little longer.");
+        return;
+      }
+      void sendRoomFile(which, "voice", encodeWav(samples, rate), "voice.wav").then((sent) => {
+        if (sent) setFault("");
+      });
+    }
+    voiceStop.current = finish;
+  }
+
+  async function attachFile(file: File) {
+    const which = shareRoom();
+    if (!which) {
+      setFault("Join the room before attaching a file.");
+      return;
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const sent = await sendRoomFile(which, "file", bytes, file.name || "file");
+    if (sent) setFault("");
+  }
+
+  useEffect(() => () => { voiceStop.current?.(); }, []);
 
   useEffect(() => {
     if (!publicReady) return;
@@ -3695,14 +3804,13 @@ export default function Room({
                           </p>
                         );
                       }
-                      const visual = reactionGif(line.text);
-                      if (visual && (visual.kind === "builtin" || visual.kind === "remote")) return <img className="msg-gif" src={visual.src} alt="Sticker" />;
                       const file = filePost(line.text);
                       if (file && rejectedFiles[file.id]) return <p>Corrupt file rejected.</p>;
                       const saved = file ? roomFiles[file.id] : null;
                       if (file && saved) {
-                        if (file.kind === "video") return <video className="msg-video" src={saved.url} controls />;
-                        return <img className="msg-gif" src={saved.url} alt={file.kind === "sticker" ? "Sticker" : file.kind === "gif" ? "GIF" : "Picture"} />;
+                        if (file.kind === "voice") return <audio className="msg-audio" src={saved.url} controls />;
+                        if (file.kind === "photo") return <img className="msg-photo" src={saved.url} alt="Photo" />;
+                        return <a className="msg-file" href={saved.url} download={saved.name}>{saved.name}</a>;
                       }
                       if (file) return <p>Opening file</p>;
                       return <p>{line.text}</p>;
@@ -3826,82 +3934,12 @@ export default function Room({
               else setFault("Type an access key to join a private group.");
               return;
             }
-            void (async () => {
-              if (stagedFile) {
-                const ok = await sendRoomFile(which, stagedFile.kind, stagedFile.bytes);
-                if (!ok) return;
-                URL.revokeObjectURL(stagedFile.preview);
-                setStagedFile(null);
-              }
-              if (stagedSticker) {
-                const sent = await deliver(which, `gif:${stagedSticker}`);
-                if (sent) setStagedSticker("");
-              }
-              if (draft.trim()) {
-                if (which === "public") await sendPublic();
-                else await sendPrivate();
-              }
-            })();
+            if (draft.trim()) {
+              if (which === "public") void sendPublic();
+              else void sendPrivate();
+            }
           }}
         >
-          <div className="chat-share" role="group" aria-label="Share in the room">
-            <button type="button" className="quiet" aria-pressed={roomTray === "emoji"} onClick={() => setRoomTray((current) => current === "emoji" ? null : "emoji")}>
-              <Smile size={16} strokeWidth={1.75} />
-              Emoji
-            </button>
-            <button type="button" className="quiet" aria-pressed={roomTray === "sticker"} onClick={() => setRoomTray((current) => current === "sticker" ? null : "sticker")}>
-              <Sticker size={16} strokeWidth={1.75} />
-              Stickers
-            </button>
-            <button type="button" className="quiet" onClick={() => { pickKindRef.current = "picture"; filePicker.current?.click(); }}>
-              <Image size={16} strokeWidth={1.75} />
-              Picture
-            </button>
-            <button type="button" className="quiet" onClick={() => { pickKindRef.current = "gif"; filePicker.current?.click(); }}>
-              <Image size={16} strokeWidth={1.75} />
-              GIF
-            </button>
-            <button type="button" className="quiet" onClick={() => { pickKindRef.current = "video"; filePicker.current?.click(); }}>
-              <Video size={16} strokeWidth={1.75} />
-              Video
-            </button>
-            <input
-              ref={filePicker}
-              type="file"
-              hidden
-              accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,.png,.jpg,.jpeg,.webp,.gif,.mp4,.webm"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (file) void stageRoomFile(pickKindRef.current, file);
-              }}
-            />
-          </div>
-          {roomTray === "emoji" ? (
-            <div className="chat-tray" role="group" aria-label="Emoji">
-              {ROOM_EMOJIS.map((mark) => (
-                <button key={mark} type="button" className="quiet" onClick={() => setDraft((current) => `${current}${current && !current.endsWith(" ") ? " " : ""}${mark}`.slice(0, 500))}>{mark}</button>
-              ))}
-            </div>
-          ) : null}
-          {roomTray === "sticker" ? (
-            <div className="chat-tray" role="group" aria-label="Stickers">
-              <button type="button" className="quiet" onClick={() => { pickKindRef.current = "sticker"; filePicker.current?.click(); }}>Your sticker</button>
-              {REACTION_GIFS.map((item) => (
-                <button key={item.id} type="button" className="quiet" aria-label={item.label} aria-pressed={stagedSticker === `/reactions/${item.id}.gif`} onClick={() => { setStagedSticker(`/reactions/${item.id}.gif`); setStagedFile(null); }}>
-                  <img src={`/reactions/${item.id}.gif`} alt="" />
-                </button>
-              ))}
-            </div>
-          ) : null}
-          {stagedFile ? (
-            <p className="chat-staged">
-              {stagedFile.kind === "video" ? <video src={stagedFile.preview} /> : <img src={stagedFile.preview} alt="" />}
-              <span>{stagedFile.kind} ready. Press send.</span>
-              <button type="button" className="quiet" onClick={() => { URL.revokeObjectURL(stagedFile.preview); setStagedFile(null); }}>Remove</button>
-            </p>
-          ) : null}
-          {stagedSticker ? <p className="chat-staged"><img src={stagedSticker} alt="" /><span>Sticker ready. Press send.</span><button type="button" className="quiet" onClick={() => setStagedSticker("")}>Remove</button></p> : null}
           <div className="chat-entry">
             <textarea
               value={draft}
@@ -3935,10 +3973,52 @@ export default function Room({
               <Sparkles size={16} strokeWidth={1.75} />
             </button>
             <button
+              type="button"
+              className="tool"
+              title="Attach a file"
+              aria-label="Attach a file"
+              disabled={!shareRoom() || hearing || shooting}
+              onClick={() => attachPicker.current?.click()}
+            >
+              <Paperclip size={16} strokeWidth={1.75} />
+            </button>
+            <input
+              ref={attachPicker}
+              type="file"
+              hidden
+              onChange={(event) => {
+                const picked = event.target.files?.[0];
+                event.target.value = "";
+                if (picked) void attachFile(picked);
+              }}
+            />
+            <button
+              type="button"
+              className="tool"
+              title="Camera"
+              aria-label="Camera"
+              disabled={!shareRoom() || hearing || shooting}
+              onClick={() => void takePhoto()}
+            >
+              <Camera size={16} strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              className="capture"
+              title={hearing ? "Stop and send" : "Microphone"}
+              aria-label={hearing ? "Stop and send the recording" : "Microphone"}
+              aria-pressed={hearing}
+              data-active={hearing}
+              disabled={!shareRoom() || shooting}
+              onClick={() => void toggleVoice()}
+            >
+              <Mic size={16} strokeWidth={1.75} />
+            </button>
+            <button
               type="submit"
               title={sendLabel}
               aria-label={sendLabel}
-              disabled={unpackKey(draft) ? false : tab === "public" ? !publicReady || Boolean(nameCheck) || (!draft.trim() && !stagedFile && !stagedSticker) : (privateReady || friendQueue) ? (!draft.trim() && !stagedFile && !stagedSticker) : !unpackKey(joinKey)}
+              disabled={unpackKey(draft) ? false : tab === "public" ? !publicReady || Boolean(nameCheck) || !draft.trim() : (privateReady || friendQueue) ? !draft.trim() : !unpackKey(joinKey)}
             >
               <Send size={16} strokeWidth={1.75} />
             </button>
