@@ -677,7 +677,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     updates: {
       kicker: "Settings",
       title: "About",
-      lede: "Software updates install inside Smooth Orion.",
+      lede: "",
     },
   };
   const heading = titles[view];
@@ -1104,7 +1104,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 <div><dt>Latest version</dt><dd>{updateInfo?.latest?.tag || (updateInfo && !updateInfo.updateAvailable ? version : "Not checked")}</dd></div>
                 <div><dt>Publisher</dt><dd>Kodai-rr, Zyntrex Studios Ltd</dd></div>
               </dl>
-              <p>Android asks you to allow the install. Smooth Orion cannot install an APK silently, and you do not have to find the file yourself.</p>
               {(callOn || liveStation) && (installPhase === "ready" || installPhase === "confirm") ? <p className="update-now" data-tone="bad">A call or a live station is open. Installing will disconnect it.</p> : null}
               {updateLogs.length ? <p className="update-now" data-tone={updateLogs[updateLogs.length - 1].tone}>{updateLogs[updateLogs.length - 1].text}</p> : null}
               {(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes ? (
@@ -1194,7 +1193,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 <input type="checkbox" checked={autoOn} onChange={(event) => setAutoUpdates(event.target.checked)} />
                 Download updates automatically
               </label>
-              <p>Windows checks the update checksum, then installs after Smooth Orion closes and opens the app again. Publisher: Kodai-rr, Zyntrex Studios Ltd.</p>
               {(callOn || liveStation) && installPhase === "ready" ? <p className="update-now" data-tone="bad">A call or a live station is open. Restarting will disconnect it.</p> : null}
               {updateLogs.length ? <p className="update-now" data-tone={updateLogs[updateLogs.length - 1].tone}>{updateLogs[updateLogs.length - 1].text}</p> : null}
               {(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes ? (
