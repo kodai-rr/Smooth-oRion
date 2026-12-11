@@ -1563,6 +1563,10 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   color: #fff;
   background: transparent;
   pointer-events: none;
+  font-family: Helvetica;
+  font-size: 28px;
+  font-weight: 700;
+  font-synthesis: none;
 }
 .air-transcript {
   max-height: 220px;
@@ -1586,7 +1590,6 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   display: inline-block;
   max-width: min(100%, 42ch);
   overflow: visible;
-  font-family: Helvetica, "Helvetica Neue", Arial, sans-serif;
   font-size: 28px;
   font-weight: 700;
   line-height: 1.25;
