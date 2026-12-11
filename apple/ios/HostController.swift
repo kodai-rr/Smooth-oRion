@@ -295,12 +295,13 @@ private func inflateRaw(_ data: Data, _ size: Int) throws -> Data {
     if opened != Z_OK { throw POSIXError(.EINVAL) }
     defer { inflateEnd(&stream) }
     var output = Data(count: max(size, 1))
+    let room = output.count
     let status: Int32 = data.withUnsafeBytes { raw in
         output.withUnsafeMutableBytes { out in
             stream.next_in = UnsafeMutablePointer(mutating: raw.bindMemory(to: UInt8.self).baseAddress)
             stream.avail_in = uInt(data.count)
             stream.next_out = out.bindMemory(to: UInt8.self).baseAddress
-            stream.avail_out = uInt(output.count)
+            stream.avail_out = uInt(room)
             return inflate(&stream, Z_FINISH)
         }
     }
