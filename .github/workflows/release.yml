@@ -26,16 +26,22 @@ jobs:
           if [ -z "$notes" ]; then
             notes="$title"
           fi
+          # Bind the release to this tag's commit. Targeting main drops the
+          # release when the tag is not on that branch.
+          target="$(git rev-parse "${GITHUB_REF_NAME}^{commit}")"
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release delete "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --yes
+            gh release edit "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$target" \
+              --title "$title" \
+              --notes "$notes"
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$target" \
+              --title "$title" \
+              --notes "$notes"
           fi
-          # The tag already exists, so the release binds to it. A raw commit
-          # that is not on a branch is refused by the releases API.
-          gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --target main \
-            --title "$title" \
-            --notes "$notes"
 
   android:
     needs: publish
@@ -88,6 +94,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version="${GITHUB_REF_NAME#v}"
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Smooth Orion ${version}" \
+              --notes "Smooth Orion ${version}"
+          fi
           gh release upload "$GITHUB_REF_NAME" "Smooth-Orion-android-${version}.apk" \
             --repo "$GITHUB_REPOSITORY" \
             --clobber
@@ -129,6 +142,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version="${GITHUB_REF_NAME#v}"
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Smooth Orion ${version}" \
+              --notes "Smooth Orion ${version}"
+          fi
           files=(
             "dist-installers/Smooth-Orion-windows-${version}.zip"
             "dist-installers/Smooth-Orion-windows-x64-${version}.exe"
