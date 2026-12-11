@@ -16,6 +16,12 @@ function ascii(bytes: Uint8Array, start: number, length: number) {
   return text;
 }
 
+export function roomBlobType(name: string, mime: string) {
+  if (/\.webm$/i.test(name)) return "video/webm";
+  if (/\.mp4$/i.test(name)) return "video/mp4";
+  return mime;
+}
+
 export function attachName(value: string) {
   const base = (value.split(/[/\\]/).pop() || "file").replace(/[^\w. -]+/g, "").trim().slice(0, 80);
   return base || "file";

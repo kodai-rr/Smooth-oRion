@@ -2938,7 +2938,17 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   background: #7adcc8;
   color: #042028;
 }
-.msg-photo { width: 160px; max-height: 160px; object-fit: cover; border-radius: 8px; background: #071018; }
+.msg-photo, .msg-clip {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(100%, 440px);
+  max-height: min(420px, 48vh);
+  object-fit: contain;
+  border-radius: 14px;
+  background: #071018;
+}
+.msg-clip { width: min(100%, 440px); background: #000; }
 .msg-audio { width: min(220px, 100%); height: 32px; }
 .msg-file { color: inherit; }
 @keyframes auto-reply-blink {
@@ -4582,3 +4592,144 @@ html[data-wide="on"] .app.shell-android .stations .air-screen video,
 html[data-wide="on"] .app.shell-android .stations .air-screen audio {
   object-fit: contain;
 }
+
+.app:not(.shell-android) .msg-photo[data-frame="wide"] { max-width: min(520px, 46vw); max-height: 320px; }
+.app:not(.shell-android) .msg-photo[data-frame="tall"] { max-width: 280px; max-height: min(520px, 62vh); }
+.app:not(.shell-android) .msg-photo[data-frame="square"] { max-width: 320px; max-height: 320px; }
+.app:not(.shell-android) .msg-clip { width: min(520px, 46vw); max-height: 360px; }
+.app.shell-android .msg-photo,
+.app.shell-android .msg-clip { max-width: min(100%, 86vw); max-height: 54dvh; }
+.app.shell-android .msg-photo[data-frame="wide"] { max-width: min(100%, 88vw); max-height: 40dvh; }
+.app.shell-android .msg-photo[data-frame="tall"] { max-width: min(72vw, 320px); max-height: 64dvh; }
+.app.shell-android .msg-clip { width: min(100%, 86vw); }
+
+.app:not(.shell-android) .msg-file {
+  display: grid;
+  gap: 4px;
+  min-width: 180px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  color: inherit;
+  text-decoration: none;
+  background: #102033;
+  border: 1px solid rgba(92, 225, 255, 0.35);
+}
+.app:not(.shell-android) .msg.self p { box-shadow: 0 0 0 1px rgba(92, 225, 255, 0.28); }
+.app.shell-android .msg.self p { background: #1aa7c4; color: #042028; border-color: transparent; }
+.app.shell-android .msg:not(.self) p { background: #1a2836; }
+
+.call-sheet { align-content: stretch; grid-template-rows: auto minmax(0, 1fr) auto; }
+.call-bar { display: grid; justify-items: center; gap: 2px; text-align: center; }
+.call-bar strong { font-size: 1.2rem; letter-spacing: -0.03em; }
+.call-bar em { color: #9eb0c0; font-style: normal; font-size: 0.85rem; }
+.call-bar time { color: #d7fff4; font-variant-numeric: tabular-nums; }
+.call-wave { display: flex; align-items: flex-end; justify-content: center; gap: 5px; height: 42px; }
+.call-wave i { display: block; width: 5px; height: 10px; border-radius: 99px; background: #7adcc8; }
+.call-wave[data-live="on"] i { animation: call-wave 0.9s ease-in-out infinite; }
+.call-wave i:nth-child(2) { animation-delay: 0.1s; }
+.call-wave i:nth-child(3) { animation-delay: 0.2s; }
+.call-wave i:nth-child(4) { animation-delay: 0.05s; }
+.call-wave i:nth-child(5) { animation-delay: 0.18s; }
+.call-wave i:nth-child(6) { animation-delay: 0.28s; }
+.call-wave i:nth-child(7) { animation-delay: 0.12s; }
+@keyframes call-wave {
+  50% { height: 36px; }
+}
+.call-actions { align-items: center; }
+.call-actions .call-round, .call-actions .call-tool {
+  display: grid;
+  place-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  width: 64px;
+  height: 64px;
+  min-height: 64px;
+  padding: 0;
+  border-radius: 50%;
+  color: #f4f7fb;
+}
+.call-actions .call-round span { font-size: 0.68rem; font-weight: 650; }
+.call-actions .call-round[data-tone="bad"] { background: #e23b3b; }
+.call-actions .call-round[data-tone="good"] { background: #1f8a4c; }
+.call-actions .call-tool { background: rgba(8, 20, 32, 0.72); border: 1px solid rgba(122, 220, 200, 0.45); color: #7adcc8; }
+.call-actions .call-tool[aria-pressed="true"] { background: #7adcc8; color: #042028; }
+.call-sheet .call-stage video.call-self { top: 12px; right: 12px; bottom: auto; width: 108px; }
+.call-sheet .call-stage video.call-self[data-off="true"] { opacity: 0.35; }
+.app:not(.shell-android) .call-sheet {
+  inset: 16px;
+  border-radius: 22px;
+  border: 1px solid rgba(92, 225, 255, 0.45);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  background: radial-gradient(520px 220px at 50% 0%, rgba(92, 225, 255, 0.16), transparent 60%), #061018;
+}
+.app:not(.shell-android) .call-sheet .call-stage { width: min(100%, 760px); }
+.app:not(.shell-android) .call-sheet .call-stage video:not(.call-self) { max-height: min(52vh, 460px); aspect-ratio: 16 / 10; }
+.app.shell-android .call-sheet {
+  border-radius: 0;
+  padding: 18px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  background: #05080d;
+}
+.app.shell-android .call-sheet .call-person .chat-avatar { width: 112px; height: 112px; }
+.app.shell-android .call-sheet .call-stage { width: 100%; height: 100%; }
+.app.shell-android .call-sheet .call-stage video:not(.call-self) { width: 100%; height: 100%; max-height: none; aspect-ratio: auto; object-fit: cover; }
+.app.shell-android .call-sheet[data-kind="video"]:not([data-phase="incoming"]) .call-stage { grid-row: 1 / -1; grid-column: 1; }
+.app.shell-android .call-sheet[data-kind="video"]:not([data-phase="incoming"]) .call-bar,
+.app.shell-android .call-sheet[data-kind="video"]:not([data-phase="incoming"]) .call-actions { grid-column: 1; z-index: 2; }
+.app.shell-android .call-sheet[data-kind="video"]:not([data-phase="incoming"]) .call-bar { grid-row: 1; }
+.app.shell-android .call-sheet[data-kind="video"]:not([data-phase="incoming"]) .call-actions { grid-row: 3; }
+.app.shell-android .call-sheet[data-phase="incoming"] { align-content: center; }
+.app.shell-android .call-actions .call-round { width: 74px; height: 74px; }
+
+.capture-sheet {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  padding: 14px;
+  background: #05080d;
+  color: #f4f7fb;
+}
+.capture-bar, .capture-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.capture-bar button, .capture-actions button {
+  min-height: 40px;
+  border: 0;
+  border-radius: 999px;
+  padding: 8px 14px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f4f7fb;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.capture-modes { display: flex; gap: 6px; }
+.capture-modes button[aria-pressed="true"] { background: #7adcc8; color: #042028; }
+.capture-actions button[data-tone="good"] { background: #1f8a4c; }
+.capture-stage { position: relative; min-height: 0; display: grid; place-items: center; }
+.capture-stage video, .capture-stage img { width: 100%; height: 100%; max-height: 100%; object-fit: contain; background: #000; border-radius: 16px; }
+.capture-stage time {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+}
+.capture-shutter {
+  width: 68px !important;
+  height: 68px;
+  margin: 0 auto;
+  border-radius: 50% !important;
+  border: 4px solid #fff !important;
+  background: transparent !important;
+  padding: 0 !important;
+}
+.capture-shutter[data-rec="true"] { background: #e23b3b !important; }
+.voice-stage { display: grid; place-items: center; min-height: 0; }
+.voice-bars { display: flex; align-items: flex-end; gap: 4px; height: 48px; }
+.voice-bars i { display: block; width: 6px; border-radius: 99px; background: #7adcc8; }
+.voice-stage audio { width: min(100%, 360px); }
+.app:not(.shell-android) .capture-sheet { inset: 16px; border-radius: 22px; border: 1px solid rgba(92, 225, 255, 0.4); }
+.app.shell-android .capture-sheet { border-radius: 0; }

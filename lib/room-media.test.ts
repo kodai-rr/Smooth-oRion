@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachName, encodeWav, inspectRoomFile } from "./room-media.ts";
+import { attachName, encodeWav, inspectRoomFile, roomBlobType } from "./room-media.ts";
 
 test("a camera photo is a jpeg and the old share kinds are rejected", () => {
   const photo = new Uint8Array(32);
@@ -28,5 +28,8 @@ test("an attached file keeps a plain name and a size limit", () => {
   const bytes = new Uint8Array([1, 2, 3, 4]);
   assert.deepEqual(inspectRoomFile(bytes, "file"), { ok: true, mime: "application/octet-stream" });
   assert.equal(attachName("../notes/report (final).pdf"), "report final.pdf");
+  assert.equal(roomBlobType("clip.webm", "application/octet-stream"), "video/webm");
+  assert.equal(roomBlobType("clip.mp4", "application/octet-stream"), "video/mp4");
+  assert.equal(roomBlobType("photo.jpg", "image/jpeg"), "image/jpeg");
   assert.equal(inspectRoomFile(new Uint8Array(2_000_001), "file").ok, false);
 });

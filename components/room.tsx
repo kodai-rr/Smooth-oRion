@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { Bell, BellOff, Camera, Eye, EyeOff, KeyRound, Link2, LogOut, Mic, Paperclip, Phone, Plus, Radio, Search, Send, Sparkles, Unlink, UserPlus, UserRound, Users, Video, X } from "lucide-react";
+import { Bell, BellOff, Camera, Check, Eye, EyeOff, KeyRound, Link2, LogOut, Mic, MicOff, Paperclip, Phone, PhoneOff, Plus, Radio, RotateCcw, Search, Send, Sparkles, Square, Unlink, UserPlus, UserRound, Users, Video, VideoOff, X } from "lucide-react";
 import { isStationRef, stationById } from "@/lib/broadcast";
 import type { Headline } from "@/lib/news";
-import { attachName, encodeWav, filePlays, inspectRoomFile, type RoomFileKind } from "@/lib/room-media";
+import { attachName, encodeWav, filePlays, inspectRoomFile, roomBlobType, type RoomFileKind } from "@/lib/room-media";
 import { GIF_BYTES, gifEdge, isReaction, reactionGif, reactionText } from "@/lib/reaction";
 import { browserAddressKey, sealAddresses } from "@/lib/pqc-address";
 import { openChannel, openFriendChannel, openFriendDirect, openNote, sealNote, type RoomChannel, type RoomNote, type SealedMessage } from "@/lib/room-seal";
@@ -32,6 +32,14 @@ const REACTS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 function clockLabel(at: number) {
   return new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
+
+function callClock(seconds: number) {
+  const whole = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+type HeldShot = { url: string; bytes: Uint8Array; kind: RoomFileKind; name: string };
+type Lens = { stream: MediaStream; facing: "user" | "environment"; mode: "photo" | "clip" };
 
 function initials(name: string) {
   return (name || "?").slice(0, 2).toUpperCase();
@@ -307,6 +315,9 @@ export default function Room({
   }, [callPhase]);
   const [callName, setCallName] = useState("");
   const [callKind, setCallKind] = useState<"audio" | "video" | null>(null);
+  const [callMuted, setCallMuted] = useState(false);
+  const [callBlind, setCallBlind] = useState(false);
+  const [callSecs, setCallSecs] = useState(0);
   const [unread, setUnread] = useState({ public: 0, private: 0 });
   const [reactOpen, setReactOpen] = useState<string | null>(null);
   const pressTimer = useRef(0);
@@ -314,6 +325,14 @@ export default function Room({
   const [rejectedFiles, setRejectedFiles] = useState<Record<string, true>>({});
   const [hearing, setHearing] = useState(false);
   const [shooting, setShooting] = useState(false);
+  const [lens, setLens] = useState<Lens | null>(null);
+  const [shot, setShot] = useState<HeldShot | null>(null);
+  const [clipOn, setClipOn] = useState(false);
+  const [clipSecs, setClipSecs] = useState(0);
+  const [voiceLab, setVoiceLab] = useState(false);
+  const [voiceSecs, setVoiceSecs] = useState(0);
+  const [voiceBars, setVoiceBars] = useState<number[]>(() => Array(16).fill(4));
+  const [voiceTake, setVoiceTake] = useState<HeldShot | null>(null);
   const [fault, setFault] = useState("");
   const [roomNotify, setRoomNotify] = useState(false);
   const [standInNote, setStandInNote] = useState(true);
@@ -356,6 +375,12 @@ export default function Room({
   const seenNews = useRef(new Set<string>());
   const attachPicker = useRef<HTMLInputElement>(null);
   const voiceStop = useRef<(() => void) | null>(null);
+  const voiceReview = useRef<(() => void) | null>(null);
+  const lensRef = useRef<Lens | null>(null);
+  const lensVideo = useRef<HTMLVideoElement>(null);
+  const shotRef = useRef<HeldShot | null>(null);
+  const clipStop = useRef<(() => void) | null>(null);
+  const voiceTakeRef = useRef<HeldShot | null>(null);
   const takeMediaRef = useRef<(part: { id: string; i: number; n: number; b64: string; kind: string; mime: string; name?: string }) => void>(() => {});
   const signalRef = useRef<(which: "public" | "private", name: string, text: string) => void>(() => {});
   const signalSendRef = useRef<(which: "public" | "private", text: string) => void>(() => {});
@@ -1607,7 +1632,7 @@ export default function Room({
         return;
       }
       const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-      const url = URL.createObjectURL(new Blob([body], { type: check.mime }));
+      const url = URL.createObjectURL(new Blob([body], { type: roomBlobType(bucket.name, check.mime) }));
       const next = { ...roomFileUrls.current, [part.id]: { url, mime: check.mime, name: bucket.name } };
       roomFileUrls.current = next;
       setRoomFiles(next);
@@ -1629,7 +1654,7 @@ export default function Room({
     const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, "0")).join("");
     const name = attachName(label);
     const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-    const url = URL.createObjectURL(new Blob([body], { type: check.mime }));
+    const url = URL.createObjectURL(new Blob([body], { type: roomBlobType(name, check.mime) }));
     const next = { ...roomFileUrls.current, [id]: { url, mime: check.mime, name } };
     roomFileUrls.current = next;
     setRoomFiles(next);
@@ -1650,51 +1675,197 @@ export default function Room({
     return null;
   }
 
-  async function takePhoto() {
-    if (shooting || hearing || voiceStop.current) return;
+  function dropHeld(held: HeldShot | null) {
+    if (held) URL.revokeObjectURL(held.url);
+  }
+
+  function closeLens() {
+    clipStop.current?.();
+    clipStop.current = null;
+    lensRef.current?.stream.getTracks().forEach((track) => track.stop());
+    lensRef.current = null;
+    dropHeld(shotRef.current);
+    shotRef.current = null;
+    setLens(null);
+    setShot(null);
+    setClipOn(false);
+    setClipSecs(0);
+    setShooting(false);
+  }
+
+  async function openCamera() {
+    if (lensRef.current || voiceLab || voiceStop.current || callPhase) return;
     const which = shareRoom();
     if (!which || !navigator.mediaDevices?.getUserMedia) {
       setFault("The camera is not available.");
       return;
     }
-    setShooting(true);
-    let stream: MediaStream | null = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: "environment" } });
-      const node = document.createElement("video");
-      node.playsInline = true;
-      node.muted = true;
-      node.srcObject = stream;
-      await node.play();
-      if (!node.videoWidth) await new Promise((resolve) => { node.onloadeddata = () => resolve(null); });
-      const width = node.videoWidth || 640;
-      const height = node.videoHeight || 480;
-      const scale = Math.min(1, 960 / Math.max(width, height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(width * scale));
-      canvas.height = Math.max(1, Math.round(height * scale));
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("camera");
-      context.drawImage(node, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob((value) => resolve(value), "image/jpeg", 0.82));
-      if (!blob) throw new Error("camera");
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      const sent = await sendRoomFile(which, "photo", bytes, "photo.jpg");
-      if (sent) setFault("");
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: "environment" } });
+      const next: Lens = { stream, facing: "environment", mode: "photo" };
+      lensRef.current = next;
+      setLens(next);
+      setShot(null);
+      setShooting(true);
+      setFault("");
     } catch {
       setFault("The camera is not available.");
-    } finally {
-      stream?.getTracks().forEach((track) => track.stop());
-      setShooting(false);
     }
   }
 
-  async function toggleVoice() {
-    if (voiceStop.current) {
-      voiceStop.current();
+  async function flipLens() {
+    const current = lensRef.current;
+    if (!current || clipOn) return;
+    const facing = current.facing === "environment" ? "user" : "environment";
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: current.mode === "clip",
+        video: { facingMode: facing },
+      });
+      current.stream.getTracks().forEach((track) => track.stop());
+      const next: Lens = { stream, facing, mode: current.mode };
+      lensRef.current = next;
+      setLens(next);
+    } catch {
+      setFault("The camera is not available.");
+    }
+  }
+
+  async function chooseLensMode(mode: "photo" | "clip") {
+    const current = lensRef.current;
+    if (!current || clipOn || current.mode === mode) return;
+    if (mode === "photo") {
+      current.stream.getAudioTracks().forEach((track) => {
+        current.stream.removeTrack(track);
+        track.stop();
+      });
+      const next = { ...current, mode };
+      lensRef.current = next;
+      setLens(next);
       return;
     }
-    if (shooting) return;
+    try {
+      const audio = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      audio.getAudioTracks().forEach((track) => current.stream.addTrack(track));
+      const next = { ...current, mode: "clip" as const };
+      lensRef.current = next;
+      setLens(next);
+    } catch {
+      setFault("The microphone is not available for video.");
+    }
+  }
+
+  async function snapPhoto() {
+    const node = lensVideo.current;
+    const which = shareRoom();
+    if (!node || !which) return;
+    const width = node.videoWidth || 640;
+    const height = node.videoHeight || 480;
+    const scale = Math.min(1, 960 / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) {
+      setFault("The camera is not available.");
+      return;
+    }
+    context.drawImage(node, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob((value) => resolve(value), "image/jpeg", 0.82));
+    if (!blob) {
+      setFault("The camera is not available.");
+      return;
+    }
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    dropHeld(shotRef.current);
+    const held = { url: URL.createObjectURL(blob), bytes, kind: "photo" as const, name: "photo.jpg" };
+    shotRef.current = held;
+    setShot(held);
+  }
+
+  function recordClip() {
+    const current = lensRef.current;
+    if (!current || clipOn || current.mode !== "clip") return;
+    const choices = ["video/webm;codecs=vp8,opus", "video/webm", "video/mp4"];
+    const mime = typeof MediaRecorder !== "undefined" ? choices.find((item) => MediaRecorder.isTypeSupported(item)) || "" : "";
+    if (!mime) {
+      setFault("Video recording is not available on this device.");
+      return;
+    }
+    let rec: MediaRecorder;
+    try {
+      rec = new MediaRecorder(current.stream, { mimeType: mime, videoBitsPerSecond: 250_000, audioBitsPerSecond: 32_000 });
+    } catch {
+      setFault("Video recording is not available on this device.");
+      return;
+    }
+    const parts: Blob[] = [];
+    rec.ondataavailable = (event) => {
+      if (event.data.size) parts.push(event.data);
+    };
+    rec.onstop = () => {
+      if (!lensRef.current) return;
+      const type = mime.split(";")[0];
+      const blob = new Blob(parts, { type });
+      const ext = type.includes("mp4") ? "mp4" : "webm";
+      void blob.arrayBuffer().then((buffer) => {
+        const bytes = new Uint8Array(buffer);
+        if (bytes.length < 800) {
+          setFault("Hold the record button a little longer.");
+          return;
+        }
+        if (bytes.length > 2_000_000) {
+          setFault("That video is too large for the room.");
+          return;
+        }
+        dropHeld(shotRef.current);
+        const held = { url: URL.createObjectURL(blob), bytes, kind: "file" as const, name: `clip.${ext}` };
+        shotRef.current = held;
+        setShot(held);
+      });
+    };
+    rec.start(200);
+    setClipOn(true);
+    setClipSecs(0);
+    const started = Date.now();
+    const tick = window.setInterval(() => setClipSecs(Math.floor((Date.now() - started) / 1000)), 200);
+    const cap = window.setTimeout(() => clipStop.current?.(), 12_000);
+    clipStop.current = () => {
+      window.clearInterval(tick);
+      window.clearTimeout(cap);
+      clipStop.current = null;
+      setClipOn(false);
+      if (rec.state !== "inactive") rec.stop();
+    };
+  }
+
+  async function sendShot() {
+    const held = shotRef.current;
+    const which = shareRoom();
+    if (!held || !which) return;
+    const sent = await sendRoomFile(which, held.kind, held.bytes, held.name);
+    if (sent) {
+      setFault("");
+      closeLens();
+    }
+  }
+
+  function closeVoice() {
+    voiceReview.current = null;
+    const stop = voiceStop.current;
+    voiceStop.current = null;
+    stop?.();
+    dropHeld(voiceTakeRef.current);
+    voiceTakeRef.current = null;
+    setVoiceTake(null);
+    setVoiceLab(false);
+    setHearing(false);
+    setVoiceSecs(0);
+    setVoiceBars(Array(16).fill(4));
+  }
+
+  async function openVoice() {
+    if (voiceLab || lensRef.current || callPhase) return;
     const which = shareRoom();
     if (!which || !navigator.mediaDevices?.getUserMedia) {
       setFault("The microphone is not available.");
@@ -1712,29 +1883,55 @@ export default function Room({
     const processor = context.createScriptProcessor(4096, 1, 1);
     const mute = context.createGain();
     mute.gain.value = 0;
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 64;
+    const wave = new Uint8Array(analyser.frequencyBinCount);
     const chunks: Float32Array[] = [];
     let stopped = false;
+    let frame = 0;
     processor.onaudioprocess = (event) => {
       if (!stopped) chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
     };
     source.connect(processor);
+    source.connect(analyser);
     processor.connect(mute);
     mute.connect(context.destination);
+    setVoiceLab(true);
     setHearing(true);
-    const timer = window.setTimeout(() => finish(), 20_000);
-    function finish() {
+    setVoiceTake(null);
+    setVoiceSecs(0);
+    setFault("");
+    const started = Date.now();
+    const paint = () => {
+      if (stopped) return;
+      analyser.getByteFrequencyData(wave);
+      const next = Array.from({ length: 16 }, (_, index) => 4 + Math.round((wave[index] || 0) / 255 * 28));
+      setVoiceBars(next);
+      setVoiceSecs(Math.min(20, (Date.now() - started) / 1000));
+      frame = window.requestAnimationFrame(paint);
+    };
+    frame = window.requestAnimationFrame(paint);
+    const timer = window.setTimeout(() => finish(false), 20_000);
+    function finish(discard: boolean) {
       if (stopped) return;
       stopped = true;
       window.clearTimeout(timer);
+      window.cancelAnimationFrame(frame);
       voiceStop.current = null;
+      voiceReview.current = null;
       setHearing(false);
       processor.onaudioprocess = null;
       processor.disconnect();
       source.disconnect();
+      analyser.disconnect();
       mute.disconnect();
       stream.getTracks().forEach((track) => track.stop());
       const rate = context.sampleRate || 48000;
       void context.close();
+      if (discard) {
+        setVoiceBars(Array(16).fill(4));
+        return;
+      }
       const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
       const samples = new Float32Array(total);
       let offset = 0;
@@ -1744,13 +1941,36 @@ export default function Room({
       }
       if (samples.length < rate * 0.2) {
         setFault("Hold the microphone a little longer.");
+        setVoiceLab(false);
         return;
       }
-      void sendRoomFile(which, "voice", encodeWav(samples, rate), "voice.wav").then((sent) => {
-        if (sent) setFault("");
-      });
+      const bytes = encodeWav(samples, rate);
+      const blob = new Blob([bytes], { type: "audio/wav" });
+      dropHeld(voiceTakeRef.current);
+      const held = { url: URL.createObjectURL(blob), bytes, kind: "voice" as const, name: "voice.wav" };
+      voiceTakeRef.current = held;
+      setVoiceTake(held);
+      setVoiceBars(Array(16).fill(4));
     }
-    voiceStop.current = finish;
+    voiceStop.current = () => finish(true);
+    voiceReview.current = () => finish(false);
+  }
+
+  function keepVoice() {
+    const review = voiceReview.current;
+    voiceReview.current = null;
+    review?.();
+  }
+
+  async function sendVoice() {
+    const held = voiceTakeRef.current;
+    const which = shareRoom();
+    if (!held || !which) return;
+    const sent = await sendRoomFile(which, "voice", held.bytes, held.name);
+    if (sent) {
+      setFault("");
+      closeVoice();
+    }
   }
 
   async function attachFile(file: File) {
@@ -1764,7 +1984,34 @@ export default function Room({
     if (sent) setFault("");
   }
 
-  useEffect(() => () => { voiceStop.current?.(); }, []);
+  useEffect(() => () => {
+    voiceStop.current?.();
+    clipStop.current?.();
+    lensRef.current?.stream.getTracks().forEach((track) => track.stop());
+    if (shotRef.current) URL.revokeObjectURL(shotRef.current.url);
+    if (voiceTakeRef.current) URL.revokeObjectURL(voiceTakeRef.current.url);
+  }, []);
+
+  useEffect(() => {
+    const node = lensVideo.current;
+    const stream = lens?.stream;
+    if (!node || !stream || shot) return;
+    node.srcObject = stream;
+    void node.play().catch(() => {});
+    return () => {
+      node.srcObject = null;
+    };
+  }, [lens, shot]);
+
+  useEffect(() => {
+    if (callPhase === "incoming" || (!remoteCall && callPhase !== "live")) {
+      setCallSecs(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => setCallSecs(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [callPhase, remoteCall]);
 
   useEffect(() => {
     if (!publicReady) return;
@@ -2776,12 +3023,30 @@ export default function Room({
       localCallRef.current?.getTracks().forEach((track) => track.stop());
       localCallRef.current = stream;
       setCallKind(kind);
+      setCallMuted(false);
+      setCallBlind(false);
       setLocalCall(stream);
       room.addStream(stream, { target: peerId });
     } catch {
       setCallPhase(null);
       setFault(kind === "video" ? "The camera or microphone is not available." : "The microphone is not available.");
     }
+  }
+
+  function toggleCallMic() {
+    const next = !callMuted;
+    localCallRef.current?.getAudioTracks().forEach((track) => {
+      track.enabled = !next;
+    });
+    setCallMuted(next);
+  }
+
+  function toggleCallCam() {
+    const next = !callBlind;
+    localCallRef.current?.getVideoTracks().forEach((track) => {
+      track.enabled = !next;
+    });
+    setCallBlind(next);
   }
 
   function hangUp() {
@@ -2792,6 +3057,9 @@ export default function Room({
     localCallRef.current = null;
     setLocalCall(null);
     setRemoteCall(null);
+    setCallMuted(false);
+    setCallBlind(false);
+    setCallSecs(0);
     setCallKind(null);
     setCallAsk(null);
     setCallPhase(null);
@@ -3712,24 +3980,37 @@ export default function Room({
         {recoveryMode && keyNote ? <p className="chat-fault">Access key copied</p> : null}
         <div className="chat-stream">
           {tab === "private" && (callPhase || localCall || remoteCall) ? (
-            <section className="call-sheet" role="dialog" aria-label={callPhase === "incoming" ? "Incoming call" : callPhase === "outgoing" ? "Outgoing call" : "Call"}>
-              <div className="call-person">
-                <Portrait name={callPhase === "incoming" ? (callAsk?.name || callName) : (callName || "Call")} photo={photoOf(callPhase === "incoming" ? (callAsk?.name || callName) : callName)} />
-                <strong>{callPhase === "incoming" ? (callAsk?.name || callName) : (callName || "Call")}</strong>
-                <em>{callPhase === "incoming" ? `Incoming ${callAsk?.kind === "audio" ? "audio" : "video"} call` : callPhase === "outgoing" && !remoteCall ? `Calling · ${callKind === "audio" ? "audio" : "video"}` : callKind === "audio" ? "Audio call" : "Video call"}</em>
-              </div>
-              {callPhase !== "incoming" && (localCall || remoteCall) ? (
-                <div className="call-stage" data-kind={callKind || "video"}>
-                  {callKind === "audio" ? <p className="call-audio">{remoteCall ? "Connected" : "Ringing"}</p> : <video ref={remoteVideo} autoPlay playsInline />}
-                  {callKind === "video" ? <video ref={localVideo} className="call-self" autoPlay playsInline muted /> : null}
-                  <audio ref={remoteAudio} autoPlay />
+            <section className="call-sheet" data-phase={callPhase || "live"} data-kind={callPhase === "incoming" ? (callAsk?.kind || "video") : (callKind || "video")} role="dialog" aria-label={callPhase === "incoming" ? "Incoming call" : callPhase === "outgoing" && !remoteCall ? "Outgoing call" : "Call"}>
+              <header className="call-bar">
+                <strong>{callPhase === "incoming" ? (callAsk?.name || callName || "Call") : (callName || "Call")}</strong>
+                <em>{callPhase === "incoming" ? `Incoming ${callAsk?.kind === "audio" ? "audio" : "video"} call` : callPhase === "outgoing" && !remoteCall ? `Calling · ${callKind === "audio" ? "audio" : "video"}` : remoteCall || callPhase === "live" ? "Connected" : callKind === "audio" ? "Audio call" : "Video call"}</em>
+                {callPhase !== "incoming" && (remoteCall || callPhase === "live") ? <time>{callClock(callSecs)}</time> : null}
+              </header>
+              {callPhase === "incoming" || callKind === "audio" || (!callKind && callPhase === "outgoing") ? (
+                <div className="call-person">
+                  <Portrait name={callPhase === "incoming" ? (callAsk?.name || callName) : (callName || "Call")} photo={photoOf(callPhase === "incoming" ? (callAsk?.name || callName) : callName)} />
+                  {callKind === "audio" ? (
+                    <div className="call-wave" data-live={remoteCall ? "on" : "off"} aria-hidden="true">
+                      {Array.from({ length: 7 }, (_, index) => <i key={index} />)}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
+              {callPhase !== "incoming" && callKind === "video" ? (
+                <div className="call-stage" data-kind="video">
+                  <video ref={remoteVideo} autoPlay playsInline />
+                  <video ref={localVideo} className="call-self" data-off={callBlind} autoPlay playsInline muted />
+                </div>
+              ) : null}
+              <audio ref={remoteAudio} autoPlay />
               <div className="call-actions">
                 {callPhase === "incoming" && callAsk ? (
                   <>
-                    <button type="button" data-tone="bad" onClick={() => { setCallAsk(null); setCallPhase(null); void sendCallSignal("call:end"); }}>Decline</button>
-                    <button type="button" data-tone="good" onClick={() => {
+                    <button type="button" className="call-round" data-tone="bad" aria-label="Decline" onClick={() => { setCallAsk(null); setCallPhase(null); void sendCallSignal("call:end"); }}>
+                      <PhoneOff size={22} strokeWidth={1.75} />
+                      <span>Decline</span>
+                    </button>
+                    <button type="button" className="call-round" data-tone="good" aria-label="Accept" onClick={() => {
                       const asking = callAsk;
                       const via = asking.via || "room";
                       const peerId = asking.peerId || connectedCall()?.id || "";
@@ -3746,10 +4027,88 @@ export default function Room({
                       if (pendingRemote.current) setRemoteCall(pendingRemote.current);
                       void sendCallSignal("call:accept");
                       void beginCall(peerId, asking.kind);
-                    }}>Accept</button>
+                    }}>
+                      {callAsk.kind === "audio" ? <Phone size={22} strokeWidth={1.75} /> : <Video size={22} strokeWidth={1.75} />}
+                      <span>Accept</span>
+                    </button>
                   </>
                 ) : (
-                  <button type="button" data-tone="bad" onClick={hangUp}>{callPhase === "outgoing" && !remoteCall ? "Cancel" : "End"}</button>
+                  <>
+                    {localCall ? (
+                      <button type="button" className="call-tool" aria-pressed={callMuted} aria-label={callMuted ? "Unmute" : "Mute"} onClick={toggleCallMic}>
+                        {callMuted ? <MicOff size={20} strokeWidth={1.75} /> : <Mic size={20} strokeWidth={1.75} />}
+                      </button>
+                    ) : null}
+                    {localCall && callKind === "video" ? (
+                      <button type="button" className="call-tool" aria-pressed={callBlind} aria-label={callBlind ? "Turn camera on" : "Turn camera off"} onClick={toggleCallCam}>
+                        {callBlind ? <VideoOff size={20} strokeWidth={1.75} /> : <Video size={20} strokeWidth={1.75} />}
+                      </button>
+                    ) : null}
+                    <button type="button" className="call-round" data-tone="bad" aria-label={callPhase === "outgoing" && !remoteCall ? "Cancel" : "End"} onClick={hangUp}>
+                      <PhoneOff size={22} strokeWidth={1.75} />
+                      <span>{callPhase === "outgoing" && !remoteCall ? "Cancel" : "End"}</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </section>
+          ) : null}
+          {lens ? (
+            <section className="capture-sheet" data-mode={lens.mode} role="dialog" aria-label={lens.mode === "clip" ? "Video" : "Camera"}>
+              <header className="capture-bar">
+                <button type="button" aria-label="Close camera" onClick={closeLens}><X size={18} strokeWidth={1.75} /></button>
+                <div className="capture-modes" role="group" aria-label="Camera mode">
+                  <button type="button" aria-pressed={lens.mode === "photo"} disabled={clipOn} onClick={() => void chooseLensMode("photo")}>Photo</button>
+                  <button type="button" aria-pressed={lens.mode === "clip"} disabled={clipOn} onClick={() => void chooseLensMode("clip")}>Video</button>
+                </div>
+                <button type="button" aria-label="Flip camera" disabled={clipOn || Boolean(shot)} onClick={() => void flipLens()}><RotateCcw size={18} strokeWidth={1.75} /></button>
+              </header>
+              <div className="capture-stage">
+                {shot?.kind === "photo" ? <img src={shot.url} alt="Photo preview" /> : null}
+                {shot && shot.kind !== "photo" ? <video src={shot.url} controls playsInline /> : null}
+                {shot ? null : <video ref={lensVideo} autoPlay playsInline muted />}
+                {clipOn ? <time>{callClock(clipSecs)}</time> : null}
+              </div>
+              <div className="capture-actions">
+                {shot ? (
+                  <>
+                    <button type="button" onClick={() => { dropHeld(shotRef.current); shotRef.current = null; setShot(null); }}>Retake</button>
+                    <button type="button" data-tone="good" onClick={() => void sendShot()}><Check size={18} strokeWidth={1.75} /> Send</button>
+                  </>
+                ) : lens.mode === "photo" ? (
+                  <button type="button" className="capture-shutter" aria-label="Take photo" onClick={() => void snapPhoto()} />
+                ) : (
+                  <button type="button" className="capture-shutter" data-rec={clipOn} aria-label={clipOn ? "Stop video" : "Record video"} onClick={() => (clipOn ? clipStop.current?.() : recordClip())}>
+                    {clipOn ? <Square size={16} strokeWidth={2.5} /> : null}
+                  </button>
+                )}
+              </div>
+            </section>
+          ) : null}
+          {voiceLab ? (
+            <section className="capture-sheet" data-mode="voice" role="dialog" aria-label="Voice recording">
+              <header className="capture-bar">
+                <button type="button" aria-label="Discard recording" onClick={closeVoice}><X size={18} strokeWidth={1.75} /></button>
+                <strong>{voiceTake ? "Review" : "Recording"}</strong>
+                <time>{callClock(voiceSecs)}</time>
+              </header>
+              <div className="voice-stage">
+                {voiceTake ? <audio src={voiceTake.url} controls /> : (
+                  <div className="voice-bars" aria-hidden="true">
+                    {voiceBars.map((height, index) => <i key={index} style={{ height }} />)}
+                  </div>
+                )}
+              </div>
+              <div className="capture-actions">
+                {voiceTake ? (
+                  <>
+                    <button type="button" onClick={closeVoice}>Discard</button>
+                    <button type="button" data-tone="good" onClick={() => void sendVoice()}><Check size={18} strokeWidth={1.75} /> Send</button>
+                  </>
+                ) : (
+                  <button type="button" className="capture-shutter" data-rec="true" aria-label="Stop and review" onClick={keepVoice}>
+                    <Square size={16} strokeWidth={2.5} />
+                  </button>
                 )}
               </div>
             </section>
@@ -3809,7 +4168,11 @@ export default function Room({
                       const saved = file ? roomFiles[file.id] : null;
                       if (file && saved) {
                         if (file.kind === "voice") return <audio className="msg-audio" src={saved.url} controls />;
-                        if (file.kind === "photo") return <img className="msg-photo" src={saved.url} alt="Photo" />;
+                        if (file.kind === "photo") return <img className="msg-photo" src={saved.url} alt="Photo" onLoad={(event) => {
+                          const img = event.currentTarget;
+                          img.dataset.frame = img.naturalHeight > img.naturalWidth * 1.15 ? "tall" : img.naturalWidth > img.naturalHeight * 1.15 ? "wide" : "square";
+                        }} />;
+                        if (/\.(webm|mp4)$/i.test(saved.name)) return <video className="msg-clip" src={saved.url} controls playsInline />;
                         return <a className="msg-file" href={saved.url} download={saved.name}>{saved.name}</a>;
                       }
                       if (file) return <p>Opening file</p>;
@@ -3977,7 +4340,7 @@ export default function Room({
               className="tool"
               title="Attach a file"
               aria-label="Attach a file"
-              disabled={!shareRoom() || hearing || shooting}
+              disabled={!shareRoom() || hearing || shooting || Boolean(callPhase)}
               onClick={() => attachPicker.current?.click()}
             >
               <Paperclip size={16} strokeWidth={1.75} />
@@ -3997,20 +4360,20 @@ export default function Room({
               className="tool"
               title="Camera"
               aria-label="Camera"
-              disabled={!shareRoom() || hearing || shooting}
-              onClick={() => void takePhoto()}
+              disabled={!shareRoom() || hearing || shooting || Boolean(callPhase)}
+              onClick={() => void openCamera()}
             >
               <Camera size={16} strokeWidth={1.75} />
             </button>
             <button
               type="button"
               className="capture"
-              title={hearing ? "Stop and send" : "Microphone"}
-              aria-label={hearing ? "Stop and send the recording" : "Microphone"}
-              aria-pressed={hearing}
-              data-active={hearing}
-              disabled={!shareRoom() || shooting}
-              onClick={() => void toggleVoice()}
+              title={hearing ? "Recording" : "Microphone"}
+              aria-label={hearing ? "Recording" : "Microphone"}
+              aria-pressed={hearing || voiceLab}
+              data-active={hearing || voiceLab}
+              disabled={!shareRoom() || shooting || Boolean(callPhase)}
+              onClick={() => void openVoice()}
             >
               <Mic size={16} strokeWidth={1.75} />
             </button>
