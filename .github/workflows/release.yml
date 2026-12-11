@@ -26,19 +26,16 @@ jobs:
           if [ -z "$notes" ]; then
             notes="$title"
           fi
-          # Bind the release to this tag's commit. Targeting main drops the
-          # release when the tag is not on that branch.
-          target="$(git rev-parse "${GITHUB_REF_NAME}^{commit}")"
+          # The tag already exists, so the release binds to it. A commit that
+          # is not on a branch is refused, and targeting main drops the release.
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$GITHUB_REF_NAME" \
               --repo "$GITHUB_REPOSITORY" \
-              --target "$target" \
               --title "$title" \
               --notes "$notes"
           else
             gh release create "$GITHUB_REF_NAME" \
               --repo "$GITHUB_REPOSITORY" \
-              --target "$target" \
               --title "$title" \
               --notes "$notes"
           fi
@@ -97,7 +94,6 @@ jobs:
           if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" \
               --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
               --title "Smooth Orion ${version}" \
               --notes "Smooth Orion ${version}"
           fi
@@ -145,7 +141,6 @@ jobs:
           if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" \
               --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
               --title "Smooth Orion ${version}" \
               --notes "Smooth Orion ${version}"
           fi
