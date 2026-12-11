@@ -181,27 +181,36 @@ jobs:
           version="${ORION_VERSION#v}"
           node scripts/build-android-web.mjs shell/www desktop/web/main.tsx
           ORION_VERSION="$version" npx electron-builder --config desktop/electron-shell.cjs --mac dmg --arm64 --publish never
-          dmg="dist-installers/Smooth-Orion-mac-arm64-${version}.dmg"
+          built="dist-installers/Smooth-Orion-apple-silicon-${version}.dmg"
+          dmg="$built"
           app="$(find dist-installers -name '*.app' -type d -print -quit)"
           if [ -z "$app" ]; then
             app="$(find dist -name '*.app' -type d -print -quit)"
           fi
-          test -f "$dmg"
-          if [ -n "$app" ]; then
-            seal="$(codesign -dv "$app" 2>&1 || true)"
-            printf '%s\n' "$seal"
-            case "$seal" in
-              *Signature=adhoc*|*linker-signed*)
-                echo "Removing the ad-hoc seal so macOS does not call the app damaged."
-                codesign --remove-signature "$app" || true
-                stage="$(mktemp -d)"
-                cp -R "$app" "$stage/"
-                rm -f "$dmg"
-                hdiutil create -volname "Smooth Orion ${version}" -srcfolder "$stage" -ov -format UDZO "$dmg"
-                rm -rf "$stage"
-                ;;
-            esac
-          fi
+          test -n "$app"
+          bin="$app/Contents/MacOS/SmoothOrion"
+          kind="$(file "$bin")"
+          printf '%s\n' "$kind"
+          printf '%s\n' "$kind" | grep -q "arm64" || {
+            echo "The Mac installer is not an Apple silicon binary."
+            exit 1
+          }
+          printf '%s\n' "$kind" | grep -q "x86_64" && {
+            echo "The Mac installer includes Intel code."
+            exit 1
+          }
+          echo "Apple silicon (M-series) binary confirmed."
+          find "$app" -type f -print0 | while IFS= read -r -d '' item; do
+            if file "$item" | grep -q "Mach-O"; then
+              codesign --remove-signature "$item" || true
+            fi
+          done
+          codesign --remove-signature "$app" || true
+          stage="$(mktemp -d)"
+          cp -R "$app" "$stage/"
+          rm -f "$dmg"
+          hdiutil create -volname "Smooth Orion ${version} Apple silicon" -srcfolder "$stage" -ov -format UDZO "$dmg"
+          rm -rf "$stage"
           test -f "$dmg"
           file "$dmg"
       - name: Attach the Apple silicon DMG
@@ -209,6 +218,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          gh release upload "$GITHUB_REF_NAME" "dist-installers/Smooth-Orion-mac-arm64-${version}.dmg" \
+          gh release upload "$GITHUB_REF_NAME" "dist-installers/Smooth-Orion-apple-silicon-${version}.dmg" \
             --repo "$GITHUB_REPOSITORY" \
             --clobber

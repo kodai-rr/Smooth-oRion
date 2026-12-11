@@ -52,7 +52,7 @@ module.exports = {
     icon: "build/icon.icns",
     category: "public.app-category.entertainment",
     target: [{ target: "dmg", arch: ["arm64"] }],
-    artifactName: "Smooth-Orion-mac-arm64-${version}.${ext}",
+    artifactName: "Smooth-Orion-apple-silicon-${version}.${ext}",
     // Leave the app unsigned unless a Developer ID notarization is present.
     // A linker or ad-hoc seal is what makes macOS call a downloaded app damaged.
     ...(appleNotarized ? {} : { identity: null }),
@@ -92,6 +92,6 @@ module.exports = {
     artifactName: "Smooth-Orion-windows-x64-${version}.exe",
   },
   dmg: {
-    title: "Smooth Orion ${version}",
+    title: "Smooth Orion ${version} for Apple silicon",
   },
 };

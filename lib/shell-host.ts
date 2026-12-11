@@ -48,7 +48,7 @@ export function officialRelease(raw: string) {
   }
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return false;
   if (url.hostname !== "github.com") return false;
-  const match = url.pathname.match(/^\/kodai-rr\/Smooth-oRion\/releases\/download\/v(\d+\.\d+\.\d+)\/(Smooth-Orion-(?:android|ios|mac-arm64|mac-x64|windows|windows-x64)-\d+\.\d+\.\d+\.(?:apk|zip|dmg|exe|ipa))$/);
+  const match = url.pathname.match(/^\/kodai-rr\/Smooth-oRion\/releases\/download\/v(\d+\.\d+\.\d+)\/(Smooth-Orion-(?:android|ios|mac-arm64|mac-x64|apple-silicon|windows|windows-x64)-\d+\.\d+\.\d+\.(?:apk|zip|dmg|exe|ipa))$/);
   if (!match) return false;
   return match[2].includes(`-${match[1]}.`);
 }
