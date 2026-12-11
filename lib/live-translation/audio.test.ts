@@ -3,7 +3,7 @@ import test from "node:test";
 import { RollingPcm, hasSpeech, resample, speechRatio } from "./audio.ts";
 import { freeStationLine, nllbFromWhisper, sameTarget, stationSpeech } from "./languages.ts";
 import { countryOf, isGenreName } from "../iptv.ts";
-import { OrderedTranslations, normalizeSpeech, subtitleLines } from "./text.ts";
+import { OrderedTranslations, normalizeSpeech, spokenCaption, subtitleLines } from "./text.ts";
 
 test("resampling keeps the duration", () => {
   const input = new Float32Array(48_000);
@@ -51,7 +51,14 @@ test("a finished translation is reused", () => {
 
 test("subtitles wrap and the same language is not translated again", () => {
   const lines = subtitleLines("one two three four five six seven eight nine ten", 12);
-  assert.ok(lines.length >= 2);
+  assert.ok(lines.length > 2);
+  assert.equal(lines.some((line) => line.includes("...")), false);
+  const caption = spokenCaption("ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN");
+  assert.equal(caption.includes("..."), false);
+  assert.equal(caption.includes("\n"), true);
+  assert.equal(caption[0], "O");
+  assert.equal(caption.slice(1), caption.slice(1).toLowerCase());
+  assert.equal(spokenCaption("Hello there."), "Hello there.");
   assert.equal(sameTarget("swahili", "sw"), true);
   assert.equal(sameTarget("english", "sw"), false);
   assert.equal(freeStationLine("en", "french"), "english");

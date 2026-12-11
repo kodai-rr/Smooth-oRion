@@ -4,7 +4,7 @@ import { RollingPcm, hasSpeech, resample, windowId } from "./audio";
 import { listenToBroadcast, stopBroadcastListen } from "./capture";
 import { WHISPER_MODEL, hearBroadcast, hearEnglish, hearInLanguage } from "./engines";
 import { freeStationLine, nllbCode } from "./languages";
-import { OrderedTranslations, normalizeSpeech } from "./text";
+import { OrderedTranslations, normalizeSpeech, spokenCaption } from "./text";
 
 export type TranslationLine = {
   id: string;
@@ -22,8 +22,9 @@ export type TranslationStatus = {
   transcript: TranslationLine[];
 };
 
-const WINDOW = 16_000 * 6;
-const OVERLAP = 16_000;
+const WINDOW = 16_000 * 1.5;
+const SHORTEST = 16_000 * 0.6;
+const OVERLAP = 4_000;
 
 export class LiveTranslationController {
   private buffer = new RollingPcm(16_000 * 30);
@@ -59,7 +60,7 @@ export class LiveTranslationController {
       this.publish(this.status("This stream cannot be translated from its audio. Playback was left on."));
       return;
     }
-    this.timer = window.setInterval(() => void this.tick(), 700);
+    this.timer = window.setInterval(() => void this.tick(), 200);
   }
 
   stop() {
@@ -92,7 +93,7 @@ export class LiveTranslationController {
     const speaking = hasSpeech(recent);
     if (speaking) this.quietSince = 0;
     else if (!this.quietSince) this.quietSince = Date.now();
-    const ready = end - this.speechFrom >= WINDOW || (this.quietSince && Date.now() - this.quietSince > 700 && end - this.speechFrom > 16_000);
+    const ready = end - this.speechFrom >= WINDOW || (this.quietSince && Date.now() - this.quietSince > 200 && end - this.speechFrom >= SHORTEST);
     if (!ready) return;
     const start = this.speechFrom;
     const samples = this.buffer.slice(start, end);
@@ -133,7 +134,7 @@ export class LiveTranslationController {
         text = heard.text;
         sourceText = heard.text;
       }
-      text = text.replace(/\s+/g, " ").trim();
+      text = spokenCaption(text);
       if (!text || normalizeSpeech(text) === this.lastText) return;
       this.lastText = normalizeSpeech(text);
       if (this.closed || this.target() !== target) return;

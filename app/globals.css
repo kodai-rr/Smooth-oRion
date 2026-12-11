@@ -1552,22 +1552,18 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .air-sub-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .air-subs {
   position: absolute;
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
+  left: 10%;
+  right: 10%;
+  bottom: 10%;
   z-index: 3;
-  width: min(92%, 720px);
+  width: auto;
   margin: 0;
-  padding: 8px 14px 10px;
+  padding: 0;
   text-align: center;
   color: #fff;
-  background: rgba(0, 0, 0, 0.62);
-  border-radius: 10px;
+  background: transparent;
   pointer-events: none;
 }
-.air-subs[data-size="s"] span { font-size: 0.85rem; }
-.air-subs[data-size="l"] span { font-size: 1.35rem; }
-.air-subs span { white-space: nowrap; }
 .air-transcript {
   max-height: 220px;
   overflow: auto;
@@ -1587,17 +1583,17 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   color: #d7f6ff;
 }
 .air-subs .air-sub-line {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  font-family: Impact, Haettenschweiler, "Arial Narrow Bold", sans-serif;
-  font-size: clamp(1.05rem, 2.4vw, 1.45rem);
-  font-weight: 400;
-  line-height: 1.2;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  display: inline-block;
+  max-width: min(100%, 42ch);
+  overflow: visible;
+  font-family: Helvetica, "Helvetica Neue", Arial, sans-serif;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: pre-line;
+  overflow-wrap: break-word;
   color: #fff;
   -webkit-text-stroke: 1px #000;
   paint-order: stroke fill;
@@ -1623,11 +1619,11 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.stations .air-screen[data-controls="on"] .air-subs { bottom: 58px; }
+.stations .air-screen[data-controls="on"] .air-subs { bottom: max(10%, 64px); }
 .stations[data-float="away"] .air-subs,
-.stations[data-float="dock"] .air-subs { bottom: 8px; width: 94%; padding: 4px 8px; }
-.stations[data-float="away"] .air-subs span,
-.stations[data-float="dock"] .air-subs span { font-size: 0.78rem; }
+.stations[data-float="dock"] .air-subs { bottom: 10%; left: 10%; right: 10%; width: auto; padding: 0; }
+.stations[data-float="away"] .air-subs .air-sub-line,
+.stations[data-float="dock"] .air-subs .air-sub-line { font-size: 28px; }
 .air-sub-lang {
   height: 32px;
   max-width: 132px;

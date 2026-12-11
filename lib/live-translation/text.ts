@@ -18,8 +18,18 @@ export function subtitleLines(value: string, width = 42) {
     }
   }
   if (line) lines.push(line);
-  if (lines.length <= 2) return lines;
-  return [lines[0], lines.slice(1).join(" ")];
+  return lines;
+}
+
+export function spokenCaption(value: string) {
+  const cleaned = value.replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+  const letters = cleaned.replace(/[^\p{L}]/gu, "");
+  const upper = letters.replace(/[^\p{Lu}]/gu, "");
+  const sentence = letters && upper.length / letters.length > 0.8
+    ? cleaned.toLowerCase().replace(/(^\p{L}|[.!?]\s+\p{L})/gu, (part) => part.toUpperCase())
+    : cleaned;
+  return subtitleLines(sentence).join("\n");
 }
 
 export class OrderedTranslations {

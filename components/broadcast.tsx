@@ -352,7 +352,6 @@ export default function Broadcast({
   const [caption, setCaption] = useState("");
   const [captionNote, setCaptionNote] = useState("");
   const [loadProgress, setLoadProgress] = useState<number | null>(null);
-  const [subSize, setSubSize] = useState<"s" | "m" | "l">("m");
   const heard = useRef(readVolume() > 0 ? readVolume() : 0.8);
   const [full, setFull] = useState(false);
   const [pipAt, setPipAt] = useState<{ x: number; y: number } | null>(null);
@@ -661,8 +660,6 @@ export default function Broadcast({
     const lang = window.localStorage.getItem(SUB_LANG_KEY) || "orig";
     if (saved === "on") setSubsOn(true);
     if (lang === "orig" || CAPTION_LANGS.some(([id]) => id === lang)) setSubLang(lang);
-    const size = window.localStorage.getItem("smooth-orion-sub-size");
-    if (size === "s" || size === "m" || size === "l") setSubSize(size);
   }, []);
 
   useEffect(() => {
@@ -1062,7 +1059,7 @@ export default function Broadcast({
       {feed.kind === "radio" && feed.stream ? <audio ref={audio} controls src={feed.stream} preload="none" /> : null}
       {feed.kind === "camera" && feed.still ? <img src={stamp ? `${feed.still}?t=${stamp}` : feed.still} alt={feed.title} /> : null}
       {subsOn && (feed.kind === "tv" || feed.kind === "radio") ? (
-        <p className={feed.kind === "tv" ? "air-subs" : "air-subs air-subs-radio"} data-size={subSize} role="status" aria-live="polite">
+        <p className={feed.kind === "tv" ? "air-subs" : "air-subs air-subs-radio"} role="status" aria-live="polite">
           {loadProgress != null ? (
             <span className="air-sub-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={loadProgress}>
               <i style={{ width: `${loadProgress}%` }} />
@@ -1127,15 +1124,6 @@ export default function Broadcast({
                   <select className="air-sub-lang" aria-label="Subtitle language" value={subLang} onChange={(event) => chooseSubLang(event.target.value)}>
                     <option value="orig">Original</option>
                     {CAPTION_LANGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-                  </select>
-                  <select className="air-sub-lang" aria-label="Subtitle size" value={subSize} onChange={(event) => {
-                    const next = event.target.value === "s" || event.target.value === "l" ? event.target.value : "m";
-                    setSubSize(next);
-                    window.localStorage.setItem("smooth-orion-sub-size", next);
-                  }}>
-                    <option value="s">Small</option>
-                    <option value="m">Medium</option>
-                    <option value="l">Large</option>
                   </select>
                 </>
               ) : null}
