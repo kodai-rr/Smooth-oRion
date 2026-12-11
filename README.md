@@ -46,9 +46,9 @@ Each GitHub release also includes `Smooth-Orion-android-<version>.apk`. That app
 
 Smooth Orion's own code is Apache License 2.0, SPDX `Apache-2.0`, copyright 2026 Zyntrex Studios Ltd. The licence text is `LICENSE`. The copyright notice is `NOTICE`.
 
-Apache 2.0 is the project licence because it allows use, modification, and distribution, including commercial distribution, and it includes a patent grant. People who distribute the code must keep this licence, keep `NOTICE`, and mark files they changed. It does not grant trademark rights. It does not cover third-party libraries or model weights, and it is not a privacy policy.
+You may use Smooth Orion for free for non-commercial purposes. Non-commercial use includes personal use and any use that is not commercialized. Apache 2.0 is the licence for Smooth Orion's own code. It includes a patent grant. People who distribute the code must keep this licence, keep `NOTICE`, and mark files they changed. It does not grant trademark rights. It does not cover third-party libraries or model weights, and it is not a privacy policy.
 
-Other licences stay on their own components. Whisper and ONNX Runtime are MIT. NLLB-200 is CC-BY-NC-4.0 and is downloaded only when a subtitle language other than English or Original is chosen. The app is not sold. libvips is LGPL-3.0-or-later and is not relicensed. The inventory is `THIRD_PARTY_NOTICES.md`, and the same list is under Settings → About → Open source licences. Run `npm run licenses` after dependency changes.
+Other licences stay on their own components. Whisper and ONNX Runtime are MIT. NLLB-200 is CC-BY-NC-4.0. That licence covers free non-commercial use of those weights, and they are downloaded only when a subtitle language other than English or Original is chosen. The weights are not in the installer. libvips is LGPL-3.0-or-later and is not relicensed. The inventory is `THIRD_PARTY_NOTICES.md`, and the same list is under Settings → About → Open source licences. Run `npm run licenses` after dependency changes.
 
 Source is at https://github.com/kodai-rr/wildcardProjectnexim. Releases are at https://github.com/kodai-rr/Smooth-oRion.
 

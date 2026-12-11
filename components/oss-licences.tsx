@@ -7,7 +7,7 @@ type Row = { name: string; version: string; license: string; author: string; rep
 
 const MODELS = [
   ["Whisper base", "OpenAI", "MIT on github.com/openai/whisper. The Hugging Face card also says Apache-2.0.", "https://huggingface.co/Xenova/whisper-base", "Downloaded when translation is turned on. Not inside the installer."],
-  ["NLLB-200", "Meta", "CC-BY-NC-4.0", "https://huggingface.co/facebook/nllb-200-distilled-600M", "Downloaded only for a subtitle language other than English or Original. Not inside the installer. The app is not sold."],
+  ["NLLB-200", "Meta", "CC-BY-NC-4.0", "https://huggingface.co/facebook/nllb-200-distilled-600M", "Free for non-commercial use. Downloaded only for a subtitle language other than English or Original. Not inside the installer."],
   ["ONNX Runtime", "Microsoft", "MIT", "https://github.com/microsoft/onnxruntime", "Runs the Whisper model. Weights are separate."],
 ];
 
@@ -25,7 +25,7 @@ export default function OssLicences() {
   return (
     <article className="card" style={{ gridColumn: "1 / -1" }}>
       <h2>Open source licences</h2>
-      <p>Smooth Orion {pkg.version}. Copyright 2026 Zyntrex Studios Ltd. The application code is Apache License 2.0, SPDX Apache-2.0.</p>
+      <p>Smooth Orion {pkg.version}. Copyright 2026 Zyntrex Studios Ltd. The application code is Apache License 2.0, SPDX Apache-2.0. You may use Smooth Orion for free for non-commercial purposes.</p>
       <p>That licence covers Smooth Orion's own code. It does not cover the libraries or models below, and it is not a privacy policy or a claim over anyone's chats, files, or broadcasts. libvips stays LGPL-3.0-or-later.</p>
       <p>
         <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noreferrer">Apache License 2.0</a>

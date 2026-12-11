@@ -126,11 +126,11 @@ Models are downloaded when translation is turned on. They are not packaged in th
 | --- | --- | --- | --- | --- |
 | Whisper base (ONNX build of the OpenAI Whisper base weights) | OpenAI; ONNX packaging by Xenova | MIT for the OpenAI Whisper code and weights (`openai/whisper` LICENSE). The Hugging Face card for `openai/whisper-base` and `Xenova/whisper-base` says Apache-2.0. Those two statements disagree. | https://github.com/openai/whisper and https://huggingface.co/Xenova/whisper-base | Yes. Revision 64da57285918e20e. |
 | Whisper.cpp | The ggml authors | MIT | https://github.com/ggml-org/whisper.cpp | No. Not linked into this build. |
-| NLLB-200 distilled 600M | Meta | CC-BY-NC-4.0 | https://huggingface.co/facebook/nllb-200-distilled-600M | Yes, only when a subtitle language other than English or Original is chosen. The weights are downloaded then and are not in the installer. The app is not sold. |
+| NLLB-200 distilled 600M | Meta | CC-BY-NC-4.0 | https://huggingface.co/facebook/nllb-200-distilled-600M | Yes, only when a subtitle language other than English or Original is chosen. CC-BY-NC-4.0 covers free non-commercial use of these weights. They are downloaded then and are not in the installer. |
 | ONNX Runtime Web | Microsoft | MIT | https://github.com/microsoft/onnxruntime | Yes, as a dependency of Transformers.js. |
 | Sherpa-ONNX | k2-fsa | Not audited as a dependency because it is not installed. | https://github.com/k2-fsa/sherpa-onnx | No. |
 
-English subtitles use the Whisper translate task. Other subtitle languages use NLLB-200 under CC-BY-NC-4.0. Station subtitles do not call a paid translator. The app is not sold.
+You may use Smooth Orion for free for non-commercial purposes. English subtitles use the Whisper translate task. Other subtitle languages use NLLB-200 under CC-BY-NC-4.0, which covers that free non-commercial use of the weights. Station subtitles do not call a paid translator.
 
 ## Restricted licences requiring review
 

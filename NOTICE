@@ -15,4 +15,6 @@ limitations under the License.
 
 SPDX-License-Identifier: Apache-2.0
 
+You may use Smooth Orion for free for non-commercial purposes. Non-commercial use includes personal use and any use that is not commercialized. NLLB-200 weights, downloaded only for a subtitle language other than English or Original, are under CC-BY-NC-4.0, which covers that free non-commercial use. Those weights are not in the installer.
+
 This notice covers Smooth Orion's own code. Third-party libraries and AI model weights keep their own licences, listed in THIRD_PARTY_NOTICES.md. libvips, pulled in through sharp, remains LGPL-3.0-or-later and is not relicensed. This notice is not a privacy policy and does not claim any right over users' chats, files, or broadcasts.
