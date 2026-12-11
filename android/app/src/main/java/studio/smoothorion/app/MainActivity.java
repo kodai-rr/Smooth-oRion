@@ -8,6 +8,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageInstaller;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -15,6 +16,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
@@ -30,6 +32,9 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import androidx.activity.OnBackPressedCallback;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -534,11 +539,19 @@ public class MainActivity extends AppCompatActivity {
                 reportUpdate(100, "That download is not a Smooth Orion release.", true, true);
                 return;
             }
-            Uri uri = Uri.parse(url);
-            runOnUiThread(() -> {
-                openBrowser(uri);
-                reportUpdate(100, "The phone's browser is opening the official release so Android can scan and install it.", false, true);
-            });
+            if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                runOnUiThread(() -> {
+                    try {
+                        Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+                        startActivity(settings);
+                    } catch (ActivityNotFoundException ignored) {
+                        // The phone has no screen for this permission.
+                    }
+                    reportUpdate(100, "Allow Smooth Orion to install updates, then try again.", true, true);
+                });
+                return;
+            }
+            new Thread(() -> installApk(url), "orion-update").start();
         }
 
         @android.webkit.JavascriptInterface
@@ -771,6 +784,90 @@ public class MainActivity extends AppCompatActivity {
             || "api.openai.com".equals(name)
             || "api.anthropic.com".equals(name)
             || "api.kartaview.org".equals(name);
+    }
+
+    private void installApk(String url) {
+        File file = new File(getCacheDir(), "smooth-orion-update.apk");
+        HttpURLConnection connection = null;
+        try {
+            reportUpdate(8, "Downloading the update.", false, false);
+            String current = url;
+            for (int hop = 0; hop < 4; hop += 1) {
+                URL target = new URL(current);
+                if (!"https".equalsIgnoreCase(target.getProtocol()) || !releaseHost(target.getHost())) {
+                    throw new IllegalStateException("Could not reach GitHub");
+                }
+                connection = (HttpURLConnection) target.openConnection();
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(120000);
+                connection.setRequestProperty("User-Agent", "SmoothOrion");
+                int status = connection.getResponseCode();
+                if (status >= 300 && status < 400) {
+                    String location = connection.getHeaderField("Location");
+                    connection.disconnect();
+                    connection = null;
+                    if (location == null) throw new IllegalStateException("Could not reach GitHub");
+                    current = new URL(target, location).toString();
+                    continue;
+                }
+                if (status != 200) throw new IllegalStateException("GitHub returned " + status);
+                int total = connection.getContentLength();
+                InputStream input = connection.getInputStream();
+                FileOutputStream output = new FileOutputStream(file);
+                byte[] chunk = new byte[16384];
+                int read;
+                int got = 0;
+                while ((read = input.read(chunk)) != -1) {
+                    output.write(chunk, 0, read);
+                    got += read;
+                    if (total > 0) reportUpdate(Math.min(88, 8 + (got * 80 / total)), "Downloading the update.", false, false);
+                }
+                output.close();
+                input.close();
+                break;
+            }
+            if (connection == null) throw new IllegalStateException("Could not reach GitHub");
+            connection.disconnect();
+            connection = null;
+            reportUpdate(92, "Installing the update into this app.", false, false);
+            PackageInstaller installer = getPackageManager().getPackageInstaller();
+            PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            params.setAppPackageName(getPackageName());
+            params.setSize(file.length());
+            int sessionId = installer.createSession(params);
+            PackageInstaller.Session session = installer.openSession(sessionId);
+            OutputStream out = session.openWrite("smooth-orion", 0, file.length());
+            FileInputStream input = new FileInputStream(file);
+            byte[] chunk = new byte[16384];
+            int read;
+            while ((read = input.read(chunk)) != -1) out.write(chunk, 0, read);
+            session.fsync(out);
+            input.close();
+            out.close();
+            Intent restart = new Intent(this, MainActivity.class);
+            restart.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
+            PendingIntent pending = PendingIntent.getActivity(this, sessionId, restart, flags);
+            session.commit(pending.getIntentSender());
+            session.close();
+            reportUpdate(100, "Confirm the update. Smooth Orion will restart.", false, true);
+        } catch (Exception error) {
+            String message = error.getMessage() == null ? "The update did not apply." : error.getMessage();
+            reportUpdate(100, message, true, true);
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private static boolean releaseHost(String host) {
+        if (host == null) return false;
+        String name = host.toLowerCase(Locale.US);
+        return "github.com".equals(name)
+            || "release-assets.githubusercontent.com".equals(name)
+            || "objects.githubusercontent.com".equals(name)
+            || "github-releases.githubusercontent.com".equals(name);
     }
 
     private void reportUpdate(int progress, String log, boolean error, boolean done) {

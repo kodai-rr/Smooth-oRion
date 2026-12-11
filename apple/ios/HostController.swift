@@ -1,6 +1,7 @@
 import UIKit
 import WebKit
 import UserNotifications
+import zlib
 
 final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private var web: WKWebView?
@@ -10,7 +11,7 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(red: 7 / 255, green: 19 / 255, blue: 28 / 255, alpha: 1)
-        guard let root = Bundle.main.resourceURL?.appendingPathComponent("www") else { return }
+        guard let root = studioRoot() else { return }
         let server = ShellServer(root: root)
         do { try server.start() } catch { return }
         self.server = server
@@ -46,7 +47,7 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
         case "openUrl":
             openLink(body["url"] as? String ?? "", install: false)
         case "beginInstall":
-            openLink(body["url"] as? String ?? "", install: true)
+            applyUpdate(body["url"] as? String ?? "")
         case "notify":
             postNote(body["title"] as? String ?? "", body["body"] as? String ?? "")
         case "setWide":
@@ -75,6 +76,63 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
     @available(iOS 15.0, *)
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         decisionHandler(origin.host == "127.0.0.1" ? .grant : .deny)
+    }
+
+    private func studioRoot() -> URL? {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("SmoothOrion/www", isDirectory: true)
+        if let support, FileManager.default.fileExists(atPath: support.appendingPathComponent("index.html").path) {
+            return support
+        }
+        return Bundle.main.resourceURL?.appendingPathComponent("www")
+    }
+
+    private func applyUpdate(_ raw: String) {
+        guard officialRelease(raw), let url = URL(string: raw) else {
+            report(progress: 100, log: "That download is not a Smooth Orion release.", error: true, done: true)
+            return
+        }
+        report(progress: 8, log: "Downloading the update.")
+        let delegate = ReleaseRedirect()
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        let task = session.downloadTask(with: url) { [weak self] location, response, error in
+            guard let self else { return }
+            if error != nil || location == nil {
+                self.report(progress: 100, log: "Could not reach GitHub", error: true, done: true)
+                return
+            }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200, let location else {
+                self.report(progress: 100, log: "GitHub returned \(status)", error: true, done: true)
+                return
+            }
+            do {
+                self.report(progress: 92, log: "Installing the update into this app.")
+                let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("SmoothOrion/www", isDirectory: true)
+                try extractWww(from: location, to: support)
+                guard FileManager.default.fileExists(atPath: support.appendingPathComponent("index.html").path) else {
+                    throw POSIXError(.ENOENT)
+                }
+                DispatchQueue.main.async {
+                    self.server?.stop()
+                    let next = ShellServer(root: support)
+                    do {
+                        try next.start()
+                        self.server = next
+                        if let page = URL(string: "http://127.0.0.1:\(next.port)/") {
+                            self.web?.load(URLRequest(url: page))
+                        }
+                        self.report(progress: 100, log: "The update is installed. Smooth Orion restarted.", done: true)
+                    } catch {
+                        self.report(progress: 100, log: "The update did not apply.", error: true, done: true)
+                    }
+                }
+            } catch {
+                self.report(progress: 100, log: "The update did not apply.", error: true, done: true)
+            }
+        }
+        task.resume()
     }
 
     private func openLink(_ raw: String, install: Bool) {
@@ -134,6 +192,129 @@ final class HostController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         """
     }
+}
+
+private final class ReleaseRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        let host = request.url?.host?.lowercased() ?? ""
+        let allowed = host == "github.com"
+            || host == "release-assets.githubusercontent.com"
+            || host == "objects.githubusercontent.com"
+            || host == "github-releases.githubusercontent.com"
+        completionHandler(request.url?.scheme == "https" && allowed ? request : nil)
+    }
+}
+
+private struct ZipEntry {
+    let name: String
+    let method: UInt16
+    let compressedSize: Int
+    let uncompressedSize: Int
+    let localOffset: Int
+}
+
+private func extractWww(from zip: URL, to dest: URL) throws {
+    let data = try Data(contentsOf: zip)
+    if data.count > 80_000_000 { throw POSIXError(.EFBIG) }
+    let bytes = [UInt8](data)
+    guard let found = zipCentral(bytes) else { throw POSIXError(.EINVAL) }
+    if FileManager.default.fileExists(atPath: dest.path) {
+        try FileManager.default.removeItem(at: dest)
+    }
+    try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+    var written = 0
+    for entry in found {
+        if entry.name.hasSuffix("/") { continue }
+        guard let relative = wwwRelative(entry.name), !relative.isEmpty, !relative.contains(".."), !relative.hasPrefix("/") else { continue }
+        let file = dest.appendingPathComponent(relative)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let payload = try zipBytes(bytes, entry)
+        written += payload.count
+        if written > 40_000_000 { throw POSIXError(.EFBIG) }
+        try payload.write(to: file)
+    }
+}
+
+private func wwwRelative(_ name: String) -> String? {
+    let parts = name.split(separator: "/").map(String.init)
+    guard let index = parts.firstIndex(of: "www"), index + 1 < parts.count else { return nil }
+    return parts[(index + 1)...].joined(separator: "/")
+}
+
+private func zipCentral(_ bytes: [UInt8]) -> [ZipEntry]? {
+    let minStart = max(0, bytes.count - 22 - 65535)
+    var eocd = bytes.count - 22
+    var found = -1
+    while eocd >= minStart {
+        if zip32(bytes, eocd) == 0x06054b50 {
+            found = eocd
+            break
+        }
+        eocd -= 1
+    }
+    if found < 0 { return nil }
+    let count = Int(zip16(bytes, found + 10))
+    var cursor = Int(zip32(bytes, found + 16))
+    var entries: [ZipEntry] = []
+    for _ in 0..<count {
+        if cursor + 46 > bytes.count || zip32(bytes, cursor) != 0x02014b50 { return nil }
+        let method = zip16(bytes, cursor + 10)
+        let compressed = Int(zip32(bytes, cursor + 20))
+        let uncompressed = Int(zip32(bytes, cursor + 24))
+        let nameLength = Int(zip16(bytes, cursor + 28))
+        let extra = Int(zip16(bytes, cursor + 30))
+        let comment = Int(zip16(bytes, cursor + 32))
+        let local = Int(zip32(bytes, cursor + 42))
+        let start = cursor + 46
+        let end = start + nameLength
+        if end > bytes.count { return nil }
+        let name = String(bytes: bytes[start..<end], encoding: .utf8) ?? ""
+        entries.append(ZipEntry(name: name, method: method, compressedSize: compressed, uncompressedSize: uncompressed, localOffset: local))
+        cursor = end + extra + comment
+    }
+    return entries
+}
+
+private func zipBytes(_ bytes: [UInt8], _ entry: ZipEntry) throws -> Data {
+    let local = entry.localOffset
+    if local + 30 > bytes.count || zip32(bytes, local) != 0x04034b50 { throw POSIXError(.EINVAL) }
+    let nameLength = Int(zip16(bytes, local + 26))
+    let extra = Int(zip16(bytes, local + 28))
+    let start = local + 30 + nameLength + extra
+    let end = start + entry.compressedSize
+    if start < 0 || end > bytes.count || entry.uncompressedSize > 8_000_000 { throw POSIXError(.EINVAL) }
+    let slice = Data(bytes[start..<end])
+    if entry.method == 0 { return slice }
+    if entry.method == 8 { return try inflateRaw(slice, entry.uncompressedSize) }
+    throw POSIXError(.EINVAL)
+}
+
+private func inflateRaw(_ data: Data, _ size: Int) throws -> Data {
+    var stream = z_stream()
+    let opened = inflateInit2_(&stream, -15, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
+    if opened != Z_OK { throw POSIXError(.EINVAL) }
+    defer { inflateEnd(&stream) }
+    var output = Data(count: max(size, 1))
+    let status: Int32 = data.withUnsafeBytes { raw in
+        output.withUnsafeMutableBytes { out in
+            stream.next_in = UnsafeMutablePointer(mutating: raw.bindMemory(to: UInt8.self).baseAddress)
+            stream.avail_in = uInt(data.count)
+            stream.next_out = out.bindMemory(to: UInt8.self).baseAddress
+            stream.avail_out = uInt(output.count)
+            return inflate(&stream, Z_FINISH)
+        }
+    }
+    if status != Z_STREAM_END { throw POSIXError(.EINVAL) }
+    output.count = Int(stream.total_out)
+    return output
+}
+
+private func zip16(_ bytes: [UInt8], _ index: Int) -> UInt16 {
+    UInt16(bytes[index]) | (UInt16(bytes[index + 1]) << 8)
+}
+
+private func zip32(_ bytes: [UInt8], _ index: Int) -> UInt32 {
+    UInt32(bytes[index]) | (UInt32(bytes[index + 1]) << 8) | (UInt32(bytes[index + 2]) << 16) | (UInt32(bytes[index + 3]) << 24)
 }
 
 private func officialRelease(_ raw: String) -> Bool {

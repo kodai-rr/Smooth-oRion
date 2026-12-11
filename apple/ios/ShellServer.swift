@@ -20,7 +20,7 @@ private final class RedirectStop: NSObject, URLSessionTaskDelegate {
 }
 
 final class ShellServer {
-    let root: URL
+    private(set) var root: URL
     private(set) var port: UInt16 = 0
     private var listenFD: Int32 = -1
     private let redirect = RedirectStop()
@@ -35,6 +35,12 @@ final class ShellServer {
 
     init(root: URL) {
         self.root = root
+    }
+
+    func stop() {
+        let fd = listenFD
+        listenFD = -1
+        if fd >= 0 { close(fd) }
     }
 
     func start() throws {

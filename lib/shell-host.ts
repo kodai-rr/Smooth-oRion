@@ -26,8 +26,8 @@ export function shellPhone() {
 export function releaseAsset(platform: string, version: string) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) return "";
   if (platform === "ios") return `Smooth-Orion-ios-${version}.zip`;
-  if (platform === "mac-arm64") return `Smooth-Orion-mac-arm64-${version}.dmg`;
-  if (platform === "mac-x64") return `Smooth-Orion-mac-x64-${version}.dmg`;
+  if (platform === "mac-arm64") return `Smooth-Orion-mac-arm64-${version}.zip`;
+  if (platform === "mac-x64") return `Smooth-Orion-mac-x64-${version}.zip`;
   if (platform === "windows") return `Smooth-Orion-windows-${version}.zip`;
   if (platform === "android") return `Smooth-Orion-android-${version}.apk`;
   return "";

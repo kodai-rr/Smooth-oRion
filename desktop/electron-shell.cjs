@@ -25,7 +25,7 @@ module.exports = {
   mac: {
     icon: "build/icon.icns",
     category: "public.app-category.entertainment",
-    target: ["dmg"],
+    target: ["dmg", "zip"],
     artifactName: "Smooth-Orion-mac-${arch}-${version}.${ext}",
     // Sign the whole bundle. A linker signature is not sealed, so macOS
     // calls the downloaded app damaged and offers to move it to the Trash.
