@@ -797,16 +797,18 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     void applyStudioUpdate(false);
   }, [autoOn, packaged, applying, installPhase, updateInfo]);
 
+  const androidInstall = shell === "android";
+  const windowsInstall = !androidInstall && shellPlatform() === "windows";
   const updateStatusText = installPhase === "installing"
     ? "Downloading"
     : installPhase === "ready"
-      ? "Ready to install"
+      ? (androidInstall ? "Android is ready to install" : "Ready to install")
       : installPhase === "confirm"
-        ? "Waiting for Android"
+        ? "Android is asking you to allow the install"
         : installPhase === "failed"
           ? "Update failed"
           : installPhase === "done"
-            ? "Restarting"
+            ? (androidInstall ? "Opening the Android install" : "Restarting")
             : checking
           ? "Checking releases"
           : updateInfo?.error
@@ -1089,26 +1091,21 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
           </div>
         ) : null}
 
-        {view === "updates" ? (
-          <section className="update-screen" aria-label="Software updates">
+        {view === "updates" && androidInstall ? (
+          <section className="update-screen" aria-label="Android install">
             <article className="card update-status" data-phase={installPhase}>
               <h2>
                 <RefreshCw size={22} strokeWidth={1.75} className={checking || installPhase === "installing" ? "spin" : ""} />
-                Software updates
+                Android install
               </h2>
               <p>{updateStatusText}</p>
               <dl className="about-versions">
                 <div><dt>Current version</dt><dd>{version}</dd></div>
                 <div><dt>Latest version</dt><dd>{updateInfo?.latest?.tag || (updateInfo && !updateInfo.updateAvailable ? version : "Not checked")}</dd></div>
+                <div><dt>Publisher</dt><dd>Kodai-rr, Zyntrex Studios Ltd</dd></div>
               </dl>
-              <label className="auto-update">
-                <input type="checkbox" checked={autoOn} onChange={(event) => setAutoUpdates(event.target.checked)} />
-                Download updates automatically
-              </label>
-              <p>Checks run after startup and do not block the app. A restart waits until you choose it.</p>
-              {shellPlatform() === "android" ? <p>Android will ask you to allow the install. Smooth Orion cannot install an APK silently, and you do not have to find the file yourself.</p> : null}
-              {shellPlatform() === "windows" ? <p>Windows checks the update checksum and the Zyntrex Studios Ltd signature, then installs after Smooth Orion closes and opens the app again.</p> : null}
-              {(callOn || liveStation) && (installPhase === "ready" || installPhase === "confirm") ? <p className="update-now" data-tone="bad">A call or a live station is open. Restarting will disconnect it.</p> : null}
+              <p>Android asks you to allow the install. Smooth Orion cannot install an APK silently, and you do not have to find the file yourself.</p>
+              {(callOn || liveStation) && (installPhase === "ready" || installPhase === "confirm") ? <p className="update-now" data-tone="bad">A call or a live station is open. Installing will disconnect it.</p> : null}
               {updateLogs.length ? <p className="update-now" data-tone={updateLogs[updateLogs.length - 1].tone}>{updateLogs[updateLogs.length - 1].text}</p> : null}
               {(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes ? (
                 <details className="release-notes">
@@ -1131,6 +1128,96 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                   </button>
                 ) : null}
                 {installPhase === "ready" || installPhase === "confirm" ? (
+                  <button className="primary" type="button" disabled={applying} onClick={() => void restartUpdate()}>
+                    Install on Android
+                  </button>
+                ) : null}
+              </div>
+              {installPhase === "installing" || installPhase === "ready" || updateProgress > 0 ? (
+                <div className="update-meter">
+                  <div className="update-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={updateProgress} aria-label={installPhase === "ready" ? "Verification complete" : "Download progress"}>
+                    <span style={{ width: `${updateProgress}%` }} />
+                  </div>
+                  <strong>{installPhase === "ready" ? "Verified" : `${updateProgress}%`}</strong>
+                </div>
+              ) : null}
+            </article>
+            {(updateInfo?.releases || []).length ? (
+              <article className="card">
+                <h2>Releases</h2>
+                <ul className="release-list">
+                  {(updateInfo?.releases || []).map((item) => (
+                    <li key={item.tag}>
+                      <strong>{item.name || item.tag}</strong>
+                      <span>{item.tag}{releaseWhen(item.publishedAt) ? ` · ${releaseWhen(item.publishedAt)}` : ""}</span>
+                      {item.notes ? (
+                        <details className="release-notes">
+                          <summary>Release notes</summary>
+                          <p>{item.notes}</p>
+                        </details>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </article>
+            ) : null}
+            <OssLicences />
+            <article className="card">
+              <h2>Log</h2>
+              <ol className="update-log" ref={updateLogRef}>
+                {updateLogs.length ? updateLogs.map((line) => (
+                  <li key={line.id} data-tone={line.tone}>
+                    <time dateTime={new Date(line.at).toISOString()}>{new Date(line.at).toLocaleTimeString("en-SG", { timeZone: "Asia/Singapore", hour: "2-digit", minute: "2-digit", second: "2-digit" })}</time>
+                    {" "}
+                    {line.text}
+                  </li>
+                )) : <li data-tone="info">No update activity yet.</li>}
+              </ol>
+            </article>
+          </section>
+        ) : null}
+
+        {view === "updates" && windowsInstall ? (
+          <section className="update-screen" aria-label="Windows install">
+            <article className="card update-status" data-phase={installPhase}>
+              <h2>
+                <RefreshCw size={22} strokeWidth={1.75} className={checking || installPhase === "installing" ? "spin" : ""} />
+                Windows install
+              </h2>
+              <p>{updateStatusText}</p>
+              <dl className="about-versions">
+                <div><dt>Current version</dt><dd>{version}</dd></div>
+                <div><dt>Latest version</dt><dd>{updateInfo?.latest?.tag || (updateInfo && !updateInfo.updateAvailable ? version : "Not checked")}</dd></div>
+                <div><dt>Publisher</dt><dd>Kodai-rr, Zyntrex Studios Ltd</dd></div>
+              </dl>
+              <label className="auto-update">
+                <input type="checkbox" checked={autoOn} onChange={(event) => setAutoUpdates(event.target.checked)} />
+                Download updates automatically
+              </label>
+              <p>Windows checks the update checksum, then installs after Smooth Orion closes and opens the app again. Publisher: Kodai-rr, Zyntrex Studios Ltd.</p>
+              {(callOn || liveStation) && installPhase === "ready" ? <p className="update-now" data-tone="bad">A call or a live station is open. Restarting will disconnect it.</p> : null}
+              {updateLogs.length ? <p className="update-now" data-tone={updateLogs[updateLogs.length - 1].tone}>{updateLogs[updateLogs.length - 1].text}</p> : null}
+              {(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes ? (
+                <details className="release-notes">
+                  <summary>Release notes</summary>
+                  <p>{(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes}</p>
+                </details>
+              ) : null}
+              <div className="row">
+                <button className="secondary" type="button" aria-label="Check for updates" data-fresh={fresh ? "true" : "false"} disabled={checking || applying} onClick={() => void checkForUpdates()}>
+                  {checkLabel}
+                </button>
+                {installPhase === "failed" && updateInfo?.latest ? (
+                  <button className="primary" type="button" disabled={applying} onClick={() => { grabbed.current = ""; void applyStudioUpdate(); }}>
+                    Try again
+                  </button>
+                ) : null}
+                {installPhase !== "ready" && updateInfo?.updateAvailable && updateInfo.latest ? (
+                  <button className="primary" type="button" disabled={applying || checking} onClick={() => void applyStudioUpdate()}>
+                    {applying ? "Downloading" : `Download ${updateInfo.latest.tag}`}
+                  </button>
+                ) : null}
+                {installPhase === "ready" ? (
                   <button className="primary" type="button" disabled={applying} onClick={() => void restartUpdate()}>
                     Restart and update
                   </button>

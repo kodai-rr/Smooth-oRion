@@ -10,7 +10,7 @@ import { bump, emptyStats } from "@/lib/stats";
 import type { SessionData } from "@/lib/types";
 import { ADDRESS_SCHEME } from "@/lib/pqc-address";
 import { parseReleaseFeed } from "@/lib/release-feed";
-import { releaseAsset, shellPlatform } from "@/lib/shell-host";
+import { releaseAsset } from "@/lib/shell-host";
 import { UPDATE_REPO, UPDATE_REPO_SLUG } from "@/lib/update-source";
 
 const STORE = "smooth-orion-android-session";
@@ -247,21 +247,13 @@ async function installUpdate(init?: RequestInit) {
   const body = await readJson(init);
   const action = body.action === "restart" ? "restart" : "download";
   const host = bridge();
-  const platform = shellPlatform() || "android";
+  const platform = "android";
   if (action === "restart") {
-    if (platform === "windows" && host && typeof host.restartToUpdate === "function") {
-      host.restartToUpdate();
-      return json({ started: true, log: "Restarting to install the update." });
-    }
     if (host && typeof host.finishInstall === "function") {
       host.finishInstall();
       return json({ started: true, log: "Android will ask you to allow the install." });
     }
     return json({ error: "This install cannot apply updates itself." }, 400);
-  }
-  if (platform === "windows" && host && typeof host.downloadUpdate === "function") {
-    host.downloadUpdate();
-    return json({ started: true, log: "Checking the Windows update." });
   }
   const tag = typeof body.tag === "string" ? body.tag : "";
   const version = tag.replace(/^v/, "");
