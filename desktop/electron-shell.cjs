@@ -1,5 +1,9 @@
 const version = process.env.ORION_VERSION || require("../package.json").version;
 const signed = Boolean(process.env.CSC_LINK && process.env.CSC_KEY_PASSWORD);
+const appleNotarized = signed && (
+  Boolean(process.env.APPLE_ID && process.env.APPLE_APP_SPECIFIC_PASSWORD && process.env.APPLE_TEAM_ID)
+  || Boolean(process.env.APPLE_API_KEY && process.env.APPLE_API_KEY_ID && process.env.APPLE_API_ISSUER)
+);
 
 module.exports = {
   appId: "studio.smoothorion.desktop",
@@ -47,13 +51,14 @@ module.exports = {
   mac: {
     icon: "build/icon.icns",
     category: "public.app-category.entertainment",
-    target: ["dmg", "zip"],
-    artifactName: "Smooth-Orion-mac-${arch}-${version}.${ext}",
-    // Sign the whole bundle. A linker signature is not sealed, so macOS
-    // calls the downloaded app damaged and offers to move it to the Trash.
-    sign: true,
-    hardenedRuntime: true,
-    gatekeeperAssess: false,
+    target: [{ target: "dmg", arch: ["arm64"] }],
+    artifactName: "Smooth-Orion-mac-arm64-${version}.${ext}",
+    // An ad-hoc seal is not enough. Gatekeeper accepts a Developer ID
+    // signature that has been notarized. Without those credentials, do not sign.
+    ...(appleNotarized ? {} : { identity: null }),
+    hardenedRuntime: appleNotarized,
+    gatekeeperAssess: appleNotarized,
+    notarize: appleNotarized,
     entitlements: "build/entitlements.mac.plist",
     entitlementsInherit: "build/entitlements.mac.plist",
     extendInfo: {
