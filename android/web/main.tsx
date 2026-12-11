@@ -7,7 +7,7 @@ import "../../app/globals.css";
 document.documentElement.lang = "en";
 document.documentElement.dir = "ltr";
 document.documentElement.style.setProperty("--font-jakarta", "Roboto, 'Segoe UI', sans-serif");
-installLocalApi();
+installLocalApi("android");
 installTextEntry(document);
 installKeyboardFit(document);
 

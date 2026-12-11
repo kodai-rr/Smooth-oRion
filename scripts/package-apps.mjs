@@ -18,9 +18,12 @@ function run(command, args, env = {}) {
   });
 }
 
-await run(process.execPath, ["scripts/build-android-web.mjs", "shell/www"]);
-await access(path.join(root, "shell/www/index.html"));
-await access(path.join(root, "shell/www/app.js"));
+const desktop = targets.some((target) => target === "windows" || target === "mac-arm64" || target === "mac-x64");
+if (desktop) {
+  await run(process.execPath, ["scripts/build-android-web.mjs", "shell/www", "desktop/web/main.tsx"]);
+  await access(path.join(root, "shell/www/index.html"));
+  await access(path.join(root, "shell/www/app.js"));
+}
 
 const built = [];
 const skipped = [];

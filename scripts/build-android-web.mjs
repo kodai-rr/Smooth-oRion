@@ -4,6 +4,8 @@ import path from "node:path";
 
 const root = process.cwd();
 const out = process.argv[2] ? path.resolve(root, process.argv[2]) : path.join(root, "android/app/src/main/assets/www");
+const entry = process.argv[3] || "android/web/main.tsx";
+const phone = entry.replaceAll("\\", "/").endsWith("android/web/main.tsx");
 
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
@@ -15,7 +17,7 @@ await cp(path.join(root, "public/oss-inventory.json"), path.join(out, "oss-inven
 
 await build({
   absWorkingDir: root,
-  entryPoints: ["android/web/main.tsx"],
+  entryPoints: [entry],
   bundle: true,
   format: "iife",
   platform: "browser",
@@ -39,7 +41,7 @@ await writeFile(
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="${phone ? "width=device-width, initial-scale=1, viewport-fit=cover" : "width=device-width, initial-scale=1"}">
 <meta name="theme-color" content="#07131c">
 <title>Smooth Orion</title>
 <link rel="stylesheet" href="app.css">

@@ -223,6 +223,7 @@ jobs:
         run: |
           npm ci
           version="${ORION_VERSION#v}"
+          node scripts/build-android-web.mjs shell/www desktop/web/main.tsx
           ORION_VERSION="$version" npx electron-builder --config desktop/electron-shell.cjs --mac dmg --arm64 --publish never
           dmg="dist-installers/Smooth-Orion-mac-arm64-${version}.dmg"
           app="$(find dist -name '*.app' -type d | head -1)"

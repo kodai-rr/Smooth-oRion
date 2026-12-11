@@ -798,7 +798,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   }, [autoOn, packaged, applying, installPhase, updateInfo]);
 
   const androidInstall = shell === "android";
-  const windowsInstall = !androidInstall && shellPlatform() === "windows";
+  const windowsInstall = shell === "desktop" && shellPlatform() === "windows";
   const updateStatusText = installPhase === "installing"
     ? "Downloading"
     : installPhase === "ready"

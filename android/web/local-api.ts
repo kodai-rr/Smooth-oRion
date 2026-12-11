@@ -13,7 +13,11 @@ import { parseReleaseFeed } from "@/lib/release-feed";
 import { releaseAsset } from "@/lib/shell-host";
 import { UPDATE_REPO, UPDATE_REPO_SLUG } from "@/lib/update-source";
 
-const STORE = "smooth-orion-android-session";
+let surface: "android" | "windows" = "android";
+
+function storeName() {
+  return surface === "windows" ? "smooth-orion-windows-session" : "smooth-orion-android-session";
+}
 
 type Bridge = {
   version?: () => string;
@@ -34,7 +38,7 @@ function bridge(): Bridge | null {
 
 function loadSession(): SessionData {
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(STORE) || "{}") as SessionData;
+    const parsed = JSON.parse(window.localStorage.getItem(storeName()) || "{}") as SessionData;
     return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};
@@ -42,7 +46,7 @@ function loadSession(): SessionData {
 }
 
 function saveSession(data: SessionData) {
-  window.localStorage.setItem(STORE, JSON.stringify(data));
+  window.localStorage.setItem(storeName(), JSON.stringify(data));
 }
 
 function savedKey(data: SessionData, provider: ProviderId) {
@@ -189,11 +193,12 @@ async function handleApi(url: URL, init?: RequestInit) {
   if (path === "/api/grok" && method === "POST") return grok(data, init);
   if (path === "/api/captions" && method === "POST") return captions(data, init);
   if (path === "/api/x/connect" || path === "/api/spotify/connect") return signInPage();
-  return json({ error: "That action is not available on this phone." }, 404);
+  return json({ error: surface === "windows" ? "That action is not available in this app." : "That action is not available on this phone." }, 404);
 }
 
 function signInPage() {
-  const html = `<!DOCTYPE html><html><body style="background:#07131c;color:#e7f4fb;font-family:sans-serif;padding:24px"><p>X and Spotify sign-in call back to a registered studio address. Save the keys in Account. Rooms, stations, sky, news, and the model work on this phone.</p></body></html>`;
+  const where = surface === "windows" ? "on this computer" : "on this phone";
+  const html = `<!DOCTYPE html><html><body style="background:#07131c;color:#e7f4fb;font-family:sans-serif;padding:24px"><p>X and Spotify sign-in call back to a registered studio address. Save the keys in Account. Rooms, stations, sky, news, and the model work ${where}.</p></body></html>`;
   return new Response(html, { headers: { "Content-Type": "text/html" } });
 }
 
@@ -247,6 +252,22 @@ async function installUpdate(init?: RequestInit) {
   const body = await readJson(init);
   const action = body.action === "restart" ? "restart" : "download";
   const host = bridge();
+  if (surface === "windows") {
+    const platform = host && typeof host.platform === "function" ? host.platform() : "";
+    if (platform !== "windows") return json({ error: "This install is for Windows only." }, 400);
+    if (action === "restart") {
+      if (host && typeof host.restartToUpdate === "function") {
+        host.restartToUpdate();
+        return json({ started: true, log: "Closing Smooth Orion to install the update. It will open again." });
+      }
+      return json({ error: "This install cannot apply updates itself." }, 400);
+    }
+    if (host && typeof host.downloadUpdate === "function") {
+      host.downloadUpdate();
+      return json({ started: true, log: "Downloading the update." });
+    }
+    return json({ error: "This install cannot apply updates itself." }, 400);
+  }
   const platform = "android";
   if (action === "restart") {
     if (host && typeof host.finishInstall === "function") {
@@ -309,7 +330,7 @@ async function grok(data: SessionData, init?: RequestInit) {
       return json({ error: error instanceof Error ? error.message : "The translation did not finish." }, 502);
     }
   }
-  if (body.mode !== "standin") return json({ error: "That model action is not available on this phone." }, 400);
+  if (body.mode !== "standin") return json({ error: surface === "windows" ? "That model action is not available in this app." : "That model action is not available on this phone." }, 400);
   const name = typeof body.name === "string" ? body.name.trim().slice(0, 24) : "";
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const turns = messages.flatMap((item) => {
@@ -435,7 +456,8 @@ async function posted(url: string, init?: RequestInit) {
   return unpack(await host.httpPost(url, body, headers.get("content-type") || "application/json", headers.get("authorization") || "", headers.get("x-api-key") || ""));
 }
 
-export function installLocalApi() {
+export function installLocalApi(next: "android" | "windows" = "android") {
+  surface = next;
   const native = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;

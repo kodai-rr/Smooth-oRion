@@ -14,7 +14,6 @@ export function shellPlatform(): ShellName | "" {
   const bridge = host();
   const name = bridge && typeof bridge.platform === "function" ? bridge.platform() : "";
   if (name === "android" || name === "ios" || name === "mac-arm64" || name === "mac-x64" || name === "windows") return name;
-  if (bridge) return "android";
   return "";
 }
 
