@@ -1106,7 +1106,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               </label>
               <p>Checks run after startup and do not block the app. A restart waits until you choose it.</p>
               {shellPlatform() === "android" ? <p>Android will ask you to allow the install. Smooth Orion cannot install an APK silently, and you do not have to find the file yourself.</p> : null}
-              {shellPlatform() === "windows" ? <p>Windows checks the update checksum, then installs it after Smooth Orion closes and opens the app again. This build has no publisher certificate, so the installer identity is not checked.</p> : null}
+              {shellPlatform() === "windows" ? <p>Windows checks the update checksum and the Zyntrex Studios Ltd signature, then installs after Smooth Orion closes and opens the app again.</p> : null}
               {(callOn || liveStation) && (installPhase === "ready" || installPhase === "confirm") ? <p className="update-now" data-tone="bad">A call or a live station is open. Restarting will disconnect it.</p> : null}
               {updateLogs.length ? <p className="update-now" data-tone={updateLogs[updateLogs.length - 1].tone}>{updateLogs[updateLogs.length - 1].text}</p> : null}
               {(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes ? (

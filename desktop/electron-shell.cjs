@@ -3,6 +3,7 @@ const version = process.env.ORION_VERSION || require("../package.json").version;
 module.exports = {
   appId: "studio.smoothorion.desktop",
   productName: "Smooth Orion",
+  copyright: "Copyright © 2026 Kodai-rr, Zyntrex Studios Ltd",
   executableName: "SmoothOrion",
   asar: true,
   extraMetadata: {
@@ -58,6 +59,11 @@ module.exports = {
   },
   win: {
     icon: "build/icon.ico",
+    // SmartScreen reads the signature. An unsigned installer stays "Unknown publisher".
+    forceCodeSigning: true,
+    signtoolOptions: {
+      publisherName: "Zyntrex Studios Ltd",
+    },
     target: [
       { target: "zip", arch: ["x64"] },
       { target: "nsis", arch: ["x64"] },

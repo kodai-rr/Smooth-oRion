@@ -2,6 +2,10 @@
   "name": "smooth-orion",
   "version": "1.0.1",
   "private": true,
+  "author": {
+    "name": "Zyntrex Studios Ltd"
+  },
+  "description": "Smooth Orion, by Kodai-rr of Zyntrex Studios Ltd.",
   "main": "desktop/main.cjs",
   "scripts": {
     "dev": "next dev",

@@ -105,6 +105,17 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Require the Windows publisher certificate
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          if [ -z "$CSC_LINK" ] || [ -z "$CSC_KEY_PASSWORD" ]; then
+            echo "The Windows installer cannot be published unsigned."
+            echo "Add the Zyntrex Studios Ltd code signing certificate as CSC_LINK and its password as CSC_KEY_PASSWORD."
+            echo "The certificate subject must be Zyntrex Studios Ltd, or SmartScreen will not show that publisher."
+            exit 1
+          fi
       - name: Build Windows
         env:
           ORION_VERSION: ${{ github.ref_name }}
