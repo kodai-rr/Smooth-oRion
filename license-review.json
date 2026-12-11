@@ -1,7 +1,7 @@
 {
   "@img/sharp-libvips-darwin-arm64": {
-    "status": "unresolved",
+    "status": "separate",
     "licence": "LGPL-3.0-or-later",
-    "note": "Installed through Next.js optional sharp/libvips. Not approved for relicensing and not treated as Apache-2.0. The project owner still has to decide whether this binary may ship."
+    "note": "Ships under LGPL-3.0-or-later beside the Apache-2.0 application. It is not relicensed and not treated as part of the Apache grant."
   }
 }

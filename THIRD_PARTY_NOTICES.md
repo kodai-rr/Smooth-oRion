@@ -134,7 +134,7 @@ English translation of broadcast speech uses the Whisper translate task in the W
 
 ## Restricted licences requiring review
 
-- @img/sharp-libvips-darwin-arm64@1.3.4: LGPL-3.0-or-later. Review status: unresolved.
+- @img/sharp-libvips-darwin-arm64@1.3.4: LGPL-3.0-or-later. Review status: separate.
 
 ## Optional packages not installed on this machine
 

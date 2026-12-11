@@ -9,6 +9,7 @@ await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 await cp(path.join(root, "public/sounds"), path.join(out, "sounds"), { recursive: true });
 await cp(path.join(root, "LICENSE"), path.join(out, "LICENSE"));
+await cp(path.join(root, "NOTICE"), path.join(out, "NOTICE"));
 await cp(path.join(root, "THIRD_PARTY_NOTICES.md"), path.join(out, "THIRD_PARTY_NOTICES.md"));
 await cp(path.join(root, "public/oss-inventory.json"), path.join(out, "oss-inventory.json"));
 

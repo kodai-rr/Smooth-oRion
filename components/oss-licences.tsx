@@ -25,16 +25,15 @@ export default function OssLicences() {
   return (
     <article className="card" style={{ gridColumn: "1 / -1" }}>
       <h2>Open source licences</h2>
-      <p>Smooth Orion {pkg.version}. The application code is under the Apache License 2.0, SPDX Apache-2.0. Copyright 2026 Zyntrex Studios Ltd. That name is the copyright holder identified for this project and still needs the owner's confirmation before a public legal release.</p>
-      <p>The Apache licence covers Smooth Orion's own code. It does not cover third-party libraries or AI models, and it is not a privacy policy or a claim over anyone's chats, files, or broadcasts.</p>
+      <p>Smooth Orion {pkg.version}. Copyright 2026 Zyntrex Studios Ltd. The application code is Apache License 2.0, SPDX Apache-2.0.</p>
+      <p>That licence covers Smooth Orion's own code. It does not cover the libraries or models below, and it is not a privacy policy or a claim over anyone's chats, files, or broadcasts. libvips stays LGPL-3.0-or-later.</p>
       <p>
         <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noreferrer">Apache License 2.0</a>
         {" · "}
-        <a href="https://github.com/kodai-rr/Smooth-oRion" target="_blank" rel="noreferrer">Release repository</a>
+        <a href="https://github.com/kodai-rr/wildcardProjectnexim" target="_blank" rel="noreferrer">Source</a>
         {" · "}
-        <a href="https://github.com/kodai-rr/wildcardProjectnexim" target="_blank" rel="noreferrer">Working repository</a>
+        <a href="https://github.com/kodai-rr/Smooth-oRion" target="_blank" rel="noreferrer">Releases</a>
       </p>
-      <p>Confirm which of those repositories is the public source before treating either link as the official project URL.</p>
       <h3>AI models</h3>
       <ul className="release-list">
         {MODELS.map(([name, publisher, licence, source, note]) => (
