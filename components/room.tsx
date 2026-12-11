@@ -287,6 +287,7 @@ export default function Room({
   const [friends, setFriends] = useState<KeptFriend[]>([]);
   const [groups, setGroups] = useState<KeptGroup[]>([]);
   const [namingGroup, setNamingGroup] = useState(false);
+  const [joinOpen, setJoinOpen] = useState(false);
   const [groupDraft, setGroupDraft] = useState("");
   const [groupTools, setGroupTools] = useState(false);
   const [deleteAsk, setDeleteAsk] = useState(false);
@@ -1870,6 +1871,7 @@ export default function Room({
 
   function startGroup() {
     setNamingGroup(true);
+    setJoinOpen(false);
     setGroupDraft("");
     setFault("");
     setThreadOpen(false);
@@ -2952,6 +2954,8 @@ export default function Room({
     const known = groupsRef.current.find((item) => item.id === parsed.room);
     setJoinKey("");
     setDraft("");
+    setJoinOpen(false);
+    setRecoveryMode(false);
     openPrivate(parsed.room, parsed.pass, known?.creator === true, parsed.title || known?.title || "");
     setThreadOpen(true);
   }
@@ -3165,6 +3169,37 @@ export default function Room({
             }}
             onTrustPeer={clearKeyWarning}
           />
+        ) : null}
+        <button
+          type="button"
+          className="chat-join"
+          aria-pressed={joinOpen}
+          onClick={() => {
+            setJoinOpen((open) => !open);
+            setNamingGroup(false);
+            setFault("");
+            setThreadOpen(false);
+          }}
+        >
+          Join group
+        </button>
+        {joinOpen ? (
+          <form className="restore-flow" aria-label="Join a group" onSubmit={joinRoom}>
+            <label>
+              Group key
+              <textarea
+                value={joinKey}
+                rows={3}
+                autoFocus
+                placeholder="Paste or type a group key"
+                aria-label="Group key"
+                title="Group key"
+                onChange={(event) => { setJoinKey(event.target.value); setFault(""); }}
+              />
+            </label>
+            <button type="submit" disabled={!unpackKey(joinKey)}>Join group</button>
+            <button type="button" className="quiet" onClick={() => setJoinOpen(false)}>Cancel</button>
+          </form>
         ) : null}
         {namingGroup ? (
           <form className="restore-flow" aria-label="Name a group chat" onSubmit={createGroup}>
@@ -3384,18 +3419,16 @@ export default function Room({
                 </button>
               </>
             ) : null}
-            {tab === "private" && !roomName.startsWith("friends-") ? (
-              <button
-                type="button"
-                title="Access key"
-                aria-label="Access key"
-                aria-pressed={recoveryMode}
-                data-active={recoveryMode}
-                onClick={() => setRecoveryMode((on) => !on)}
-              >
-                <KeyRound size={18} strokeWidth={1.75} />
-              </button>
-            ) : null}
+            <button
+              type="button"
+              title="Join group"
+              aria-label="Join group"
+              aria-pressed={recoveryMode}
+              data-active={recoveryMode}
+              onClick={() => setRecoveryMode((on) => !on)}
+            >
+              <KeyRound size={18} strokeWidth={1.75} />
+            </button>
             <button
               type="button"
               title={roomNotify ? "Room notifications on" : "Enable room notifications"}
@@ -3549,17 +3582,17 @@ export default function Room({
             ) : null}
             <form onSubmit={joinRoom}>
               <label>
-                Type an access key to join
+                Group key
                 <textarea
                   value={joinKey}
                   rows={3}
-                  placeholder="Type an access key"
-                  aria-label="Type an access key"
-                  title="Access key"
+                  placeholder="Paste or type a group key"
+                  aria-label="Group key"
+                  title="Group key"
                   onChange={(event) => { setJoinKey(event.target.value); setFault(""); }}
                 />
               </label>
-              <button type="submit" disabled={!unpackKey(joinKey)}>Join</button>
+              <button type="submit" disabled={!unpackKey(joinKey)}>Join group</button>
             </form>
           </section>
         ) : null}
