@@ -2,8 +2,8 @@
 
 import { RollingPcm, hasSpeech, resample, windowId } from "./audio";
 import { listenToBroadcast, stopBroadcastListen } from "./capture";
-import { WHISPER_MODEL, hearBroadcast, hearEnglish, translateText } from "./engines";
-import { sameTarget, type TranslateLang } from "./languages";
+import { WHISPER_MODEL, hearBroadcast, hearEnglish } from "./engines";
+import { freeStationLine } from "./languages";
 import { OrderedTranslations, normalizeSpeech } from "./text";
 
 export type TranslationLine = {
@@ -38,7 +38,7 @@ export class LiveTranslationController {
 
   constructor(
     private readonly media: HTMLMediaElement,
-    private readonly target: () => TranslateLang,
+    private readonly target: () => string,
     private readonly publish: (status: TranslationStatus) => void,
   ) {}
 
@@ -89,23 +89,17 @@ export class LiveTranslationController {
     void this.queue.enqueue(() => this.finish(id, samples, target));
   }
 
-  private async finish(id: string, samples: Float32Array, target: TranslateLang) {
+  private async finish(id: string, samples: Float32Array, target: string) {
     try {
       const heard = await hearBroadcast(samples, this.model, (note) => this.publish(this.status(note)));
       const sourceText = heard.text;
       if (!sourceText || normalizeSpeech(sourceText) === this.lastText) return;
       this.lastText = normalizeSpeech(sourceText);
       let text = sourceText;
-      if (!sameTarget(heard.language, target)) {
-        const key = `${heard.language}|${target}|${normalizeSpeech(sourceText)}`;
+      if (freeStationLine(target, heard.language) === "english") {
+        const key = `${heard.language}|en|${normalizeSpeech(sourceText)}`;
         const saved = this.queue.cached(key);
-        if (saved) text = saved;
-        else if (target === "en") {
-          text = await hearEnglish(samples, this.model, (note) => this.publish(this.status(note)));
-        } else {
-          const english = heard.language === "en" || heard.language === "english" ? sourceText : await hearEnglish(samples, this.model, (note) => this.publish(this.status(note)));
-          text = await translateText(english || sourceText, target, heard.language);
-        }
+        text = saved || await hearEnglish(samples, this.model, (note) => this.publish(this.status(note)));
         if (text) this.queue.store(key, text);
       }
       if (!text || this.closed || this.target() !== target) return;

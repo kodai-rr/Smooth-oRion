@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { RollingPcm, hasSpeech, resample, speechRatio } from "./audio.ts";
-import { sameTarget } from "./languages.ts";
+import { freeStationLine, sameTarget } from "./languages.ts";
 import { OrderedTranslations, normalizeSpeech, subtitleLines } from "./text.ts";
 
 test("resampling keeps the duration", () => {
@@ -53,5 +53,10 @@ test("subtitles wrap and the same language is not translated again", () => {
   assert.ok(lines.length >= 2);
   assert.equal(sameTarget("swahili", "sw"), true);
   assert.equal(sameTarget("english", "sw"), false);
+  assert.equal(freeStationLine("en", "french"), "english");
+  assert.equal(freeStationLine("en", "english"), "keep");
+  assert.equal(freeStationLine("orig", "french"), "keep");
+  assert.equal(freeStationLine("fil", "english"), "keep");
+  assert.equal(freeStationLine("fr", "french"), "keep");
   assert.equal(normalizeSpeech("Hello,  world!"), "hello world");
 });

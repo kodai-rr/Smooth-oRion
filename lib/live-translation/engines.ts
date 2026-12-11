@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { whisperLanguage, type TranslateLang } from "./languages";
-
 export const WHISPER_MODEL = "Xenova/whisper-base";
 export const WHISPER_REVISION = "64da57285918e20e";
 
@@ -56,22 +54,4 @@ export async function hearEnglish(samples: Float32Array, model: string, onProgre
   const pipe = await recognizer(model, onProgress);
   const result = await pipe(samples, { sampling_rate: 16_000, return_timestamps: false, task: "translate", language: "english" });
   return (typeof result === "string" ? result : result.text || "").replace(/\s+/g, " ").trim();
-}
-
-export async function translateText(text: string, target: TranslateLang, source: string) {
-  const name = target === "sw" ? "Swahili" : "Filipino";
-  const heard = whisperLanguage(source) || source || "the original language";
-  const response = await fetch("/api/grok", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      mode: "translate",
-      text: text.slice(0, 800),
-      target: name,
-      source: heard,
-    }),
-  });
-  const body = await response.json().catch(() => ({})) as { text?: string; error?: string };
-  if (!response.ok) throw new Error(body.error || "The translation did not finish.");
-  return (body.text || "").replace(/\s+/g, " ").trim();
 }

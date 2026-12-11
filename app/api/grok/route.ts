@@ -75,19 +75,6 @@ export async function POST(request: Request) {
   }
 
   try {
-    if (body.mode === "translate") {
-      const text = (body as { text?: string }).text?.trim().slice(0, 800) || "";
-      const target = (body as { target?: string }).target === "Swahili" ? "Swahili" : "Filipino";
-      const source = ((body as { source?: string }).source || "the original language").slice(0, 40);
-      if (!text) return NextResponse.json({ error: "There was no speech to translate." }, { status: 400 });
-      const translated = (await completeChat(call, [
-        { role: "system", content: `Translate the user's words from ${source} into ${target}. Keep names and punctuation. Return only the translation.` },
-        { role: "user", content: text },
-      ])).replace(/\s+/g, " ").trim().slice(0, 800);
-      if (!translated) return NextResponse.json({ error: "The translation was empty." }, { status: 502 });
-      return NextResponse.json({ text: translated });
-    }
-
     if (body.mode === "chat") {
       const turns = asTurns(body.messages);
       if (!turns) return NextResponse.json({ error: "Send a conversation to continue." }, { status: 400 });

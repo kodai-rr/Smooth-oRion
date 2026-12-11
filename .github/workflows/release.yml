@@ -160,6 +160,7 @@ jobs:
             --clobber
 
   mac:
+    if: false
     needs: publish
     runs-on: macos-latest
     permissions:

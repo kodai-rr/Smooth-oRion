@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Keyboard
 import { Captions, Check, ChevronLeft, CircleAlert, CircleDot, Clock, Globe, Heart, LoaderCircle, Lock, Maximize2, MessageSquare, Minimize2, PanelRightClose, PanelRightOpen, Pause, PictureInPicture2, Pin, Play, Radio, RectangleHorizontal, Share2, Star, Tv, Volume2, VolumeX, X } from "lucide-react";
 import { BROADCASTS, isStationRef, stationById, type FeedKind } from "@/lib/broadcast";
 import { CAPTION_LANGS } from "@/lib/captions";
-import { captionMime, clipName, liveAudio, recordClip, releaseAudio, wait } from "@/lib/live-captions";
+import { LiveTranslationController } from "@/lib/live-translation/controller";
 import { subtitleLines } from "@/lib/live-translation/text";
 import { shellPhone } from "@/lib/shell-host";
 import { GIF_BYTES, GIF_EDGE, REACTION_GIFS, TEXT_LIMIT, gifEdge, reactionGif } from "@/lib/reaction";
@@ -675,77 +675,35 @@ export default function Broadcast({
   useEffect(() => {
     if (!subsOn || (feed.kind !== "tv" && feed.kind !== "radio")) return;
     const node = feed.kind === "tv" ? video.current : audio.current;
-    const mime = captionMime();
     const radio = feed.kind === "radio";
-    if (!node || !mime) {
-      setCaptionNote(mime ? "Subtitles cannot hear this stream." : "This device cannot caption the stream.");
+    if (!node) {
+      setCaptionNote("Subtitles cannot hear this stream.");
       return;
     }
-    const ctrl = new AbortController();
-    let lastText = "";
-    const note = (value: string) => setCaptionNote((current) => (current === value ? current : value));
-    const run = async () => {
-      while (!ctrl.signal.aborted) {
-        if (document.hidden || node.paused || node.readyState < 2 || mutedRef.current) {
-          if (mutedRef.current && subsOnRef.current) note("Unmute the stream so subtitles can hear it.");
-          await wait(1500, ctrl.signal);
-          continue;
-        }
-        setCaptionNote((current) => (current.startsWith("Unmute") ? "" : current));
-        const stream = liveAudio(node);
-        if (!stream) {
-          note("Subtitles cannot hear this stream.");
-          await wait(8000, ctrl.signal);
-          continue;
-        }
-        let blob: Blob | null = null;
-        try {
-          blob = await recordClip(stream, mime, 3500, ctrl.signal, 12000);
-        } finally {
-          releaseAudio(stream);
-        }
-        if (ctrl.signal.aborted || !blob || blob.size < 800 || blob.size > 80_000) {
-          await wait(8000, ctrl.signal);
-          continue;
-        }
-        const lang = subLangRef.current;
-        const form = new FormData();
-        form.set("audio", blob, clipName(mime));
-        form.set("lang", lang);
-        blob = null;
-        try {
-          const response = await fetch("/api/captions", { method: "POST", body: form, signal: ctrl.signal });
-          const payload = await response.json().catch(() => ({})) as { text?: string; heard?: string; note?: string; error?: string };
-          if (ctrl.signal.aborted || lang !== subLangRef.current) continue;
-          if (!response.ok) {
-            note(payload.error || "Subtitles failed.");
-            await wait(20000, ctrl.signal);
-            continue;
-          }
-          note(payload.note || "");
-          const heard = payload.heard || "";
-          if (heard) setCaptionHeard((current) => (current === heard ? current : heard));
-          const text = (payload.text || "").replace(/\s+/g, " ").trim();
-          if (text && text !== lastText) {
-            lastText = text;
-            setCaption(text);
-            if (radio) {
-              setTranscript((current) => {
-                if (current[current.length - 1]?.text === text) return current;
-                return [...current, { id: `${Date.now()}`, at: Date.now(), source: heard, text, language: lang }].slice(-6);
-              });
-            }
-          }
-          await wait(12000, ctrl.signal);
-        } catch {
-          if (ctrl.signal.aborted) return;
-          note("Subtitles could not reach the caption service.");
-          await wait(20000, ctrl.signal);
-        }
+    let controller: LiveTranslationController | null = null;
+    const sync = () => {
+      if (document.hidden || node.paused || node.readyState < 2 || mutedRef.current) {
+        if (mutedRef.current && subsOnRef.current) setCaptionNote("Unmute the stream so subtitles can hear it.");
+        controller?.stop();
+        controller = null;
+        return;
       }
+      if (controller) return;
+      setCaptionNote((current) => (current.startsWith("Unmute") ? "" : current));
+      controller = new LiveTranslationController(node, () => subLangRef.current, (status) => {
+        setCaptionNote(status.note);
+        if (status.heard) setCaptionHeard(status.heard);
+        if (status.line) setCaption(status.line);
+        if (radio) setTranscript(status.transcript.slice(-6));
+      });
+      void controller.start();
     };
-    void run();
-    return () => ctrl.abort();
+    sync();
+    const timer = window.setInterval(sync, 700);
+    return () => {
+      window.clearInterval(timer);
+      controller?.stop();
+    };
   }, [subsOn, feed.kind, feed.id, feed.stream]);
 
   function openStation(nextId: string) {

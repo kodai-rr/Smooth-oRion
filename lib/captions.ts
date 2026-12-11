@@ -1,4 +1,3 @@
-import { completeChat } from "./llm";
 import { defaultModel, envKeyName, safeModel, safeProvider, type ProviderId } from "./models";
 import type { SessionData } from "./types";
 
@@ -117,22 +116,13 @@ export function heardName(code: string) {
   return HEARD_NAMES[key] || key.charAt(0).toUpperCase() + key.slice(1);
 }
 
-export async function captionFromAudio(keys: CaptionKeys, bytes: Uint8Array, mime: string, lang: string): Promise<CaptionLine> {
-  const original = !lang || lang === "orig";
-  const label = original ? "" : captionLabel(lang);
+export async function captionFromAudio(keys: CaptionKeys, bytes: Uint8Array, mime: string, _lang: string): Promise<CaptionLine> {
   const type = mime.split(";")[0].trim() || "audio/webm";
   if (keys.groq || keys.openai) {
     const heard = await transcribe(keys, bytes, type);
-    const name = heardName(heard.language);
-    if (!heard.text) return { text: "", heard: name };
-    if (original || name === label) return { text: heard.text, heard: name };
-    try {
-      return { text: await translate(keys, heard.text, name, label), heard: name };
-    } catch {
-      return { text: heard.text, heard: name, note: "Showing the original words. Translation failed." };
-    }
+    return { text: heard.text, heard: heardName(heard.language) };
   }
-  if (keys.gemini) return geminiCaption(keys.gemini, keys.chat?.provider === "gemini" ? keys.chat.model : "gemini-3.5-flash-lite", bytes, type, label);
+  if (keys.gemini) return geminiCaption(keys.gemini, keys.chat?.provider === "gemini" ? keys.chat.model : "gemini-3.5-flash-lite", bytes, type);
   throw new Error(MISSING);
 }
 
@@ -159,27 +149,8 @@ async function transcribe(keys: CaptionKeys, bytes: Uint8Array, mime: string) {
   }
 }
 
-async function translate(keys: CaptionKeys, transcript: string, heard: string, label: string) {
-  const chat = keys.chat;
-  if (!chat) throw new Error(MISSING);
-  const from = heard ? `The transcript is in ${heard}. ` : "";
-  try {
-    const text = await completeChat(chat, [
-      { role: "system", content: `You write on-screen captions. ${from}Translate the transcript into ${label}. Return only the spoken words in ${label}. If it is already in ${label}, return it unchanged. If there is no speech, return an empty reply.` },
-      { role: "user", content: transcript },
-    ]);
-    return clean(text);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "";
-    if (message.toLowerCase().includes("empty reply")) return "";
-    throw error;
-  }
-}
-
-async function geminiCaption(key: string, model: string, bytes: Uint8Array, mime: string, label: string): Promise<CaptionLine> {
-  const ask = label
-    ? `Listen to this audio. Detect the spoken language. Reply with JSON only: {"heard":"<language name>","text":"<spoken words translated into ${label}>"}. If there is no speech, use an empty text.`
-    : `Listen to this audio. Detect the spoken language. Reply with JSON only: {"heard":"<language name>","text":"<spoken words in that language>"}. If there is no speech, use an empty text.`;
+async function geminiCaption(key: string, model: string, bytes: Uint8Array, mime: string): Promise<CaptionLine> {
+  const ask = `Listen to this audio. Detect the spoken language. Reply with JSON only: {"heard":"<language name>","text":"<spoken words in that language>"}. If there is no speech, use an empty text.`;
   const payload = await postJson(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
     {

@@ -89,7 +89,7 @@ const lines = [
   "| ONNX Runtime Web | Microsoft | MIT | https://github.com/microsoft/onnxruntime | Yes, as a dependency of Transformers.js. |",
   "| Sherpa-ONNX | k2-fsa | Not audited as a dependency because it is not installed. | https://github.com/k2-fsa/sherpa-onnx | No. |",
   "",
-  "English translation of broadcast speech uses the Whisper translate task in the Whisper base model. Swahili and Filipino text translation uses the model key already saved in Account. That call is governed by the model provider's terms, not by Apache-2.0, and no Swahili or Filipino model weights are bundled.",
+  "English translation of broadcast speech uses the Whisper translate task in the Whisper base model. Station subtitles stay on that model and do not call a paid translator.",
   "",
 ];
 
