@@ -255,7 +255,17 @@ button { cursor: pointer; }
   background: var(--accent);
   transition: width 180ms ease;
 }
-.update-screen { display: grid; gap: 16px; padding: 8px 0 32px; }
+.update-screen {
+  display: grid;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior-y: auto;
+  align-content: start;
+  padding: 8px 40px calc(40px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+  scrollbar-width: thin;
+}
 .update-screen .update-log, .update-screen .update-progress { width: 100%; }
 .update-screen .card h2 { display: flex; align-items: center; gap: 8px; }
 .update-status[data-phase="failed"] h2 { color: var(--cinnabar-deep); }
@@ -3387,7 +3397,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   .nav button { flex: 1; justify-content: center; }
   .nav small { display: none; }
   .rail-foot { display: none; }
-  .stage-bar, .talk, .compose, .account, .dashboard, .banner, .rights { padding-left: 16px; padding-right: 16px; }
+  .stage-bar, .talk, .compose, .account, .dashboard, .banner, .rights, .update-screen { padding-left: 16px; padding-right: 16px; }
   .nav { overflow-x: auto; }
   .nav button { flex: 1 0 auto; }
   .banner { margin-left: 16px; margin-right: 16px; }
@@ -3552,7 +3562,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .app.shell-android .dashboard,
 .app.shell-android .account,
 .app.shell-android .update-screen {
-  padding: 4px 2px 20px;
+  padding: 4px 2px calc(36px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 .app.shell-android .dash-hero,
 .app.shell-android .card,
