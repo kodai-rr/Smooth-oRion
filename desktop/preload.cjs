@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld("SmoothOrion", {
   notify: (title, body) => { ipcRenderer.send("orion-notify", String(title || ""), String(body || "")); },
   setThreadOpen: () => {},
   setWide: (on) => { ipcRenderer.send("orion-wide", Boolean(on)); },
+  httpGet: (url) => ipcRenderer.invoke("orion-get", String(url || "")),
   httpPost: (url, body, contentType, authorization, apiKey) => ipcRenderer.invoke("orion-post", {
     url: String(url || ""),
     body: String(body || ""),

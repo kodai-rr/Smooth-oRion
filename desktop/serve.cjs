@@ -3,7 +3,7 @@ const https = require("node:https");
 const fs = require("node:fs");
 const path = require("node:path");
 const { lookup } = require("node:dns").promises;
-const { ALLOWED_POST, reserved } = require("./release-check.cjs");
+const { ALLOWED_POST, officialRelease, reserved } = require("./release-check.cjs");
 
 const TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -120,7 +120,150 @@ function readBody(request, limit) {
   });
 }
 
-function createShellServer(root) {
+function officialFeed(raw) {
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash
+    && url.hostname === "github.com"
+    && url.pathname === "/kodai-rr/Smooth-oRion/releases.atom";
+}
+
+function redirectHost(hostname) {
+  return hostname === "github.com"
+    || hostname === "release-assets.githubusercontent.com"
+    || hostname === "objects.githubusercontent.com"
+    || hostname === "github-releases.githubusercontent.com";
+}
+
+function getHttps(target, hops = 0) {
+  return new Promise((resolve) => {
+    let url;
+    try {
+      url = new URL(target);
+    } catch {
+      resolve(packed(400, "text/plain", "That address is not available."));
+      return;
+    }
+    const first = hops === 0;
+    if (first && !officialFeed(target)) {
+      resolve(packed(400, "text/plain", "That address is not available."));
+      return;
+    }
+    if (!first && (url.protocol !== "https:" || !redirectHost(url.hostname))) {
+      resolve(packed(502, "text/plain", "Could not reach GitHub"));
+      return;
+    }
+    publicHost(url.hostname).then((ok) => {
+      if (!ok) {
+        resolve(packed(400, "text/plain", "That address is not available."));
+        return;
+      }
+      const request = https.request({
+        protocol: "https:",
+        hostname: url.hostname,
+        path: `${url.pathname}${url.search}`,
+        method: "GET",
+        headers: { "User-Agent": "SmoothOrion", Accept: "application/atom+xml, application/xml, text/xml" },
+        timeout: 20000,
+      }, (response) => {
+        const location = response.headers.location;
+        if (response.statusCode >= 300 && response.statusCode < 400 && location && hops < 3) {
+          response.resume();
+          let next;
+          try {
+            next = new URL(location, url).href;
+          } catch {
+            resolve(packed(502, "text/plain", "Could not reach GitHub"));
+            return;
+          }
+          resolve(getHttps(next, hops + 1));
+          return;
+        }
+        const chunks = [];
+        let total = 0;
+        response.on("data", (chunk) => {
+          if (total >= 2_000_000) return;
+          const take = chunk.subarray(0, 2_000_000 - total);
+          chunks.push(take);
+          total += take.length;
+        });
+        response.on("end", () => {
+          const type = String(response.headers["content-type"] || "application/xml").split(";")[0];
+          resolve(packed(response.statusCode || 502, type, Buffer.concat(chunks)));
+        });
+      });
+      request.on("timeout", () => request.destroy(new Error("timed out")));
+      request.on("error", () => resolve(packed(502, "text/plain", "Could not reach GitHub")));
+      request.end();
+    }).catch(() => resolve(packed(400, "text/plain", "That address is not available.")));
+  });
+}
+
+function downloadOfficial(target, dest, onProgress, hops = 0) {
+  return new Promise((resolve, reject) => {
+    let url;
+    try {
+      url = new URL(target);
+    } catch {
+      reject(new Error("That download is not a Smooth Orion release."));
+      return;
+    }
+    if (hops === 0 && !officialRelease(target)) {
+      reject(new Error("That download is not a Smooth Orion release."));
+      return;
+    }
+    if (hops > 0 && (url.protocol !== "https:" || !redirectHost(url.hostname))) {
+      reject(new Error("Could not reach GitHub"));
+      return;
+    }
+    const request = https.request({
+      protocol: "https:",
+      hostname: url.hostname,
+      path: `${url.pathname}${url.search}`,
+      method: "GET",
+      headers: { "User-Agent": "SmoothOrion" },
+      timeout: 120000,
+    }, (response) => {
+      const location = response.headers.location;
+      if (response.statusCode >= 300 && response.statusCode < 400 && location && hops < 4) {
+        response.resume();
+        let next;
+        try {
+          next = new URL(location, url).href;
+        } catch {
+          reject(new Error("Could not reach GitHub"));
+          return;
+        }
+        resolve(downloadOfficial(next, dest, onProgress, hops + 1));
+        return;
+      }
+      if (response.statusCode !== 200) {
+        response.resume();
+        reject(new Error(`GitHub returned ${response.statusCode || 502}`));
+        return;
+      }
+      const total = Number(response.headers["content-length"]) || 0;
+      let got = 0;
+      const file = fs.createWriteStream(dest);
+      response.on("data", (chunk) => {
+        got += chunk.length;
+        if (total > 0) onProgress(Math.min(88, 8 + Math.round((got / total) * 80)));
+      });
+      response.pipe(file);
+      file.on("finish", () => file.close(() => resolve(dest)));
+      file.on("error", reject);
+    });
+    request.on("timeout", () => request.destroy(new Error("Could not reach GitHub")));
+    request.on("error", () => reject(new Error("Could not reach GitHub")));
+    request.end();
+  });
+}
+
+function createShellServer(root, port) {
   const server = http.createServer(async (request, response) => {
     const remote = request.socket.remoteAddress || "";
     if (remote !== "127.0.0.1" && remote !== "::ffff:127.0.0.1") {
@@ -179,11 +322,11 @@ function createShellServer(root) {
   });
   return new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(port, "127.0.0.1", () => {
       const address = server.address();
       resolve({ server, port: typeof address === "object" && address ? address.port : 0 });
     });
   });
 }
 
-module.exports = { createShellServer, packed, postHttps };
+module.exports = { createShellServer, packed, postHttps, getHttps, downloadOfficial, SHELL_PORT: 39241 };

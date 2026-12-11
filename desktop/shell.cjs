@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, Notification, shell } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
-const { createShellServer, postHttps } = require("./serve.cjs");
+const { createShellServer, postHttps, getHttps, downloadOfficial, SHELL_PORT } = require("./serve.cjs");
 const { officialRelease, studioPage } = require("./release-check.cjs");
 
 let window;
@@ -34,7 +34,7 @@ function openExternal(raw) {
 
 async function open() {
   const root = bundleRoot();
-  const started = await createShellServer(root);
+  const started = await createShellServer(root, SHELL_PORT);
   server = started.server;
   const icon = path.join(__dirname, "..", "build", "icon.png");
   window = new BrowserWindow({
@@ -85,8 +85,24 @@ if (!locked) {
         report({ progress: 100, log: "That download is not a Smooth Orion release.", error: true, done: true });
         return;
       }
-      openExternal(target);
-      report({ progress: 100, log: "The official release is opening so you can install it.", done: true });
+      const name = path.basename(new URL(target).pathname);
+      const dir = path.join(app.getPath("userData"), "updates");
+      fs.mkdirSync(dir, { recursive: true });
+      const dest = path.join(dir, name);
+      report({ progress: 8, log: "Downloading the official package." });
+      downloadOfficial(target, dest, (progress) => report({ progress, log: "Downloading the official package." }))
+        .then(() => shell.openPath(dest))
+        .then((opened) => {
+          if (opened) {
+            report({ progress: 100, log: opened, error: true, done: true });
+            return;
+          }
+          report({ progress: 100, log: "The official package is ready to install.", done: true });
+        })
+        .catch((error) => {
+          const message = error instanceof Error && error.message && error.message !== "fetch failed" ? error.message : "Could not reach GitHub";
+          report({ progress: 100, log: message, error: true, done: true });
+        });
     });
     ipcMain.on("orion-notify", (event, title, body) => {
       if (!own(event) || !Notification.isSupported()) return;
@@ -96,6 +112,10 @@ if (!locked) {
     });
     ipcMain.on("orion-wide", (event, on) => {
       if (own(event) && window && !window.isDestroyed()) window.setFullScreen(Boolean(on));
+    });
+    ipcMain.handle("orion-get", (event, url) => {
+      if (!own(event)) return "403\ntext/plain\n";
+      return getHttps(String(url || ""));
     });
     ipcMain.handle("orion-post", (event, payload) => {
       if (!own(event)) return "403\ntext/plain\n";

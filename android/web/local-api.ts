@@ -19,6 +19,7 @@ type Bridge = {
   openUrl?: (url: string) => void;
   beginInstall?: (url: string) => void;
   platform?: () => string;
+  httpGet?: (url: string) => string | Promise<string>;
   httpPost?: (url: string, body: string, contentType: string, authorization: string, apiKey: string) => string | Promise<string>;
 };
 
@@ -115,8 +116,12 @@ function newer(tag: string, current: string) {
 }
 
 async function releases() {
-  const response = await fetch(`${UPDATE_REPO}/releases.atom`, { headers: { Accept: "application/atom+xml" } });
-  if (!response.ok) throw new Error(`GitHub returned ${response.status}`);
+  const address = `${UPDATE_REPO}/releases.atom`;
+  const host = bridge();
+  const response = host && typeof host.httpGet === "function"
+    ? unpack(await host.httpGet(address))
+    : await fetch(address, { headers: { Accept: "application/atom+xml" } });
+  if (!response.ok) throw new Error(response.status === 502 ? "Could not reach GitHub" : `GitHub returned ${response.status}`);
   return parseReleaseFeed(await response.text());
 }
 
@@ -227,7 +232,8 @@ async function updateStatus() {
     const latest = list.find((item) => newer(item.tag, current)) ?? null;
     return json({ current, latest, releases: list.slice(0, 5), updateAvailable: Boolean(latest), repo: UPDATE_REPO, scheme: ADDRESS_SCHEME });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Could not reach GitHub";
+    const raw = error instanceof Error ? error.message : "";
+    const message = !raw || raw === "fetch failed" || raw === "Failed to fetch" ? "Could not reach GitHub" : raw;
     return json({ current, latest: null, releases: [], updateAvailable: false, error: message, repo: UPDATE_REPO, scheme: ADDRESS_SCHEME });
   }
 }
