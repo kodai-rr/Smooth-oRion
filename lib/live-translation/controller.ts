@@ -2,8 +2,8 @@
 
 import { RollingPcm, hasSpeech, resample, windowId } from "./audio";
 import { listenToBroadcast, stopBroadcastListen } from "./capture";
-import { WHISPER_MODEL, hearBroadcast, hearEnglish } from "./engines";
-import { freeStationLine } from "./languages";
+import { WHISPER_MODEL, hearBroadcast, hearEnglish, hearInLanguage } from "./engines";
+import { freeStationLine, nllbCode } from "./languages";
 import { OrderedTranslations, normalizeSpeech } from "./text";
 
 export type TranslationLine = {
@@ -45,6 +45,7 @@ export class LiveTranslationController {
     private readonly target: () => string,
     private readonly publish: (status: TranslationStatus) => void,
     private readonly blocked: () => "" | "muted" | "wait" = () => "",
+    private readonly spoken: () => string = () => "",
   ) {}
 
   async start() {
@@ -116,15 +117,19 @@ export class LiveTranslationController {
 
   private async finish(id: string, samples: Float32Array, target: string) {
     try {
-      const english = freeStationLine(target, "") === "english";
+      const hint = this.spoken();
+      const mode = freeStationLine(target, "");
       const report = (progress: number | null) => this.report(progress);
       let text = "";
       let sourceText = "";
-      if (english) {
-        text = await hearEnglish(samples, this.model, report);
+      if (mode === "english") {
+        text = await hearEnglish(samples, this.model, report, hint);
+        sourceText = text;
+      } else if (mode === "translate" && nllbCode(target)) {
+        text = await hearInLanguage(samples, this.model, report, hint, nllbCode(target));
         sourceText = text;
       } else {
-        const heard = await hearBroadcast(samples, this.model, report);
+        const heard = await hearBroadcast(samples, this.model, report, hint);
         text = heard.text;
         sourceText = heard.text;
       }

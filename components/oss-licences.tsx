@@ -7,7 +7,7 @@ type Row = { name: string; version: string; license: string; author: string; rep
 
 const MODELS = [
   ["Whisper base", "OpenAI", "MIT on github.com/openai/whisper. The Hugging Face card also says Apache-2.0.", "https://huggingface.co/Xenova/whisper-base", "Downloaded when translation is turned on. Not inside the installer."],
-  ["NLLB-200", "Meta", "CC-BY-NC-4.0", "https://huggingface.co/facebook/nllb-200-distilled-600M", "Not used. The model card does not allow commercial use."],
+  ["NLLB-200", "Meta", "CC-BY-NC-4.0", "https://huggingface.co/facebook/nllb-200-distilled-600M", "Downloaded only for a subtitle language other than English or Original. Not inside the installer. The app is not sold."],
   ["ONNX Runtime", "Microsoft", "MIT", "https://github.com/microsoft/onnxruntime", "Runs the Whisper model. Weights are separate."],
 ];
 

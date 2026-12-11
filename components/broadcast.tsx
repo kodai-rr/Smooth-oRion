@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Keyboard
 import { Captions, Check, ChevronLeft, CircleAlert, CircleDot, Clock, Globe, Heart, LoaderCircle, Lock, Maximize2, MessageSquare, Minimize2, PanelRightClose, PanelRightOpen, Pause, PictureInPicture2, Pin, Play, Radio, RectangleHorizontal, Share2, Star, Tv, Volume2, VolumeX, X } from "lucide-react";
 import { BROADCASTS, isStationRef, stationById, type FeedKind } from "@/lib/broadcast";
 import { CAPTION_LANGS } from "@/lib/captions";
+import { stationSpeech } from "@/lib/live-translation/languages";
 import { LiveTranslationController } from "@/lib/live-translation/controller";
 import { shellPhone } from "@/lib/shell-host";
 import { GIF_BYTES, GIF_EDGE, REACTION_GIFS, TEXT_LIMIT, gifEdge, reactionGif } from "@/lib/reaction";
@@ -331,6 +332,7 @@ export default function Broadcast({
   const [group, setGroup] = useState("");
   const [sections, setSections] = useState<Section[]>([]);
   const [groups, setGroups] = useState<string[]>([]);
+  const [genres, setGenres] = useState<string[]>([]);
   const [groupTotal, setGroupTotal] = useState(0);
   const [matchTotal, setMatchTotal] = useState(0);
   const [offset, setOffset] = useState(0);
@@ -366,6 +368,7 @@ export default function Broadcast({
   const wantPlay = useRef(false);
   const subsOnRef = useRef(false);
   const subLangRef = useRef("orig");
+  const speechHintRef = useRef("");
   const mutedRef = useRef(muted);
   subsOnRef.current = subsOn;
   subLangRef.current = subLang;
@@ -383,6 +386,7 @@ export default function Broadcast({
       still: undefined as string | undefined,
     };
   }, [guide, id]);
+  speechHintRef.current = stationSpeech(`${feed.credit} ${feed.title} ${feed.detail || ""}`);
   const choices = BROADCASTS.filter((item) => item.kind === kind && kinds.includes(item.kind));
 
   useEffect(() => {
@@ -522,9 +526,10 @@ export default function Broadcast({
       const params = new URLSearchParams({ source: src, q: query, group, offset: String(offset), limit: "48" });
       fetch(`/api/stations?${params}`)
         .then((response) => (response.ok ? response.json() : Promise.reject(new Error("list"))))
-        .then((body: { groups?: string[]; groupTotal?: number; total?: number; sections?: Section[] }) => {
+        .then((body: { groups?: string[]; genres?: string[]; groupTotal?: number; total?: number; sections?: Section[] }) => {
           if (cancelled) return;
           setGroups(Array.isArray(body.groups) ? body.groups : []);
+          setGenres(Array.isArray(body.genres) ? body.genres : []);
           setGroupTotal(Number(body.groupTotal) || 0);
           setMatchTotal(Number(body.total) || 0);
           const next = Array.isArray(body.sections) ? body.sections : [];
@@ -687,7 +692,7 @@ export default function Broadcast({
       if (mutedRef.current) return "muted";
       if (document.hidden || node.paused || node.readyState < 2) return "wait";
       return "";
-    });
+    }, () => speechHintRef.current);
     void controller.start();
     return () => {
       node.textTracks.removeEventListener("addtrack", hideEmbedded);
@@ -1153,7 +1158,7 @@ export default function Broadcast({
   const rows = lane === "all"
     ? ((group || query) ? catalogRows : (catalogRows.length ? catalogRows : studioRows.filter((item) => !blockedDefault(item.id, item.title))))
     : library.filter((item) => !query || `${item.title} ${item.group} ${item.country}`.toLowerCase().includes(query.toLowerCase()));
-  const topicNames = ["Anime", "K-drama", "News", "Sports", "Movies", "Entertainment"].filter((name) => groups.some((item) => item.toLowerCase() === name.toLowerCase()));
+  const topicNames = ["Anime", "K-drama", "News", "Sports", "Movies", "Entertainment"].filter((name) => genres.some((item) => item.toLowerCase() === name.toLowerCase()));
 
   function onGuideKey(event: KeyboardEvent) {
     if (!rows.length) return;
@@ -1470,7 +1475,7 @@ export default function Broadcast({
                 <StationIcon logo={row.logo} kind={row.kind} />
                 <span>
                   <strong>{row.title}</strong>
-                  <span>{row.id === feed.id ? phaseLabel : row.group || row.country || "Live"}</span>
+                  <span>{row.id === feed.id ? phaseLabel : row.group && row.country && row.group !== row.country ? `${row.group} · ${row.country}` : row.group || row.country || "Live"}</span>
                 </span>
               </button>
               <span className="air-row-meta">

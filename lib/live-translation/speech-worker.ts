@@ -1,4 +1,7 @@
 import { env, pipeline } from "@huggingface/transformers";
+import { nllbFromWhisper } from "./languages";
+
+const NLLB_MODEL = "Xenova/nllb-200-distilled-600M";
 
 type HearTask = "transcribe" | "translate";
 
@@ -8,6 +11,8 @@ type HearRequest = {
   samples: Float32Array;
   model: string;
   revision: string;
+  language?: string;
+  nllb?: string;
 };
 
 type Pipe = (audio: Float32Array, options: Record<string, unknown>) => Promise<{ text?: string; language?: string } | string>;
@@ -19,6 +24,7 @@ env.allowLocalModels = false;
 
 let pipe: Promise<Pipe> | null = null;
 let active = "";
+let translator: Promise<(text: string, options: Record<string, unknown>) => Promise<{ translation_text?: string }[] | { translation_text?: string }>> | null = null;
 const files = new Map<string, number>();
 let busy = false;
 const waiting: HearRequest[] = [];
@@ -54,15 +60,46 @@ async function hear(request: HearRequest) {
       return_timestamps: false,
       task: request.task,
     };
-    if (request.task === "translate") options.language = "english";
+    if (request.language) options.language = request.language;
     const result = await ready(request.samples, options);
-    const text = (typeof result === "string" ? result : result.text || "").replace(/\s+/g, " ").trim();
+    let text = (typeof result === "string" ? result : result.text || "").replace(/\s+/g, " ").trim();
     const language = typeof result === "string" ? "" : String(result.language || "");
+    const target = request.nllb || "";
+    const source = nllbFromWhisper(language) || nllbFromWhisper(request.language || "");
+    if (text && target && source && source !== target) text = await translate(request.id, text, source, target);
     post({ type: "result", id: request.id, text, language });
   } catch (error) {
     pipe = null;
     const message = error instanceof Error && error.message ? error.message : "The speech model did not load.";
     post({ type: "error", id: request.id, message });
+  }
+}
+
+function loadTranslator(id: number) {
+  if (translator) return translator;
+  files.clear();
+  translator = pipeline("translation", NLLB_MODEL, {
+    dtype: "q8",
+    progress_callback: (event: { status?: string; progress?: number; file?: string }) => {
+      if (event.status !== "progress" || !event.file) return;
+      files.set(event.file, Math.max(0, Math.min(100, event.progress || 0)));
+      const values = [...files.values()];
+      const progress = Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
+      post({ type: "progress", id, progress });
+    },
+  }).then((ready) => ready as unknown as (text: string, options: Record<string, unknown>) => Promise<{ translation_text?: string }[] | { translation_text?: string }>);
+  return translator;
+}
+
+async function translate(id: number, text: string, source: string, target: string) {
+  try {
+    const ready = await loadTranslator(id);
+    const result = await ready(text, { src_lang: source, tgt_lang: target });
+    const row = Array.isArray(result) ? result[0] : result;
+    return (row?.translation_text || text).replace(/\s+/g, " ").trim();
+  } catch (error) {
+    translator = null;
+    throw error;
   }
 }
 

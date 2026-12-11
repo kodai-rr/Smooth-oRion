@@ -3,14 +3,20 @@
 const WORKLET = `
 class OrionCapture extends AudioWorkletProcessor {
   process(inputs, outputs) {
-    const input = inputs[0] && inputs[0][0];
-    const output = outputs[0] && outputs[0][0];
-    if (input && output) {
-      output.set(input);
-      const copy = new Float32Array(input.length);
-      copy.set(input);
-      this.port.postMessage(copy);
+    const input = inputs[0] || [];
+    const output = outputs[0] || [];
+    const left = input[0];
+    const right = input[1] || left;
+    if (left && output[0]) output[0].set(left);
+    if (right && output[1]) output[1].set(right);
+    if (!left) return true;
+    const copy = new Float32Array(left.length);
+    if (right && right !== left && right.length === left.length) {
+      for (let index = 0; index < left.length; index += 1) copy[index] = (left[index] + right[index]) * 0.5;
+    } else {
+      copy.set(left);
     }
+    this.port.postMessage(copy);
     return true;
   }
 }
@@ -36,7 +42,16 @@ async function ensureWorklet(ctx: AudioContext) {
     workletReady = ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
   }
   await workletReady;
-  if (!worklet) worklet = new AudioWorkletNode(ctx, "orion-broadcast-capture");
+  if (!worklet) {
+    worklet = new AudioWorkletNode(ctx, "orion-broadcast-capture", {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [2],
+      channelCount: 2,
+      channelCountMode: "explicit",
+      channelInterpretation: "speakers",
+    });
+  }
   return worklet;
 }
 

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { RollingPcm, hasSpeech, resample, speechRatio } from "./audio.ts";
-import { freeStationLine, sameTarget } from "./languages.ts";
+import { freeStationLine, nllbFromWhisper, sameTarget, stationSpeech } from "./languages.ts";
+import { countryOf, isGenreName } from "../iptv.ts";
 import { OrderedTranslations, normalizeSpeech, subtitleLines } from "./text.ts";
 
 test("resampling keeps the duration", () => {
@@ -56,7 +57,16 @@ test("subtitles wrap and the same language is not translated again", () => {
   assert.equal(freeStationLine("en", "french"), "english");
   assert.equal(freeStationLine("en", "english"), "keep");
   assert.equal(freeStationLine("orig", "french"), "keep");
-  assert.equal(freeStationLine("fil", "english"), "keep");
+  assert.equal(freeStationLine("fil", "english"), "translate");
   assert.equal(freeStationLine("fr", "french"), "keep");
+  assert.equal(freeStationLine("ko", ""), "translate");
+  assert.equal(nllbFromWhisper("japanese"), "jpn_Jpan");
+  assert.equal(stationSpeech("Anime Animax"), "japanese");
+  assert.equal(stationSpeech("K-drama"), "korean");
+  assert.equal(stationSpeech("News"), "");
+  assert.equal(isGenreName("Anime"), true);
+  assert.equal(isGenreName("Japan"), false);
+  assert.equal(countryOf({ group: "Anime", country: "Japan" }), "Japan");
+  assert.equal(countryOf({ group: "K-drama", country: "K-drama" }), "");
   assert.equal(normalizeSpeech("Hello,  world!"), "hello world");
 });

@@ -67,7 +67,7 @@ function speechWorker() {
   return thread;
 }
 
-function ask(samples: Float32Array, task: HearTask, model: string, onProgress: LoadProgress) {
+function ask(samples: Float32Array, task: HearTask, model: string, onProgress: LoadProgress, language = "", nllb = "") {
   const quota = navigator.storage?.estimate ? navigator.storage.estimate() : null;
   const thread = speechWorker();
   const id = ++nextId;
@@ -76,13 +76,14 @@ function ask(samples: Float32Array, task: HearTask, model: string, onProgress: L
     pending.set(id, { resolve, reject, onProgress });
     void Promise.resolve(quota).then((estimate) => {
       const free = estimate && estimate.quota && estimate.usage != null ? estimate.quota - estimate.usage : Number.POSITIVE_INFINITY;
-      if (free < 250_000_000) {
+      const need = nllb ? 800_000_000 : 250_000_000;
+      if (free < need) {
         pending.delete(id);
-        reject(new Error("This device does not have enough free storage for the speech model."));
+        reject(new Error(nllb ? "This device does not have enough free storage for that subtitle language." : "This device does not have enough free storage for the speech model."));
         return;
       }
       onProgress(0);
-      thread.postMessage({ id, task, samples: copy, model, revision: model === WHISPER_MODEL ? WHISPER_REVISION : "" }, [copy.buffer]);
+      thread.postMessage({ id, task, samples: copy, model, revision: model === WHISPER_MODEL ? WHISPER_REVISION : "", language, nllb }, [copy.buffer]);
     }).catch((error) => {
       pending.delete(id);
       reject(error instanceof Error ? error : new Error("The speech model did not load."));
@@ -90,11 +91,16 @@ function ask(samples: Float32Array, task: HearTask, model: string, onProgress: L
   });
 }
 
-export async function hearBroadcast(samples: Float32Array, model: string, onProgress: LoadProgress): Promise<Heard> {
-  return ask(samples, "transcribe", model, onProgress);
+export async function hearBroadcast(samples: Float32Array, model: string, onProgress: LoadProgress, language = ""): Promise<Heard> {
+  return ask(samples, "transcribe", model, onProgress, language);
 }
 
-export async function hearEnglish(samples: Float32Array, model: string, onProgress: LoadProgress) {
-  const heard = await ask(samples, "translate", model, onProgress);
+export async function hearEnglish(samples: Float32Array, model: string, onProgress: LoadProgress, language = "") {
+  const heard = await ask(samples, "translate", model, onProgress, language);
+  return heard.text;
+}
+
+export async function hearInLanguage(samples: Float32Array, model: string, onProgress: LoadProgress, language: string, nllb: string) {
+  const heard = await ask(samples, "transcribe", model, onProgress, language, nllb);
   return heard.text;
 }

@@ -17,21 +17,54 @@ const SOURCES: Record<CatalogSource, string> = {
 
 const ID = /^(free|org|radio):[A-Za-z0-9][A-Za-z0-9._@+-]{0,80}$/;
 const TTL = 15 * 60 * 1000;
+export const GENRE_NAMES = ["Anime", "K-drama", "News", "Sports", "Movies", "Entertainment"] as const;
+
+export function isGenreName(value: string) {
+  return (GENRE_NAMES as readonly string[]).includes(value);
+}
+
+export function countryOf(item: { group: string; country: string }) {
+  const country = item.country.trim();
+  if (!country || isGenreName(country)) return "";
+  if (isGenreName(item.group)) return country;
+  return country || item.group.trim();
+}
+
 const POOL_LANES = [
   {
     url: "https://iptv-org.github.io/iptv/categories/animation.m3u",
     group: "Anime",
-    match: /anime|animax|aniplus/i,
+    match: /anime|animax|aniplus|anione/i,
   },
   {
     url: "https://iptv-org.github.io/iptv/categories/series.m3u",
     group: "K-drama",
-    match: /k-drama|kdrama|korean drama|dramas coreanos|mbc drama usa/i,
+    match: /k-drama|kdrama|korean drama|dramas coreanos|mbc drama|kbs drama|sbs drama/i,
   },
   {
     url: "https://iptv-org.github.io/iptv/languages/kor.m3u",
     group: "K-drama",
-    match: /k-drama|kdrama|korean drama|mbc drama usa|mbc america/i,
+    match: /k-drama|kdrama|korean drama|mbc drama|kbs drama|sbs drama/i,
+  },
+  {
+    url: "https://iptv-org.github.io/iptv/categories/news.m3u",
+    group: "News",
+    match: /./,
+  },
+  {
+    url: "https://iptv-org.github.io/iptv/categories/sports.m3u",
+    group: "Sports",
+    match: /./,
+  },
+  {
+    url: "https://iptv-org.github.io/iptv/categories/movies.m3u",
+    group: "Movies",
+    match: /./,
+  },
+  {
+    url: "https://iptv-org.github.io/iptv/categories/entertainment.m3u",
+    group: "Entertainment",
+    match: /./,
   },
 ];
 const RADIO_API = "https://de1.api.radio-browser.info/json";
@@ -98,7 +131,7 @@ function relayed(stream: string) {
 
 async function liveStream(stream: string) {
   try {
-    const response = await fetch(stream, { cache: "no-store", signal: AbortSignal.timeout(8000) });
+    const response = await fetch(stream, { cache: "no-store", signal: AbortSignal.timeout(4500) });
     if (!response.ok || !response.body) return false;
     const reader = response.body.getReader();
     const { value } = await reader.read();
@@ -109,28 +142,48 @@ async function liveStream(stream: string) {
   }
 }
 
-async function poolChannels() {
-  const found: CatalogChannel[] = [];
-  const seen = new Set<string>();
-  for (const lane of POOL_LANES) {
-    try {
-      const response = await fetch(lane.url, { cache: "no-store" });
-      if (!response.ok) continue;
-      for (const item of parsePlaylist(await response.text(), "org")) {
-        if (!lane.match.test(`${item.title} ${item.id}`)) continue;
-        if (relayed(item.stream) || seen.has(item.stream)) continue;
-        const slug = `pool${lane.group === "Anime" ? "Anime" : "Kdrama"}${item.id.slice("org:".length)}`.replace(/[^A-Za-z0-9._@+-]/g, "").slice(0, 80);
-        const id = `org:${slug}`;
-        if (!ID.test(id)) continue;
-        seen.add(item.stream);
-        found.push({ ...item, id, group: lane.group, country: lane.group });
-      }
-    } catch {
-      continue;
+async function laneChannels(lane: (typeof POOL_LANES)[number], seen: Set<string>) {
+  const response = await fetch(lane.url, { cache: "no-store" });
+  if (!response.ok) return [];
+  const queued: CatalogChannel[] = [];
+  for (const item of parsePlaylist(await response.text(), "org")) {
+    if (!lane.match.test(`${item.title} ${item.id}`)) continue;
+    if (/\[Geo-blocked\]|\[Not 24\/7\]/i.test(item.title)) continue;
+    if (relayed(item.stream) || seen.has(item.stream)) continue;
+    const slug = `pool${lane.group.replace(/[^A-Za-z0-9]/g, "")}${item.id.slice("org:".length)}`.replace(/[^A-Za-z0-9._@+-]/g, "").slice(0, 80);
+    const id = `org:${slug}`;
+    if (!ID.test(id)) continue;
+    seen.add(item.stream);
+    queued.push({ ...item, id, group: lane.group, country: countryOf(item) });
+    if (queued.length >= 8) break;
+  }
+  const playable: CatalogChannel[] = [];
+  for (let index = 0; index < queued.length && playable.length < 4; index += 4) {
+    const batch = await Promise.all(queued.slice(index, index + 4).map(async (item) => (await liveStream(item.stream)) ? item : null));
+    for (const item of batch) {
+      if (item && playable.length < 4) playable.push(item);
     }
   }
-  const checked = await Promise.all(found.map(async (item) => (await liveStream(item.stream)) ? item : null));
-  return checked.filter((item): item is CatalogChannel => Boolean(item));
+  return playable;
+}
+
+async function poolChannels() {
+  const seen = new Set<string>();
+  const lanes = await Promise.all(POOL_LANES.map(async (lane) => {
+    try {
+      return await laneChannels(lane, seen);
+    } catch {
+      return [];
+    }
+  }));
+  const found: CatalogChannel[] = [];
+  const streams = new Set<string>();
+  for (const item of lanes.flat()) {
+    if (streams.has(item.stream)) continue;
+    streams.add(item.stream);
+    found.push(item);
+  }
+  return found;
 }
 
 async function load(source: CatalogSource) {
@@ -218,6 +271,7 @@ async function listRadio(query: { q?: string; group?: string; offset?: number; l
       total: matched.length,
       groupTotal: names.length,
       groups: names,
+      genres: [] as string[],
       sections: [{ name: group, total: matched.length, channels: matched.slice(offset, offset + limit).map(present) }],
     };
   }
@@ -230,6 +284,7 @@ async function listRadio(query: { q?: string; group?: string; offset?: number; l
       total: matched.length,
       groupTotal: names.length,
       groups: names,
+      genres: [] as string[],
       sections: [{ name: "Results", total: matched.length, channels: matched.slice(offset, offset + limit).map(present) }],
     };
   }
@@ -243,6 +298,7 @@ async function listRadio(query: { q?: string; group?: string; offset?: number; l
     total: countries.length,
     groupTotal: countries.length,
     groups: names,
+    genres: [] as string[],
     sections,
   };
 }
@@ -257,15 +313,17 @@ async function catalogChannels(source: CatalogSource) {
   if (source !== "free") return channels;
   const org = await load("org");
   const seen = new Set(channels.map((item) => item.stream));
-  const lanes = org.filter((item) => (item.group === "Anime" || item.group === "K-drama") && !seen.has(item.stream));
+  const lanes = org.filter((item) => isGenreName(item.group) && !seen.has(item.stream));
   for (const item of lanes) seen.add(item.stream);
   const philippines = org.filter((item) => (item.group === "Philippines" || item.country === "Philippines") && item.stream.startsWith("https://") && !seen.has(item.stream));
   return [...lanes, ...philippines, ...channels];
 }
 
-function countryOrder(names: string[]) {
-  const front = ["Anime", "K-drama", "Philippines"].filter((name) => names.includes(name));
-  return [...front, ...names.filter((name) => !front.includes(name))];
+function sectionOrder(names: string[]) {
+  const genres = GENRE_NAMES.filter((name) => names.includes(name));
+  const countries = names.filter((name) => !isGenreName(name));
+  const front = ["Philippines"].filter((name) => countries.includes(name));
+  return [...genres, ...front, ...countries.filter((name) => !front.includes(name))];
 }
 
 export async function listChannels(source: CatalogSource, query: { q?: string; group?: string; offset?: number; limit?: number }) {
@@ -273,23 +331,33 @@ export async function listChannels(source: CatalogSource, query: { q?: string; g
   const channels = await catalogChannels(source);
   const needle = (query.q || "").trim().toLowerCase();
   const group = (query.group || "").trim();
-  const allNames: string[] = [];
-  const seenNames = new Set<string>();
+  const countries: string[] = [];
+  const seenCountries = new Set<string>();
+  const presentGenres: string[] = [];
+  const seenGenres = new Set<string>();
   for (const item of channels) {
-    const name = item.group || "Other";
-    if (seenNames.has(name)) continue;
-    seenNames.add(name);
-    allNames.push(name);
+    if (isGenreName(item.group) && !seenGenres.has(item.group)) {
+      seenGenres.add(item.group);
+      presentGenres.push(item.group);
+    }
+    const place = isGenreName(item.group) ? countryOf(item) : (item.group || "Other");
+    if (!place || isGenreName(place) || seenCountries.has(place)) continue;
+    seenCountries.add(place);
+    countries.push(place);
   }
+  const genres = GENRE_NAMES.filter((name) => presentGenres.includes(name));
   const matched = channels.filter((item) => {
-    if (group && item.group !== group) return false;
+    if (group) {
+      const hit = isGenreName(group) ? item.group === group : countryOf(item) === group || item.group === group;
+      if (!hit) return false;
+    }
     if (!needle) return true;
     return `${item.title} ${item.group} ${item.country}`.toLowerCase().includes(needle);
   });
   const buckets = new Map<string, CatalogChannel[]>();
   const order: string[] = [];
   for (const item of matched) {
-    const name = item.group || "Other";
+    const name = isGenreName(item.group) ? item.group : (countryOf(item) || item.group || "Other");
     const bucket = buckets.get(name);
     if (bucket) bucket.push(item);
     else {
@@ -298,7 +366,7 @@ export async function listChannels(source: CatalogSource, query: { q?: string; g
     }
   }
   const offset = Math.max(0, query.offset || 0);
-  const groups = allNames;
+  const groups = countries;
   if (needle) {
     const limit = Math.min(80, Math.max(1, query.limit || 48));
     return {
@@ -306,26 +374,30 @@ export async function listChannels(source: CatalogSource, query: { q?: string; g
       total: matched.length,
       groupTotal: groups.length,
       groups,
+      genres,
       sections: [{ name: "Results", total: matched.length, channels: matched.slice(offset, offset + limit).map(present) }],
     };
   }
   if (group) {
-    const items = buckets.get(group) ?? [];
+    const items = matched;
     const limit = Math.min(80, Math.max(1, query.limit || 48));
     return {
       source,
       total: items.length,
       groupTotal: groups.length,
       groups,
+      genres,
       sections: [{ name: group, total: items.length, channels: items.slice(offset, offset + limit).map(present) }],
     };
   }
-  const page = countryOrder(order).slice(offset, offset + 12);
+  const ordered = sectionOrder(order);
+  const page = ordered.slice(offset, offset + 12);
   return {
     source,
     total: matched.length,
-    groupTotal: groups.length,
+    groupTotal: ordered.length,
     groups,
+    genres,
     sections: page.map((name) => {
       const items = buckets.get(name) ?? [];
       return { name, total: items.length, channels: items.slice(0, 8).map(present) };

@@ -48,7 +48,7 @@ Smooth Orion's own code is Apache License 2.0, SPDX `Apache-2.0`, copyright 2026
 
 Apache 2.0 is the project licence because it allows use, modification, and distribution, including commercial distribution, and it includes a patent grant. People who distribute the code must keep this licence, keep `NOTICE`, and mark files they changed. It does not grant trademark rights. It does not cover third-party libraries or model weights, and it is not a privacy policy.
 
-Other licences stay on their own components. Whisper and ONNX Runtime are MIT. NLLB-200 is CC-BY-NC-4.0 and is not included. libvips is LGPL-3.0-or-later and is not relicensed. The inventory is `THIRD_PARTY_NOTICES.md`, and the same list is under Settings → About → Open source licences. Run `npm run licenses` after dependency changes.
+Other licences stay on their own components. Whisper and ONNX Runtime are MIT. NLLB-200 is CC-BY-NC-4.0 and is downloaded only when a subtitle language other than English or Original is chosen. The app is not sold. libvips is LGPL-3.0-or-later and is not relicensed. The inventory is `THIRD_PARTY_NOTICES.md`, and the same list is under Settings → About → Open source licences. Run `npm run licenses` after dependency changes.
 
 Source is at https://github.com/kodai-rr/wildcardProjectnexim. Releases are at https://github.com/kodai-rr/Smooth-oRion.
 
