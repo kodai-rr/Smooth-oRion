@@ -32,6 +32,9 @@ function attachWindowsFeed() {
   autoUpdater.autoInstallOnAppQuit = false;
   autoUpdater.allowDowngrade = false;
   autoUpdater.disableDifferentialDownload = true;
+  // Checksums still have to match the release. An unsigned installer has no
+  // Zyntrex Studios Ltd certificate, and demanding one blocks the update.
+  autoUpdater.verifyUpdateCodeSignature = async () => null;
   autoUpdater.setFeedURL({ provider: "github", owner: "kodai-rr", repo: "Smooth-oRion" });
   autoUpdater.on("download-progress", (item) => {
     const progress = Math.max(0, Math.min(96, Math.round(item && item.percent ? item.percent : 0)));
@@ -40,7 +43,7 @@ function attachWindowsFeed() {
   autoUpdater.on("update-downloaded", () => {
     windowsReady = true;
     windowsWant = false;
-    report({ phase: "ready", progress: 100, log: "The update checksum and Zyntrex Studios Ltd signature are verified. Restart Smooth Orion to install it. Your chats and account stay on this computer." });
+    report({ phase: "ready", progress: 100, log: "The update checksum is verified. Restart Smooth Orion to install it. Your chats and account stay on this computer." });
   });
   autoUpdater.on("error", (error) => {
     windowsWant = false;

@@ -1,4 +1,5 @@
 const version = process.env.ORION_VERSION || require("../package.json").version;
+const signed = Boolean(process.env.CSC_LINK && process.env.CSC_KEY_PASSWORD);
 
 module.exports = {
   appId: "studio.smoothorion.desktop",
@@ -62,11 +63,12 @@ module.exports = {
   },
   win: {
     icon: "build/icon.ico",
-    // SmartScreen reads the signature. Signing runs when CSC_LINK is set.
-    // Without that certificate the installer still builds, and SmartScreen shows Unknown publisher.
-    forceCodeSigning: Boolean(process.env.CSC_LINK && process.env.CSC_KEY_PASSWORD),
+    // The installed app refuses an update unless this name is in the signature.
+    // An unsigned build must not advertise a publisher, or every update is rejected.
+    verifyUpdateCodeSignature: signed,
+    forceCodeSigning: signed,
     signtoolOptions: {
-      publisherName: "Zyntrex Studios Ltd",
+      publisherName: signed ? "Zyntrex Studios Ltd" : null,
     },
     target: [
       { target: "zip", arch: ["x64"] },
