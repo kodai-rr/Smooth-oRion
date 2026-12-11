@@ -29,7 +29,7 @@ for (const target of targets) {
   try {
     if (target === "mac-arm64" || target === "mac-x64") {
       const arch = target === "mac-arm64" ? "arm64" : "x64";
-      await run("npx", ["electron-builder", "--config", "desktop/electron-shell.cjs", "--mac", "dmg,zip", `--${arch}`, "--publish", "never"], {
+      await run("npx", ["electron-builder", "--config", "desktop/electron-shell.cjs", "--mac", "dmg", "--mac", "zip", `--${arch}`, "--publish", "never"], {
         ORION_VERSION: version,
       });
       const app = await macApp(arch);
