@@ -31,8 +31,21 @@ module.exports = {
   },
   win: {
     icon: "build/icon.ico",
-    target: ["zip"],
+    target: [
+      { target: "zip", arch: ["x64"] },
+      { target: "nsis", arch: ["x64"] },
+    ],
     artifactName: "Smooth-Orion-windows-${version}.${ext}",
+  },
+  nsis: {
+    oneClick: false,
+    perMachine: false,
+    allowToChangeInstallationDirectory: true,
+    createDesktopShortcut: true,
+    createStartMenuShortcut: true,
+    shortcutName: "Smooth Orion",
+    deleteAppDataOnUninstall: false,
+    artifactName: "Smooth-Orion-windows-x64-${version}.exe",
   },
   dmg: {
     title: "Smooth Orion ${version}",

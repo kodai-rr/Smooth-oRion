@@ -36,7 +36,7 @@ for (const target of targets) {
       continue;
     }
     if (target === "windows") {
-      await run("npx", ["electron-builder", "--config", "desktop/electron-shell.cjs", "--win", "zip", "--x64", "--publish", "never"], {
+      await run("npx", ["electron-builder", "--config", "desktop/electron-shell.cjs", "--win", "--x64", "--publish", "never"], {
         CSC_IDENTITY_AUTO_DISCOVERY: "false",
         ORION_VERSION: version,
       });

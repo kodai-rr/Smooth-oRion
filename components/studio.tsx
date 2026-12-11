@@ -11,7 +11,7 @@ import { loadFriends, loadPortraits, loadPrefs, type KeptFriend } from "@/lib/ch
 import { modelLabel, PROVIDERS, type ProviderId } from "@/lib/models";
 import pkg from "@/package.json";
 import { keptHandle } from "@/lib/name-chain";
-import { releaseAsset, shellPlatform } from "@/lib/shell-host";
+import { releaseAsset, releaseInstaller, shellPlatform } from "@/lib/shell-host";
 import { smonHandle } from "@/lib/smon";
 import {
   AlertCircle,
@@ -1033,7 +1033,10 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               <p>Installed {version}. Releases come from kodai-rr/Smooth-oRion.</p>
               {updateLogs.length ? <p className="update-now" data-tone={updateLogs[updateLogs.length - 1].tone}>{updateLogs[updateLogs.length - 1].text}</p> : null}
               {(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes ? (
-                <p className="release-notes">{(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes}</p>
+                <details className="release-notes">
+                  <summary>Release notes</summary>
+                  <p>{(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes}</p>
+                </details>
               ) : null}
               <div className="row">
                 <button className="secondary" type="button" aria-label="Check for updates" data-fresh={fresh ? "true" : "false"} disabled={checking || applying} onClick={() => void checkForUpdates()}>
@@ -1047,6 +1050,15 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 {packaged && updateInfo?.updateAvailable && updateInfo.latest ? (
                   <button className="secondary" type="button" onClick={() => openPackage(updateInfo.latest?.tag || "")}>
                     Download package
+                  </button>
+                ) : null}
+                {(updateInfo?.latest ?? updateInfo?.releases?.[0]) ? (
+                  <button className="secondary" type="button" onClick={() => {
+                    const tag = (updateInfo?.latest ?? updateInfo?.releases?.[0])?.tag || "";
+                    const file = releaseInstaller("windows", tag.replace(/^v/, ""));
+                    if (file) openExternal(`https://github.com/kodai-rr/Smooth-oRion/releases/download/${tag}/${file}`);
+                  }}>
+                    Windows 64-bit installer
                   </button>
                 ) : null}
               </div>
@@ -1073,7 +1085,12 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                     <li key={item.tag}>
                       <a href={item.url} target="_blank" rel="noreferrer" onClick={(event) => { if (packaged) { event.preventDefault(); openExternal(item.url); } }}>{item.name || item.tag}</a>
                       <span>{item.tag}{releaseWhen(item.publishedAt) ? ` · ${releaseWhen(item.publishedAt)}` : ""}</span>
-                      {item.notes ? <p className="release-notes">{item.notes}</p> : null}
+                      {item.notes ? (
+                        <details className="release-notes">
+                          <summary>Release notes</summary>
+                          <p>{item.notes}</p>
+                        </details>
+                      ) : null}
                     </li>
                   ))}
                 </ul>

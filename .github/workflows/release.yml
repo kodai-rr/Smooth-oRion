@@ -125,6 +125,7 @@ jobs:
             "dist-installers/Smooth-Orion-mac-arm64-${version}.dmg" \
             "dist-installers/Smooth-Orion-mac-x64-${version}.dmg" \
             "dist-installers/Smooth-Orion-windows-${version}.zip" \
+            "dist-installers/Smooth-Orion-windows-x64-${version}.exe" \
             --repo "$GITHUB_REPOSITORY" \
             --clobber
 

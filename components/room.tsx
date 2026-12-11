@@ -16,7 +16,17 @@ import { addProbe, type Posture } from "@/lib/posture";
 import { assignLinkGuest, burnGuest, clearLinkGuest, ensureSmon, linkGuestName, replaceLinkGuest, smonHandle } from "@/lib/smon";
 
 type Quote = { id: string; name: string; text: string };
-type Line = { id: string; peerId: string; name: string; text: string; self: boolean; at: number; quote?: Quote; sent?: boolean };
+type Line = { id: string; peerId: string; name: string; text: string; self: boolean; at: number; quote?: Quote; sent?: boolean; who?: string };
+type CallVia = "room" | "direct" | "link";
+type CallMedia = { addStream: (stream: MediaStream, options?: { target?: string }) => void; removeStream: (stream: MediaStream, options?: { target?: string }) => void };
+type FriendPipe = {
+  key: CryptoKey;
+  send: (payload: import("@/lib/room-seal").SealedMessage) => Promise<void>;
+  leave: () => Promise<void>;
+  peers: () => number;
+  peerId: () => string;
+  media: CallMedia;
+};
 const REACTS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
 function clockLabel(at: number) {
@@ -259,7 +269,9 @@ export default function Room({
   const [portraits, setPortraits] = useState<Record<string, string>>({});
   const [localCall, setLocalCall] = useState<MediaStream | null>(null);
   const [remoteCall, setRemoteCall] = useState<MediaStream | null>(null);
-  const [callAsk, setCallAsk] = useState<{ name: string; kind: "audio" | "video" } | null>(null);
+  const [callAsk, setCallAsk] = useState<{ name: string; kind: "audio" | "video"; peerId?: string; via?: CallVia } | null>(null);
+  const [callPhase, setCallPhase] = useState<"outgoing" | "incoming" | "live" | null>(null);
+  const [callName, setCallName] = useState("");
   const [callKind, setCallKind] = useState<"audio" | "video" | null>(null);
   const [unread, setUnread] = useState({ public: 0, private: 0 });
   const [reactOpen, setReactOpen] = useState<string | null>(null);
@@ -317,7 +329,11 @@ export default function Room({
   const lastType = useRef(0);
   const typeTimers = useRef<Record<string, number>>({});
   const seenSent = useRef(new Set<string>());
-  const callRoomRef = useRef<{ addStream: (stream: MediaStream, options?: { target?: string }) => void; removeStream: (stream: MediaStream, options?: { target?: string }) => void } | null>(null);
+  const callRoomRef = useRef<CallMedia | null>(null);
+  const callMediaRef = useRef<CallMedia | null>(null);
+  const pendingRemote = useRef<MediaStream | null>(null);
+  const signalPeerRef = useRef("");
+  const callViaRef = useRef<CallVia>("room");
   const localCallRef = useRef<MediaStream | null>(null);
   const streamSend = useRef<((payload: SealedMessage) => Promise<void>) | null>(null);
   const streamGifSend = useRef<((payload: { id: string; i: number; n: number; b64: string }) => Promise<void>) | null>(null);
@@ -345,11 +361,12 @@ export default function Room({
   const removeFriendRef = useRef<(friend: KeptFriend, block: boolean, silent?: boolean) => void>(() => {});
   const rememberPhotoRef = useRef<(name: string, photo: string) => void>(() => {});
   const flushFriendRef = useRef<(room: string, key: CryptoKey, send: (payload: SealedMessage) => Promise<void>, peers: () => number) => Promise<void>>(async () => {});
-  const friendLinks = useRef(new Map<string, { key: CryptoKey; send: (payload: SealedMessage) => Promise<void>; leave: () => Promise<void>; peers: () => number }>());
-  const friendDirects = useRef(new Map<string, { key: CryptoKey; send: (payload: SealedMessage) => Promise<void>; leave: () => Promise<void>; peers: () => number }>());
+  const friendLinks = useRef(new Map<string, FriendPipe>());
+  const friendDirects = useRef(new Map<string, FriendPipe>());
   const friendLinkStarting = useRef(new Set<string>());
   const friendDirectStarting = useRef(new Set<string>());
   const privatePeerCount = useRef(0);
+  const privatePeerIds = useRef<string[]>([]);
   const trustRef = useRef<TrustBook>({ bonds: [], events: [], privacy: { discover: "room", silentDecline: false } });
   const blockedFriendsRef = useRef<KeptFriend[]>([]);
   const nameRef = useRef("");
@@ -587,7 +604,8 @@ export default function Room({
         const key = publicKey.current?.key;
         const send = publicSend.current;
         if (!key || !send || !nameRef.current) return;
-        void sealNote({ name: nameRef.current, text: "", at: Date.now(), kind: "hello" }, key).then((note) => send(note));
+        const face = prefsRef.current.photo ? { photo: prefsRef.current.photo } : {};
+        void sealNote({ name: nameRef.current, text: "", at: Date.now(), kind: "hello", ...face }, key).then((note) => send(note));
       };
       announceRef.current = announce;
       const yieldName = (blocked?: string) => {
@@ -729,6 +747,7 @@ export default function Room({
             id: message.id || crypto.randomUUID(),
             peerId: context.peerId,
             name: handle,
+            who: handle,
             text: showText(message.text),
             self: false,
             at: Date.now(),
@@ -969,6 +988,7 @@ export default function Room({
     const secret = secretRef.current;
     if (friendRoom ? roomLabel.length < 2 : roomLabel.length < 2 || secret.length < 8) return;
     let cancelled = false;
+    const faceTimers: number[] = [];
     if (friendRoom) {
       const held = friendLinks.current.get(roomLabel);
       if (held) {
@@ -1009,7 +1029,16 @@ export default function Room({
       selfIdRef.current = selfId;
       const room = joinRoom({ appId: APP_ID, password: channel.password, rtcPolyfill: sealedPeerConnection() }, channel.roomId);
       callRoomRef.current = room;
-      room.onPeerStream = (stream: MediaStream) => setRemoteCall(stream);
+      room.onPeerStream = (stream: MediaStream) => {
+        pendingRemote.current = stream;
+        setCallPhase((phase) => {
+          if (phase === "outgoing" || phase === "live") {
+            setRemoteCall(stream);
+            return "live";
+          }
+          return phase;
+        });
+      };
       leave = () => room.leave();
       if (cancelled) {
         void room.leave();
@@ -1100,6 +1129,8 @@ export default function Room({
               }
               return;
             }
+            signalPeerRef.current = context.peerId;
+            callViaRef.current = "room";
             signalRef.current("private", handle, message.text);
             return;
           }
@@ -1108,6 +1139,7 @@ export default function Room({
             id: message.id || crypto.randomUUID(),
             peerId: context.peerId,
             name: message.show || handle,
+            who: handle,
             text: showText(message.text),
             self: false,
             at: message.at || Date.now(),
@@ -1123,16 +1155,25 @@ export default function Room({
           standInReplyRef.current("private", line);
         });
       };
-      room.onPeerJoin = () => {
-        const count = Object.keys(room.getPeers()).length;
-        privatePeerCount.current = count;
-        setPrivatePeers(count);
+      const shareFace = () => {
+        const photo = prefsRef.current.photo;
+        if (!photo) return;
+        void sealNote({ name: smonHandle(nameRef.current), text: prefsRef.current.online ? "" : "quiet", at: Date.now(), kind: "hello", show: prefsRef.current.display, photo }, channel.key).then((sealed) => chat.send(sealed));
+      };
+      room.onPeerJoin = (peerId?: string) => {
+        const ids = Object.keys(room.getPeers());
+        if (peerId && !ids.includes(peerId)) ids.push(peerId);
+        privatePeerIds.current = ids;
+        privatePeerCount.current = ids.length;
+        setPrivatePeers(ids.length);
+        shareFace();
+        faceTimers.push(window.setTimeout(shareFace, 600));
         if (roomLabel.startsWith("friends-")) void flushFriendRef.current(roomLabel, channel.key, (payload) => chat.send(payload), () => Object.keys(room.getPeers()).length);
       };
       room.onPeerLeave = (peerId) => {
-        const count = Object.keys(room.getPeers()).length;
-        privatePeerCount.current = count;
-        setPrivatePeers(count);
+        privatePeerIds.current = Object.keys(room.getPeers()).filter((id) => id !== peerId);
+        privatePeerCount.current = privatePeerIds.current.length;
+        setPrivatePeers(privatePeerIds.current.length);
         setPrivatePeople((current) => current.filter((person) => person.id !== peerId));
         setMenu((current) => (current?.id === peerId ? null : current));
       };
@@ -1149,6 +1190,7 @@ export default function Room({
     });
     return () => {
       cancelled = true;
+      for (const timer of faceTimers) window.clearTimeout(timer);
       callRoomRef.current = null;
       localCallRef.current?.getTracks().forEach((track) => track.stop());
       localCallRef.current = null;
@@ -1159,8 +1201,13 @@ export default function Room({
       privateKey.current = null;
       setPrivateReady(false);
       privatePeerCount.current = 0;
+      privatePeerIds.current = [];
       setPrivatePeers(0);
       setCallKind(null);
+      setCallAsk(null);
+      setCallPhase(null);
+      pendingRemote.current = null;
+      callMediaRef.current = null;
       privateLinesRef.current = [];
       setPrivateLines([]);
       setActivities([]);
@@ -1302,7 +1349,23 @@ export default function Room({
       return;
     }
     if (which === "private" && (text === "call:ask" || text === "call:ask:video" || text === "call:ask:audio")) {
-      setCallAsk({ name, kind: text === "call:ask:audio" ? "audio" : "video" });
+      if (smonHandle(name) === smonHandle(nameRef.current)) return;
+      const kind = text === "call:ask:audio" ? "audio" as const : "video" as const;
+      const via = callViaRef.current;
+      const peerId = signalPeerRef.current;
+      setCallName(name);
+      setCallAsk((current) => {
+        const next = { name, kind, peerId, via };
+        if (!current || current.name !== name) return next;
+        const rank = { room: 3, direct: 2, link: 1 };
+        return rank[via] > rank[current.via || "link"] ? next : current;
+      });
+      setCallPhase((phase) => (phase === "outgoing" || phase === "live" ? phase : "incoming"));
+      return;
+    }
+    if (text === "call:accept" && which === "private") {
+      setCallPhase("live");
+      if (pendingRemote.current) setRemoteCall(pendingRemote.current);
       return;
     }
     if (text === "call:end" && which === "private") {
@@ -1314,6 +1377,9 @@ export default function Room({
       setRemoteCall(null);
       setCallKind(null);
       setCallAsk(null);
+      setCallPhase(null);
+      pendingRemote.current = null;
+      callMediaRef.current = null;
       return;
     }
     if (text === "call:accept") return;
@@ -1368,7 +1434,7 @@ export default function Room({
     if (publicKey.current && publicSend.current) {
       void sealNote(note, publicKey.current.key).then((sealed) => publicSend.current?.(sealed)).catch(() => undefined);
     }
-    if (privateOnRef.current && roomNameRef.current.startsWith("friends-") && privateKey.current && privateSend.current) {
+    if (privateOnRef.current && privateKey.current && privateSend.current) {
       void sealNote(note, privateKey.current.key).then((sealed) => privateSend.current?.(sealed)).catch(() => undefined);
     }
   }, [prefs.photo, prefs.online, prefs.display]);
@@ -2441,14 +2507,65 @@ export default function Room({
     setPrivateLines([]);
   }
 
+  function mediaFor(via: CallVia) {
+    const room = roomNameRef.current;
+    if (via === "direct") return friendDirects.current.get(room)?.media || null;
+    if (via === "link") return friendLinks.current.get(room)?.media || null;
+    return callRoomRef.current;
+  }
+
+  function connectedCall() {
+    const friend = friendsRef.current.find((item) => item.room === roomNameRef.current);
+    const name = friend?.display || friend?.name || privatePeople[0]?.name || "Friend";
+    const ids = privatePeerIds.current;
+    if (callRoomRef.current && (ids[0] || privatePeople[0])) {
+      const listed = privatePeople.find((person) => ids.includes(person.id)) || privatePeople[0];
+      const id = listed?.id || ids[0];
+      if (id) return { id, name: listed?.name || name, via: "room" as const };
+    }
+    const direct = friend ? friendDirects.current.get(friend.room) : undefined;
+    if (direct && direct.peers() > 0 && direct.peerId()) return { id: direct.peerId(), name, via: "direct" as const };
+    const link = friend ? friendLinks.current.get(friend.room) : undefined;
+    if (link && link.peers() > 0 && link.peerId()) return { id: link.peerId(), name, via: "link" as const };
+    return null;
+  }
+
+  async function sendCallSignal(text: string) {
+    void signalSendRef.current("private", text);
+    const room = roomNameRef.current;
+    if (!room.startsWith("friends-")) return;
+    const friend = friendsRef.current.find((item) => item.room === room);
+    if (!friend || !registeredFriend(friend)) return;
+    const note = { name: smonHandle(nameRef.current) || ensureSmon(), text, at: Date.now(), kind: "signal" as const };
+    for (const pipe of [friendDirects.current.get(room), friendLinks.current.get(room)]) {
+      if (!pipe) continue;
+      try {
+        await pipe.send(await sealNote(note, pipe.key));
+      } catch {
+        continue;
+      }
+    }
+  }
+
   function placeCall(kind: "audio" | "video") {
     if (tabRef.current !== "private" || !privateOnRef.current) return;
-    const peer = privatePeople[0];
+    const peer = connectedCall();
     if (!peer) {
       setFault("The other person is not connected yet.");
       return;
     }
-    void signalSendRef.current("private", kind === "audio" ? "call:ask:audio" : "call:ask:video");
+    const media = mediaFor(peer.via);
+    if (!media) {
+      setFault("The other person is not connected yet.");
+      return;
+    }
+    setFault("");
+    setCallName(peer.name);
+    setCallAsk(null);
+    callViaRef.current = peer.via;
+    callMediaRef.current = media;
+    setCallPhase("outgoing");
+    void sendCallSignal(kind === "audio" ? "call:ask:audio" : "call:ask:video");
     void beginCall(peer.id, kind);
   }
 
@@ -2489,9 +2606,10 @@ export default function Room({
   }
 
   async function beginCall(peerId: string, kind: "audio" | "video") {
-    const room = callRoomRef.current;
+    const room = callMediaRef.current || callRoomRef.current;
     if (!room || tabRef.current !== "private" || !privateOnRef.current) {
       setFault("Open a private chat before starting a call.");
+      setCallPhase(null);
       return;
     }
     try {
@@ -2502,20 +2620,25 @@ export default function Room({
       setLocalCall(stream);
       room.addStream(stream, { target: peerId });
     } catch {
+      setCallPhase(null);
       setFault(kind === "video" ? "The camera or microphone is not available." : "The microphone is not available.");
     }
   }
 
   function hangUp() {
     const stream = localCallRef.current;
-    if (stream && callRoomRef.current) callRoomRef.current.removeStream(stream);
+    if (stream && callMediaRef.current) callMediaRef.current.removeStream(stream);
+    if (stream && callRoomRef.current && callRoomRef.current !== callMediaRef.current) callRoomRef.current.removeStream(stream);
     stream?.getTracks().forEach((track) => track.stop());
     localCallRef.current = null;
     setLocalCall(null);
     setRemoteCall(null);
     setCallKind(null);
     setCallAsk(null);
-    void signalSendRef.current("private", "call:end");
+    setCallPhase(null);
+    pendingRemote.current = null;
+    callMediaRef.current = null;
+    void sendCallSignal("call:end");
   }
 
   async function flushFriend(room: string, key: CryptoKey, send: (payload: SealedMessage) => Promise<void>, peers: () => number) {
@@ -2552,17 +2675,25 @@ export default function Room({
 
   function takeFriendMessage(friend: KeptFriend, message: RoomNote) {
     if (!registeredFriend(friend)) return;
+    if (message.photo) {
+      rememberPhotoRef.current(message.name, message.photo);
+      rememberPhotoRef.current(friend.name, message.photo);
+    }
     if (message.kind === "signal" && (message.text === "unfriend" || message.text === "block")) {
       const current = friendsRef.current.find((item) => item.room === friend.room);
       if (current) removeFriendRef.current(current, message.text === "block", true);
       return;
     }
-    if (message.kind === "hello" && message.photo) rememberPhotoRef.current(friend.name, message.photo);
+    if (message.kind === "signal") {
+      signalRef.current("private", smonHandle(message.name) || friend.name, message.text);
+      return;
+    }
     if (message.kind !== "chat") return;
     const line: Line = {
       id: message.id || crypto.randomUUID(),
       peerId: "friend",
       name: message.show || smonHandle(message.name),
+      who: smonHandle(message.name),
       text: showText(message.text),
       self: false,
       at: message.at || Date.now(),
@@ -2605,10 +2736,25 @@ export default function Room({
         send: (payload: SealedMessage) => chat.send(payload),
         leave: () => joined.leave(),
         peers,
+        peerId: () => Object.keys(joined.getPeers())[0] || "",
+        media: joined,
       };
       friendLinks.current.set(friend.room, link);
       refreshHereRef.current();
-      chat.onMessage = (data) => {
+      joined.onPeerStream = (stream: MediaStream) => {
+        if (roomNameRef.current !== friend.room) return;
+        pendingRemote.current = stream;
+        setCallPhase((phase) => {
+          if (phase === "outgoing" || phase === "live") {
+            setRemoteCall(stream);
+            return "live";
+          }
+          return phase;
+        });
+      };
+      chat.onMessage = (data, context) => {
+        signalPeerRef.current = context?.peerId || "";
+        callViaRef.current = "link";
         void openNote(data, channel.key).then((message) => {
           if (!message) return;
           if (message.kind === "invite" && message.room && message.pass && !message.room.startsWith("friends-")) {
@@ -2657,6 +2803,8 @@ export default function Room({
         send: (payload: SealedMessage) => chat.send(payload),
         leave: () => joined.leave(),
         peers,
+        peerId: () => Object.keys(joined.getPeers())[0] || "",
+        media: joined,
       };
       if (!registeredFriend(friend)) {
         void joined.leave();
@@ -2664,7 +2812,20 @@ export default function Room({
       }
       friendDirects.current.set(friend.room, link);
       refreshHereRef.current();
-      chat.onMessage = (data) => {
+      joined.onPeerStream = (stream: MediaStream) => {
+        if (roomNameRef.current !== friend.room) return;
+        pendingRemote.current = stream;
+        setCallPhase((phase) => {
+          if (phase === "outgoing" || phase === "live") {
+            setRemoteCall(stream);
+            return "live";
+          }
+          return phase;
+        });
+      };
+      chat.onMessage = (data, context) => {
+        signalPeerRef.current = context?.peerId || "";
+        callViaRef.current = "direct";
         void openNote(data, channel.key).then((message) => {
           if (message) takeFriendMessage(friend, message);
         });
@@ -3211,8 +3372,8 @@ export default function Room({
         {friendTools && openFriend ? (
           <div className="chat-panel">
             <button type="button" onClick={() => { deleteMessages(openFriend); setFriendTools(false); }}>Delete messages</button>
-            <button type="button" onClick={() => { removeFriend(openFriend, false); setFriendTools(false); }}>Unfriend</button>
-            <button type="button" onClick={() => { removeFriend(openFriend, true); setFriendTools(false); }}>Block</button>
+            <button type="button" data-tone="bad" onClick={() => { removeFriend(openFriend, false); setFriendTools(false); }}>Unfriend</button>
+            <button type="button" data-tone="bad" onClick={() => { removeFriend(openFriend, true); setFriendTools(false); }}>Block</button>
           </div>
         ) : null}
         {inviteOpen && openGroupRoom ? (
@@ -3230,8 +3391,8 @@ export default function Room({
         {deleteAsk && openGroupRoom?.creator ? (
           <div className="chat-banner" role="dialog" aria-label="Delete group">
             <span>End {openGroupRoom.title} for everyone? Only you, the creator, can do this.</span>
-            <button type="button" onClick={() => void deleteGroup(openGroupRoom)}>Delete</button>
-            <button type="button" className="quiet" onClick={() => setDeleteAsk(false)}>Keep</button>
+            <button type="button" data-tone="bad" onClick={() => void deleteGroup(openGroupRoom)}>Delete</button>
+            <button type="button" className="quiet" data-tone="good" onClick={() => setDeleteAsk(false)}>Keep</button>
           </div>
         ) : null}
         {accountOpen ? (
@@ -3254,6 +3415,7 @@ export default function Room({
             <span>{incoming.room.startsWith("friends-") ? `${incoming.show || incoming.from} sent a friend request` : `${incoming.from} invited you to a private chat`}</span>
             <button
               type="button"
+              data-tone="good"
               title={incoming.room.startsWith("friends-") ? "Accept friend request" : "Join this private chat"}
               onClick={() => {
                 void (async () => {
@@ -3317,27 +3479,48 @@ export default function Room({
         ) : null}
         {recoveryMode && keyNote ? <p className="chat-fault">Recovery key copied</p> : null}
         <div className="chat-stream">
-          {callAsk && tab === "private" ? (
-            <div className="chat-banner" role="status">
-              <span>{callAsk.name} is calling{callAsk.kind === "audio" ? " with audio" : " with video"}</span>
-              <button type="button" onClick={() => {
-                const asking = callAsk;
-                const peer = privatePeople.find((person) => person.name === asking.name);
-                setCallAsk(null);
-                if (!peer) return;
-                void signalSendRef.current("private", "call:accept");
-                void beginCall(peer.id, asking.kind);
-              }}>Accept</button>
-              <button type="button" className="quiet" onClick={() => { setCallAsk(null); void signalSendRef.current("private", "call:end"); }}>Decline</button>
-            </div>
-          ) : null}
-          {tab === "private" && (localCall || remoteCall) ? (
-            <div className="call-stage" data-kind={callKind || "video"}>
-              {callKind === "audio" ? <p className="call-audio">Audio call</p> : <video ref={remoteVideo} autoPlay playsInline />}
-              {callKind === "video" ? <video ref={localVideo} autoPlay playsInline muted /> : null}
-              <audio ref={remoteAudio} autoPlay />
-              <button type="button" onClick={hangUp}><Phone size={14} strokeWidth={1.75} /> End</button>
-            </div>
+          {tab === "private" && (callPhase || localCall || remoteCall) ? (
+            <section className="call-sheet" role="dialog" aria-label={callPhase === "incoming" ? "Incoming call" : callPhase === "outgoing" ? "Outgoing call" : "Call"}>
+              <div className="call-person">
+                <Portrait name={callPhase === "incoming" ? (callAsk?.name || callName) : (callName || "Call")} photo={photoOf(callPhase === "incoming" ? (callAsk?.name || callName) : callName)} />
+                <strong>{callPhase === "incoming" ? (callAsk?.name || callName) : (callName || "Call")}</strong>
+                <em>{callPhase === "incoming" ? `Incoming ${callAsk?.kind === "audio" ? "audio" : "video"} call` : callPhase === "outgoing" && !remoteCall ? `Calling · ${callKind === "audio" ? "audio" : "video"}` : callKind === "audio" ? "Audio call" : "Video call"}</em>
+              </div>
+              {callPhase !== "incoming" && (localCall || remoteCall) ? (
+                <div className="call-stage" data-kind={callKind || "video"}>
+                  {callKind === "audio" ? <p className="call-audio">{remoteCall ? "Connected" : "Ringing"}</p> : <video ref={remoteVideo} autoPlay playsInline />}
+                  {callKind === "video" ? <video ref={localVideo} className="call-self" autoPlay playsInline muted /> : null}
+                  <audio ref={remoteAudio} autoPlay />
+                </div>
+              ) : null}
+              <div className="call-actions">
+                {callPhase === "incoming" && callAsk ? (
+                  <>
+                    <button type="button" data-tone="bad" onClick={() => { setCallAsk(null); setCallPhase(null); void sendCallSignal("call:end"); }}>Decline</button>
+                    <button type="button" data-tone="good" onClick={() => {
+                      const asking = callAsk;
+                      const via = asking.via || "room";
+                      const peerId = asking.peerId || connectedCall()?.id || "";
+                      const media = mediaFor(via) || mediaFor("room") || mediaFor("direct") || mediaFor("link");
+                      if (!peerId || !media) {
+                        setFault("The other person is not connected yet.");
+                        return;
+                      }
+                      callViaRef.current = via;
+                      callMediaRef.current = media;
+                      setCallAsk(null);
+                      setCallName(asking.name);
+                      setCallPhase("live");
+                      if (pendingRemote.current) setRemoteCall(pendingRemote.current);
+                      void sendCallSignal("call:accept");
+                      void beginCall(peerId, asking.kind);
+                    }}>Accept</button>
+                  </>
+                ) : (
+                  <button type="button" data-tone="bad" onClick={hangUp}>{callPhase === "outgoing" && !remoteCall ? "Cancel" : "End"}</button>
+                )}
+              </div>
+            </section>
           ) : null}
           <div className="thread" ref={threadRef}>
             {lines.length === 0 ? (
@@ -3362,7 +3545,7 @@ export default function Room({
                 <p className="chat-day">Today {clockLabel(lines[0].at)}</p>
                 {lines.map((line) => (
                   <article key={line.id} className={`msg${line.self ? " self" : ""}`}>
-                    <Portrait name={line.self ? (prefs.display || smon || "me") : line.name} photo={line.self ? prefs.photo : photoOf(line.name)} />
+                    <Portrait name={line.self ? (prefs.display || smon || "me") : line.name} photo={line.self ? prefs.photo : photoOf(line.who || line.name)} />
                     {line.self ? null : tab === "public" ? (
                       <button type="button" className="msg-name" title={line.name} onClick={() => { setPeopleOpen(true); setMenu({ id: line.peerId, name: line.name }); }}>
                         {line.name}
@@ -3482,24 +3665,30 @@ export default function Room({
               ))}
               {menu && tab === "public" ? (
                 <div className="chat-menu" role="menu" aria-label={menu.name}>
-                  <button type="button" title="Invite into the open group. A group can hold more than one person." disabled={Boolean(blocked[menu.id]) || !myPowers.includes("invite")} onClick={() => void invitePerson(menu)}>Invite to group</button>
-                  <button type="button" title="Send a friend request" disabled={Boolean(blocked[menu.id])} onClick={() => void requestFriend(menu)}>Friend request</button>
+                  <button type="button" title="Invite into the open group. A group can hold more than one person." disabled={Boolean(blocked[menu.id]) || !myPowers.includes("invite")} onClick={() => void invitePerson(menu)}>Invite</button>
+                  <button type="button" data-tone="good" title="Send a friend request" disabled={Boolean(blocked[menu.id])} onClick={() => void requestFriend(menu)}>Add friend</button>
                   {blocked[menu.id] ? (
-                    <button type="button" title="Unblock" onClick={() => unblockPerson(menu.id)}>Unblock</button>
+                    <button type="button" data-tone="good" title="Unblock" onClick={() => unblockPerson(menu.id)}>Unblock</button>
                   ) : (
-                    <button type="button" title="Block invites both ways" onClick={() => blockPerson(menu)}>Block</button>
+                    <button type="button" data-tone="bad" title="Block invites both ways" onClick={() => blockPerson(menu)}>Block</button>
                   )}
+                </div>
+              ) : null}
+              {menu && tab === "private" && roomName.startsWith("friends-") ? (
+                <div className="chat-menu" role="menu" aria-label={menu.name}>
+                  <button type="button" title="Start an audio call" onClick={() => { setMenu(null); placeCall("audio"); }}>Audio</button>
+                  <button type="button" title="Start a video call" onClick={() => { setMenu(null); placeCall("video"); }}>Video</button>
                 </div>
               ) : null}
               {menu && tab === "private" && !roomName.startsWith("friends-") ? (
                 <div className="chat-menu" role="menu" aria-label={menu.name}>
-                  <button type="button" title="Start an audio call" onClick={() => { const peerId = menu.id; setMenu(null); void signalSendRef.current("private", "call:ask:audio"); void beginCall(peerId, "audio"); }}>Audio call</button>
-                  <button type="button" title="Start a video call" onClick={() => { const peerId = menu.id; setMenu(null); void signalSendRef.current("private", "call:ask:video"); void beginCall(peerId, "video"); }}>Video call</button>
+                  <button type="button" title="Start an audio call" onClick={() => { const peer = menu; setMenu(null); callViaRef.current = "room"; callMediaRef.current = callRoomRef.current; setCallName(peer.name); setCallPhase("outgoing"); void sendCallSignal("call:ask:audio"); void beginCall(peer.id, "audio"); }}>Audio</button>
+                  <button type="button" title="Start a video call" onClick={() => { const peer = menu; setMenu(null); callViaRef.current = "room"; callMediaRef.current = callRoomRef.current; setCallName(peer.name); setCallPhase("outgoing"); void sendCallSignal("call:ask:video"); void beginCall(peer.id, "video"); }}>Video</button>
                   {PRIVILEGES.filter((privilege) => privilege === "roles" ? privateRole === "creator" : myPowers.includes("roles")).map((privilege) => (
                     <button key={privilege} type="button" aria-pressed={(grants[smonHandle(menu.name)] || []).includes(privilege)} onClick={() => togglePrivilege(menu, privilege)}>{PRIVILEGE_LABEL[privilege]}</button>
                   ))}
                   {myPowers.includes("kick") && smonHandle(menu.name) !== smonHandle(hostRef.current) ? (
-                    <button type="button" onClick={() => void kickPerson(menu)}>Remove from group</button>
+                    <button type="button" data-tone="bad" onClick={() => void kickPerson(menu)}>Remove</button>
                   ) : null}
                 </div>
               ) : null}
