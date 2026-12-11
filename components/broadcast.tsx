@@ -1060,12 +1060,12 @@ export default function Broadcast({
       {feed.kind === "camera" && feed.still ? <img src={stamp ? `${feed.still}?t=${stamp}` : feed.still} alt={feed.title} /> : null}
       {subsOn && (feed.kind === "tv" || feed.kind === "radio") ? (
         <p className={feed.kind === "tv" ? "air-subs" : "air-subs air-subs-radio"} role="status" aria-live="polite">
-          {loadProgress != null ? (
+          {caption ? (
+            <span className="air-sub-line">{caption}</span>
+          ) : loadProgress != null ? (
             <span className="air-sub-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={loadProgress}>
               <i style={{ width: `${loadProgress}%` }} />
             </span>
-          ) : caption ? (
-            <span className="air-sub-line">{caption}</span>
           ) : (
             <em>{captionNote || (phase === "live" ? "Listening…" : "Play the stream to start subtitles.")}</em>
           )}

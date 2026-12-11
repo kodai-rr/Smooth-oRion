@@ -135,7 +135,10 @@ export class LiveTranslationController {
         sourceText = heard.text;
       }
       text = spokenCaption(text);
-      if (!text || normalizeSpeech(text) === this.lastText) return;
+      if (!text || normalizeSpeech(text) === this.lastText) {
+        this.publish({ note: "", line: "", heard: "", progress: null, transcript: this.transcript });
+        return;
+      }
       this.lastText = normalizeSpeech(text);
       if (this.closed || this.target() !== target) return;
       const line = { id, at: Date.now(), source: sourceText, text, language: target };

@@ -82,7 +82,6 @@ function ask(samples: Float32Array, task: HearTask, model: string, onProgress: L
         reject(new Error(nllb ? "This device does not have enough free storage for that subtitle language." : "This device does not have enough free storage for the speech model."));
         return;
       }
-      onProgress(0);
       thread.postMessage({ id, task, samples: copy, model, revision: model === WHISPER_MODEL ? WHISPER_REVISION : "", language, nllb }, [copy.buffer]);
     }).catch((error) => {
       pending.delete(id);
