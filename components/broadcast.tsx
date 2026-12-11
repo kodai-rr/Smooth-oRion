@@ -1180,20 +1180,22 @@ export default function Broadcast({
             <div className="air-sub-row">
               <button type="button" className="ghost" aria-pressed={subsOn} onClick={toggleSubs}>Subtitles</button>
               {subsOn ? (
-                <select className="air-sub-lang" aria-label="Subtitle language" value={subLang} onChange={(event) => chooseSubLang(event.target.value)}>
-                  <option value="orig">Original</option>
-                  {TRANSLATE_LANGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-                  {CAPTION_LANGS.filter(([id]) => !isTranslateLang(id)).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-                </select>
-                <select className="air-sub-lang" aria-label="Subtitle size" value={subSize} onChange={(event) => {
-                  const next = event.target.value === "s" || event.target.value === "l" ? event.target.value : "m";
-                  setSubSize(next);
-                  window.localStorage.setItem("smooth-orion-sub-size", next);
-                }}>
-                  <option value="s">Small</option>
-                  <option value="m">Medium</option>
-                  <option value="l">Large</option>
-                </select>
+                <>
+                  <select className="air-sub-lang" aria-label="Subtitle language" value={subLang} onChange={(event) => chooseSubLang(event.target.value)}>
+                    <option value="orig">Original</option>
+                    {TRANSLATE_LANGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                    {CAPTION_LANGS.filter(([id]) => !isTranslateLang(id)).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                  </select>
+                  <select className="air-sub-lang" aria-label="Subtitle size" value={subSize} onChange={(event) => {
+                    const next = event.target.value === "s" || event.target.value === "l" ? event.target.value : "m";
+                    setSubSize(next);
+                    window.localStorage.setItem("smooth-orion-sub-size", next);
+                  }}>
+                    <option value="s">Small</option>
+                    <option value="m">Medium</option>
+                    <option value="l">Large</option>
+                  </select>
+                </>
               ) : null}
             </div>
           ) : null}

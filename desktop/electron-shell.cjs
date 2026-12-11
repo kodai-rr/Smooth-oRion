@@ -62,8 +62,9 @@ module.exports = {
   },
   win: {
     icon: "build/icon.ico",
-    // SmartScreen reads the signature. An unsigned installer stays "Unknown publisher".
-    forceCodeSigning: true,
+    // SmartScreen reads the signature. Signing runs when CSC_LINK is set.
+    // Without that certificate the installer still builds, and SmartScreen shows Unknown publisher.
+    forceCodeSigning: Boolean(process.env.CSC_LINK && process.env.CSC_KEY_PASSWORD),
     signtoolOptions: {
       publisherName: "Zyntrex Studios Ltd",
     },

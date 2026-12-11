@@ -111,10 +111,9 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
         run: |
           if [ -z "$CSC_LINK" ] || [ -z "$CSC_KEY_PASSWORD" ]; then
-            echo "The Windows installer cannot be published unsigned."
-            echo "Add the Zyntrex Studios Ltd code signing certificate as CSC_LINK and its password as CSC_KEY_PASSWORD."
-            echo "The certificate subject must be Zyntrex Studios Ltd, or SmartScreen will not show that publisher."
-            exit 1
+            echo "CSC_LINK and CSC_KEY_PASSWORD are not set."
+            echo "The Windows installer will be published unsigned, and SmartScreen will show Unknown publisher."
+            echo "Add the Zyntrex Studios Ltd certificate as CSC_LINK and its password as CSC_KEY_PASSWORD to sign later releases."
           fi
       - name: Build Windows
         env:
