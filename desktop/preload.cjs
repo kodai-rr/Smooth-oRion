@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld("SmoothOrion", {
   version: () => ipcRenderer.sendSync("orion-version"),
   openUrl: (url) => { ipcRenderer.send("orion-open", String(url || "")); },
   beginInstall: (url) => { ipcRenderer.send("orion-install", String(url || "")); },
+  downloadUpdate: () => { ipcRenderer.send("orion-update-download"); },
+  restartToUpdate: () => { ipcRenderer.send("orion-update-restart"); },
   notify: (title, body) => { ipcRenderer.send("orion-notify", String(title || ""), String(body || "")); },
   setThreadOpen: () => {},
   setWide: (on) => { ipcRenderer.send("orion-wide", Boolean(on)); },

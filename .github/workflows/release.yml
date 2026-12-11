@@ -119,8 +119,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          gh release upload "$GITHUB_REF_NAME" \
-            "dist-installers/Smooth-Orion-windows-${version}.zip" \
-            "dist-installers/Smooth-Orion-windows-x64-${version}.exe" \
+          files=(
+            "dist-installers/Smooth-Orion-windows-${version}.zip"
+            "dist-installers/Smooth-Orion-windows-x64-${version}.exe"
+          )
+          if [ -f dist-installers/latest.yml ]; then
+            files+=("dist-installers/latest.yml")
+          fi
+          blockmap="dist-installers/Smooth-Orion-windows-x64-${version}.exe.blockmap"
+          if [ -f "$blockmap" ]; then
+            files+=("$blockmap")
+          fi
+          gh release upload "$GITHUB_REF_NAME" "${files[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --clobber

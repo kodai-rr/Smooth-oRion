@@ -19,6 +19,9 @@ type Bridge = {
   version?: () => string;
   openUrl?: (url: string) => void;
   beginInstall?: (url: string) => void;
+  downloadUpdate?: () => void;
+  restartToUpdate?: () => void;
+  finishInstall?: () => void;
   platform?: () => string;
   httpGet?: (url: string) => string | Promise<string>;
   httpPost?: (url: string, body: string, contentType: string, authorization: string, apiKey: string) => string | Promise<string>;
@@ -242,13 +245,29 @@ async function updateStatus() {
 
 async function installUpdate(init?: RequestInit) {
   const body = await readJson(init);
+  const action = body.action === "restart" ? "restart" : "download";
+  const host = bridge();
+  const platform = shellPlatform() || "android";
+  if (action === "restart") {
+    if (platform === "windows" && host && typeof host.restartToUpdate === "function") {
+      host.restartToUpdate();
+      return json({ started: true, log: "Restarting to install the update." });
+    }
+    if (host && typeof host.finishInstall === "function") {
+      host.finishInstall();
+      return json({ started: true, log: "Android will ask you to allow the install." });
+    }
+    return json({ error: "This install cannot apply updates itself." }, 400);
+  }
+  if (platform === "windows" && host && typeof host.downloadUpdate === "function") {
+    host.downloadUpdate();
+    return json({ started: true, log: "Checking the Windows update." });
+  }
   const tag = typeof body.tag === "string" ? body.tag : "";
   const version = tag.replace(/^v/, "");
-  const platform = shellPlatform() || "android";
   const file = /^v\d+\.\d+\.\d+$/.test(tag) ? releaseAsset(platform, version) : "";
   const url = file ? `${UPDATE_REPO}/releases/download/${tag}/${file}` : "";
   if (!url) return json({ error: "That release has no package for this system." }, 400);
-  const host = bridge();
   if (!host || typeof host.beginInstall !== "function") {
     if (host && typeof host.openUrl === "function") host.openUrl(url);
     return json({ error: "This install cannot apply updates itself. The package download was opened instead." }, 400);
@@ -259,7 +278,7 @@ async function installUpdate(init?: RequestInit) {
     const message = error instanceof Error ? error.message : "The update did not apply.";
     return json({ error: message }, 500);
   }
-  return json({ started: true, log: "Downloading the update. The app will restart when it is ready." });
+  return json({ started: true, log: "Downloading the update." });
 }
 
 async function captions(data: SessionData, init?: RequestInit) {

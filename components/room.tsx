@@ -301,6 +301,10 @@ export default function Room({
   const [remoteCall, setRemoteCall] = useState<MediaStream | null>(null);
   const [callAsk, setCallAsk] = useState<{ name: string; kind: "audio" | "video"; peerId?: string; via?: CallVia } | null>(null);
   const [callPhase, setCallPhase] = useState<"outgoing" | "incoming" | "live" | null>(null);
+  useEffect(() => {
+    document.documentElement.dataset.orionCall = callPhase ? "on" : "off";
+    return () => { delete document.documentElement.dataset.orionCall; };
+  }, [callPhase]);
   const [callName, setCallName] = useState("");
   const [callKind, setCallKind] = useState<"audio" | "video" | null>(null);
   const [unread, setUnread] = useState({ public: 0, private: 0 });

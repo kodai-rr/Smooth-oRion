@@ -7,6 +7,9 @@ const { officialRelease, studioPage } = require("./release-check.cjs");
 
 let window;
 let server;
+let windowsFeed;
+let windowsReady = false;
+let windowsWant = false;
 
 function bundleRoot() {
   return app.isPackaged ? path.join(process.resourcesPath, "www") : path.join(__dirname, "..", "shell", "www");
@@ -19,6 +22,45 @@ function own(event) {
   } catch {
     return false;
   }
+}
+
+function attachWindowsFeed() {
+  if (windowsFeed) return windowsFeed;
+  if (process.platform !== "win32" || !app.isPackaged) return null;
+  const { autoUpdater } = require("electron-updater");
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = false;
+  autoUpdater.allowDowngrade = false;
+  autoUpdater.disableDifferentialDownload = true;
+  autoUpdater.setFeedURL({ provider: "github", owner: "kodai-rr", repo: "Smooth-oRion" });
+  autoUpdater.on("download-progress", (item) => {
+    const progress = Math.max(0, Math.min(96, Math.round(item && item.percent ? item.percent : 0)));
+    report({ phase: "download", progress, log: "Downloading the update." });
+  });
+  autoUpdater.on("update-downloaded", () => {
+    windowsReady = true;
+    windowsWant = false;
+    report({ phase: "ready", progress: 100, log: "The update checksum is verified. Restart Smooth Orion to install it. This build has no Windows publisher certificate, so the installer identity was not checked. Your chats and account stay on this computer." });
+  });
+  autoUpdater.on("error", (error) => {
+    windowsWant = false;
+    const message = error && error.message ? error.message : "The update did not apply.";
+    report({ phase: "failed", progress: 100, log: message, error: true, done: true });
+  });
+  autoUpdater.on("update-available", () => {
+    if (!windowsWant) return;
+    report({ phase: "download", progress: 6, log: "Downloading the update." });
+    autoUpdater.downloadUpdate().catch((error) => {
+      const message = error && error.message ? error.message : "The update did not apply.";
+      report({ phase: "failed", progress: 100, log: message, error: true, done: true });
+    });
+  });
+  autoUpdater.on("update-not-available", () => {
+    windowsWant = false;
+    report({ phase: "current", progress: 0, log: "This install is up to date.", done: true });
+  });
+  windowsFeed = autoUpdater;
+  return autoUpdater;
 }
 
 function report(payload) {
@@ -199,6 +241,31 @@ if (!locked) {
     });
     ipcMain.on("orion-open", (event, url) => {
       if (own(event)) openExternal(String(url || ""));
+    });
+    ipcMain.on("orion-update-download", (event) => {
+      if (!own(event)) return;
+      const feed = attachWindowsFeed();
+      if (!feed) {
+        report({ phase: "failed", progress: 100, log: "Automatic updates run in the installed Windows app.", error: true, done: true });
+        return;
+      }
+      windowsWant = true;
+      windowsReady = false;
+      report({ phase: "check", progress: 2, log: "Checking for updates." });
+      feed.checkForUpdates().catch((error) => {
+        const message = error && error.message ? error.message : "Could not reach GitHub";
+        report({ phase: "failed", progress: 100, log: message, error: true, done: true });
+      });
+    });
+    ipcMain.on("orion-update-restart", (event) => {
+      if (!own(event)) return;
+      const feed = attachWindowsFeed();
+      if (!feed || !windowsReady) {
+        report({ phase: "failed", progress: 100, log: "The update is not ready to install.", error: true, done: true });
+        return;
+      }
+      report({ phase: "install", progress: 100, log: "Closing Smooth Orion to install the update. It will open again." });
+      feed.quitAndInstall(true, true);
     });
     ipcMain.on("orion-install", (event, url) => {
       if (!own(event)) return;

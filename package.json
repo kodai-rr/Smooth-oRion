@@ -19,6 +19,7 @@
     "@noble/hashes": "^1.8.0",
     "@noble/post-quantum": "^0.7.1",
     "astronomy-engine": "^2.1.19",
+    "electron-updater": "^6.6.2",
     "hls.js": "^1.6.13",
     "lucide-react": "^1.57.0",
     "next": "15.5.28",

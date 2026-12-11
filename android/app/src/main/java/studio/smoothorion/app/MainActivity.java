@@ -8,9 +8,11 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
@@ -41,7 +43,9 @@ import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -61,6 +65,8 @@ public class MainActivity extends AppCompatActivity {
     private static final String BROWSER_AGENT = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
     private WebView web;
+    private final AtomicBoolean updateBusy = new AtomicBoolean(false);
+    private int stagedSession = -1;
     private ValueCallback<Uri[]> filePath;
     private PermissionRequest captureRequest;
     private boolean threadOpen;
@@ -536,9 +542,18 @@ public class MainActivity extends AppCompatActivity {
         public void beginInstall(String url) {
             if (!studioCaller()) return;
             if (!officialApk(url)) {
-                reportUpdate(100, "That download is not a Smooth Orion release.", true, true);
+                reportUpdate(100, "That download is not a Smooth Orion release.", true, true, "failed");
                 return;
             }
+            if (!updateBusy.compareAndSet(false, true)) {
+                reportUpdate(8, "An update is already in progress.", false, false, "download");
+                return;
+            }
+            new Thread(() -> installApk(url), "orion-update").start();
+        }
+
+        public void finishInstall() {
+            if (!studioCaller()) return;
             if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
                 runOnUiThread(() -> {
                     try {
@@ -547,11 +562,20 @@ public class MainActivity extends AppCompatActivity {
                     } catch (ActivityNotFoundException ignored) {
                         // The phone has no screen for this permission.
                     }
-                    reportUpdate(100, "Allow Smooth Orion to install updates, then try again.", true, true);
+                    reportUpdate(100, "Allow Smooth Orion to install updates, then try again. Android will not install an APK silently.", true, true, "failed");
                 });
                 return;
             }
-            new Thread(() -> installApk(url), "orion-update").start();
+            if (!updateBusy.compareAndSet(false, true)) return;
+            File file = new File(getCacheDir(), "smooth-orion-update.apk");
+            String problem = verifyApk(file);
+            if (problem != null) {
+                updateBusy.set(false);
+                file.delete();
+                reportUpdate(100, problem, true, true, "failed");
+                return;
+            }
+            commitApk(file);
         }
 
         @android.webkit.JavascriptInterface
@@ -790,7 +814,7 @@ public class MainActivity extends AppCompatActivity {
         File file = new File(getCacheDir(), "smooth-orion-update.apk");
         HttpURLConnection connection = null;
         try {
-            reportUpdate(8, "Downloading the update.", false, false);
+            reportUpdate(8, "Downloading the update.", false, false, "download");
             String current = url;
             for (int hop = 0; hop < 4; hop += 1) {
                 URL target = new URL(current);
@@ -821,7 +845,7 @@ public class MainActivity extends AppCompatActivity {
                 while ((read = input.read(chunk)) != -1) {
                     output.write(chunk, 0, read);
                     got += read;
-                    if (total > 0) reportUpdate(Math.min(88, 8 + (got * 80 / total)), "Downloading the update.", false, false);
+                    if (total > 0) reportUpdate(Math.min(88, 8 + (got * 80 / total)), "Downloading the update.", false, false, "download");
                 }
                 output.close();
                 input.close();
@@ -830,12 +854,32 @@ public class MainActivity extends AppCompatActivity {
             if (connection == null) throw new IllegalStateException("Could not reach GitHub");
             connection.disconnect();
             connection = null;
-            reportUpdate(92, "Installing the update into this app.", false, false);
+            reportUpdate(92, "Checking the package, signature, and version.", false, false, "verify");
+            String problem = verifyApk(file);
+            if (problem != null) {
+                file.delete();
+                reportUpdate(100, problem, true, true, "failed");
+                return;
+            }
+            reportUpdate(100, "The update is verified. Restart Smooth Orion to install it. Android will ask you to allow the install.", false, false, "ready");
+        } catch (Exception error) {
+            String message = error.getMessage() == null ? "The update did not apply." : error.getMessage();
+            reportUpdate(100, message, true, true, "failed");
+        } finally {
+            updateBusy.set(false);
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private void commitApk(File file) {
+        try {
+            reportUpdate(94, "Asking Android to install the update.", false, false, "install");
             PackageInstaller installer = getPackageManager().getPackageInstaller();
             PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             params.setAppPackageName(getPackageName());
             params.setSize(file.length());
             int sessionId = installer.createSession(params);
+            stagedSession = sessionId;
             PackageInstaller.Session session = installer.openSession(sessionId);
             OutputStream out = session.openWrite("smooth-orion", 0, file.length());
             FileInputStream input = new FileInputStream(file);
@@ -850,15 +894,71 @@ public class MainActivity extends AppCompatActivity {
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
             PendingIntent pending = PendingIntent.getActivity(this, sessionId, restart, flags);
+            installer.registerSessionCallback(new PackageInstaller.SessionCallback() {
+                @Override public void onCreated(int id) {}
+                @Override public void onBadgingChanged(int id) {}
+                @Override public void onActiveChanged(int id, boolean active) {}
+                @Override public void onProgressChanged(int id, float progress) {}
+                @Override public void onFinished(int id, boolean success) {
+                    if (id != stagedSession) return;
+                    getPackageManager().getPackageInstaller().unregisterSessionCallback(this);
+                    if (!success) {
+                        updateBusy.set(false);
+                        reportUpdate(100, "Android did not install the update. The current app was left in place.", true, true, "failed");
+                    }
+                }
+            }, new Handler(Looper.getMainLooper()));
             session.commit(pending.getIntentSender());
             session.close();
-            reportUpdate(100, "Confirm the update. Smooth Orion will restart.", false, true);
+            reportUpdate(100, "Android needs your permission to install this update. It cannot be installed silently.", false, false, "confirm");
         } catch (Exception error) {
+            updateBusy.set(false);
             String message = error.getMessage() == null ? "The update did not apply." : error.getMessage();
-            reportUpdate(100, message, true, true);
-        } finally {
-            if (connection != null) connection.disconnect();
+            reportUpdate(100, message, true, true, "failed");
         }
+    }
+
+    private String verifyApk(File file) {
+        if (file == null || !file.isFile() || file.length() < 1000) return "The update package is missing.";
+        int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        PackageInfo installed;
+        try {
+            installed = getPackageManager().getPackageInfo(getPackageName(), flags);
+        } catch (Exception error) {
+            return "This install could not be read.";
+        }
+        PackageInfo incoming = getPackageManager().getPackageArchiveInfo(file.getAbsolutePath(), flags);
+        if (incoming == null) return "The update package could not be read.";
+        if (!getPackageName().equals(incoming.packageName)) return "The update is for a different app.";
+        if (versionCode(incoming) <= versionCode(installed)) return "That package is not a newer version.";
+        if (!sameSigners(installed, incoming)) return "The update is not signed by this Smooth Orion app.";
+        return null;
+    }
+
+    private static long versionCode(PackageInfo info) {
+        if (Build.VERSION.SDK_INT >= 28) return info.getLongVersionCode();
+        return info.versionCode;
+    }
+
+    private static boolean sameSigners(PackageInfo left, PackageInfo right) {
+        Signature[] first = signers(left);
+        Signature[] second = signers(right);
+        if (first == null || second == null || first.length == 0 || second.length == 0 || first.length != second.length) return false;
+        String[] a = new String[first.length];
+        String[] b = new String[second.length];
+        for (int index = 0; index < first.length; index += 1) a[index] = first[index].toCharsString();
+        for (int index = 0; index < second.length; index += 1) b[index] = second[index].toCharsString();
+        Arrays.sort(a);
+        Arrays.sort(b);
+        return Arrays.equals(a, b);
+    }
+
+    private static Signature[] signers(PackageInfo info) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            if (info.signingInfo == null) return null;
+            return info.signingInfo.getApkContentsSigners();
+        }
+        return info.signatures;
     }
 
     private static boolean releaseHost(String host) {
@@ -871,11 +971,16 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void reportUpdate(int progress, String log, boolean error, boolean done) {
+        reportUpdate(progress, log, error, done, "");
+    }
+
+    private void reportUpdate(int progress, String log, boolean error, boolean done, String phase) {
         if (isDestroyed()) return;
         try {
             JSONObject event = new JSONObject();
             event.put("progress", progress);
             event.put("log", log);
+            if (phase != null && !phase.isEmpty()) event.put("phase", phase);
             if (error) event.put("error", true);
             if (done) event.put("done", true);
             String payload = event.toString();

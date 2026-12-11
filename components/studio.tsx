@@ -11,7 +11,7 @@ import { loadFriends, loadPortraits, loadPrefs, type KeptFriend } from "@/lib/ch
 import { modelLabel, PROVIDERS, type ProviderId } from "@/lib/models";
 import pkg from "@/package.json";
 import { keptHandle } from "@/lib/name-chain";
-import { releaseAsset, releaseInstaller, shellPlatform } from "@/lib/shell-host";
+import { shellPlatform } from "@/lib/shell-host";
 import { smonHandle } from "@/lib/smon";
 import {
   AlertCircle,
@@ -89,7 +89,7 @@ const NAV: { id: View; label: string; short: string; icon: LucideIcon }[] = [
   { id: "stations", label: "Stations", short: "Live", icon: Radio },
   { id: "eye", label: "Sola Skimer", short: "Sky", icon: Orbit },
   { id: "account", label: "Account", short: "You", icon: KeyRound },
-  { id: "updates", label: "Updates", short: "Updates", icon: RefreshCw },
+  { id: "updates", label: "About", short: "About", icon: RefreshCw },
 ];
 
 const ERRORS: Record<string, string> = {
@@ -142,7 +142,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [checking, setChecking] = useState(false);
   const [autoOn, setAutoOn] = useState(false);
   const [fresh, setFresh] = useState(false);
-  const [installPhase, setInstallPhase] = useState<"idle" | "installing" | "done" | "failed">("idle");
+  const [installPhase, setInstallPhase] = useState<"idle" | "installing" | "ready" | "confirm" | "done" | "failed">("idle");
   const [updateProgress, setUpdateProgress] = useState(0);
   const [updateLogs, setUpdateLogs] = useState<{ id: number; text: string; tone: "info" | "good" | "bad"; at: number }[]>([]);
   const [eyeOpen, setEyeOpen] = useState(false);
@@ -175,6 +175,8 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const knownModel = useRef<string | null>(null);
   const knownProvider = useRef<string | null>(null);
   const checkSeq = useRef(0);
+  const grabbed = useRef("");
+  const [callOn, setCallOn] = useState(false);
   const freshTimer = useRef(0);
   const logSeq = useRef(0);
   const updateLogRef = useRef<HTMLOListElement>(null);
@@ -238,8 +240,10 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   }, [view, liveStation, playToken]);
 
   useEffect(() => {
-    setAutoOn(true);
-    // Automatic checks keep running on a timer and when the tab is visible.
+    const enabled = window.localStorage.getItem("smooth-orion-auto-update") !== "off";
+    setAutoOn(enabled);
+    if (!enabled) return;
+    // The check itself does not block startup, and it does not restart the app.
     void checkForUpdates();
     const timer = window.setInterval(() => void checkForUpdates(), 15 * 60 * 1000);
     const onVisible = () => {
@@ -247,7 +251,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      setAutoOn(false);
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
@@ -507,39 +510,23 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     }
   }
 
-  function openExternal(url: string) {
-    const host = (window as Window & { SmoothOrion?: { openUrl?: (value: string) => void } }).SmoothOrion;
-    if (packaged && host && typeof host.openUrl === "function") {
-      host.openUrl(url);
-      return;
-    }
-    window.open(url, "_blank", "noopener,noreferrer");
-  }
-
-  function openPackage(tag: string) {
-    const versionName = tag.replace(/^v/, "");
-    const file = releaseAsset(shellPlatform() || "android", versionName);
-    if (!file) return;
-    openExternal(`https://github.com/kodai-rr/Smooth-oRion/releases/download/${tag}/${file}`);
-  }
-
-  async function applyStudioUpdate() {
+  async function applyStudioUpdate(manual = true) {
     const release = updateInfo?.latest;
     if (!release || applying) return;
     setApplying(true);
     setInstallPhase("installing");
-    setView("updates");
+    if (manual) setView("updates");
     setUpdateProgress(4);
-    pushLog(`Installing ${release.tag}`);
+    pushLog(`Downloading ${release.tag}`);
     window.sessionStorage.setItem(INSTALL_KEY, release.tag);
     const controller = new AbortController();
     let timer: number | undefined;
-    const bridgeWindow = window as Window & { smoothOrionUpdate?: (event: { progress?: number; log?: string; error?: boolean; done?: boolean }) => void };
+    const bridgeWindow = window as Window & { smoothOrionUpdate?: (event: { progress?: number; log?: string; error?: boolean; done?: boolean; phase?: string }) => void };
     try {
       if (packaged) {
-        const outcome = await new Promise<"done" | "failed" | "timeout">((resolve) => {
+        const outcome = await new Promise<"done" | "ready" | "confirm" | "failed" | "timeout">((resolve) => {
           let closed = false;
-          const close = (value: "done" | "failed" | "timeout") => {
+          const close = (value: "done" | "ready" | "confirm" | "failed" | "timeout") => {
             if (closed) return;
             closed = true;
             window.clearTimeout(timer);
@@ -552,10 +539,20 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
           arm(180_000);
           bridgeWindow.smoothOrionUpdate = (event) => {
             if (typeof event.progress === "number") setUpdateProgress(Math.max(0, Math.min(100, event.progress)));
-            if (event.log) pushLog(event.log, event.error ? "bad" : event.done ? "good" : "info");
+            if (event.log) pushLog(event.log, event.error ? "bad" : event.phase === "ready" ? "good" : "info");
             if (event.error) {
               setInstallPhase("failed");
               close("failed");
+              return;
+            }
+            if (event.phase === "ready") {
+              setInstallPhase("ready");
+              close("ready");
+              return;
+            }
+            if (event.phase === "confirm") {
+              setInstallPhase("confirm");
+              close("confirm");
               return;
             }
             if (event.done) {
@@ -570,7 +567,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               const response = await fetch("/api/update", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ tag: release.tag }),
+                body: JSON.stringify({ tag: release.tag, action: "download" }),
               });
               const body = await response.json().catch(() => null) as { started?: boolean; error?: string; log?: string } | null;
               if (closed) return;
@@ -677,9 +674,9 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
       lede: "",
     },
     updates: {
-      kicker: "Studio",
-      title: "Updates",
-      lede: "New releases from kodai-rr/Smooth-oRion.",
+      kicker: "Settings",
+      title: "About",
+      lede: "Software updates install inside Smooth Orion.",
     },
   };
   const heading = titles[view];
@@ -733,15 +730,83 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     updateLogRef.current?.scrollTo({ top: updateLogRef.current.scrollHeight });
   }, [updateLogs]);
 
+  function setAutoUpdates(on: boolean) {
+    window.localStorage.setItem("smooth-orion-auto-update", on ? "on" : "off");
+    setAutoOn(on);
+  }
+
+  async function restartUpdate() {
+    if (applying) return;
+    setApplying(true);
+    setInstallPhase("installing");
+    pushLog("Restarting to install the update.");
+    const bridgeWindow = window as Window & { smoothOrionUpdate?: (event: { progress?: number; log?: string; error?: boolean; done?: boolean; phase?: string }) => void };
+    try {
+      const outcome = await new Promise<"done" | "confirm" | "failed" | "timeout">((resolve) => {
+        let closed = false;
+        const timer = window.setTimeout(() => {
+          if (!closed) resolve("timeout");
+        }, 120_000);
+        const close = (value: "done" | "confirm" | "failed" | "timeout") => {
+          if (closed) return;
+          closed = true;
+          window.clearTimeout(timer);
+          resolve(value);
+        };
+        bridgeWindow.smoothOrionUpdate = (event) => {
+          if (typeof event.progress === "number") setUpdateProgress(Math.max(0, Math.min(100, event.progress)));
+          if (event.log) pushLog(event.log, event.error ? "bad" : "info");
+          if (event.error) close("failed");
+          else if (event.phase === "confirm") close("confirm");
+          else if (event.done) close("done");
+        };
+        void fetch("/api/update", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "restart" }),
+        }).then(async (response) => {
+          const body = await response.json().catch(() => null) as { started?: boolean; error?: string } | null;
+          if (!response.ok || !body?.started) close("failed");
+        }).catch(() => close("failed"));
+      });
+      if (outcome === "confirm") setInstallPhase("confirm");
+      else if (outcome === "failed" || outcome === "timeout") setInstallPhase("failed");
+      else setInstallPhase("done");
+    } finally {
+      delete bridgeWindow.smoothOrionUpdate;
+      setApplying(false);
+    }
+  }
+
+  useEffect(() => {
+    const read = () => setCallOn(document.documentElement.dataset.orionCall === "on");
+    read();
+    const watch = new MutationObserver(read);
+    watch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-orion-call"] });
+    return () => watch.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!autoOn || !packaged || applying) return;
+    if (installPhase === "installing" || installPhase === "ready" || installPhase === "confirm") return;
+    const tag = updateInfo?.latest?.tag || "";
+    if (!updateInfo?.updateAvailable || !tag || grabbed.current === tag) return;
+    if (document.documentElement.dataset.orionCall === "on") return;
+    grabbed.current = tag;
+    void applyStudioUpdate(false);
+  }, [autoOn, packaged, applying, installPhase, updateInfo]);
+
   const updateStatusText = installPhase === "installing"
-    ? "Installing"
-    : installPhase === "failed"
-      ? "Install failed"
-      : installPhase === "done"
-        ? packaged
-          ? "Opened in the browser"
-          : "Installed"
-        : checking
+    ? "Downloading"
+    : installPhase === "ready"
+      ? "Ready to install"
+      : installPhase === "confirm"
+        ? "Waiting for Android"
+        : installPhase === "failed"
+          ? "Update failed"
+          : installPhase === "done"
+            ? "Restarting"
+            : checking
           ? "Checking releases"
           : updateInfo?.error
             ? updateInfo.error
@@ -1024,13 +1089,25 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
         ) : null}
 
         {view === "updates" ? (
-          <section className="update-screen" aria-label="Updates">
+          <section className="update-screen" aria-label="Software updates">
             <article className="card update-status" data-phase={installPhase}>
               <h2>
                 <RefreshCw size={22} strokeWidth={1.75} className={checking || installPhase === "installing" ? "spin" : ""} />
-                {updateStatusText}
+                Software updates
               </h2>
-              <p>Installed {version}. Releases come from kodai-rr/Smooth-oRion.</p>
+              <p>{updateStatusText}</p>
+              <dl className="about-versions">
+                <div><dt>Current version</dt><dd>{version}</dd></div>
+                <div><dt>Latest version</dt><dd>{updateInfo?.latest?.tag || (updateInfo && !updateInfo.updateAvailable ? version : "Not checked")}</dd></div>
+              </dl>
+              <label className="auto-update">
+                <input type="checkbox" checked={autoOn} onChange={(event) => setAutoUpdates(event.target.checked)} />
+                Download updates automatically
+              </label>
+              <p>Checks run after startup and do not block the app. A restart waits until you choose it.</p>
+              {shellPlatform() === "android" ? <p>Android will ask you to allow the install. Smooth Orion cannot install an APK silently, and you do not have to find the file yourself.</p> : null}
+              {shellPlatform() === "windows" ? <p>Windows checks the update checksum, then installs it after Smooth Orion closes and opens the app again. This build has no publisher certificate, so the installer identity is not checked.</p> : null}
+              {(callOn || liveStation) && (installPhase === "ready" || installPhase === "confirm") ? <p className="update-now" data-tone="bad">A call or a live station is open. Restarting will disconnect it.</p> : null}
               {updateLogs.length ? <p className="update-now" data-tone={updateLogs[updateLogs.length - 1].tone}>{updateLogs[updateLogs.length - 1].text}</p> : null}
               {(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes ? (
                 <details className="release-notes">
@@ -1042,38 +1119,28 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 <button className="secondary" type="button" aria-label="Check for updates" data-fresh={fresh ? "true" : "false"} disabled={checking || applying} onClick={() => void checkForUpdates()}>
                   {checkLabel}
                 </button>
-                {updateInfo?.updateAvailable && updateInfo.latest ? (
-                  <button className="primary" type="button" disabled={applying} onClick={() => void applyStudioUpdate()}>
-                    {applying ? "Installing" : installPhase === "failed" ? `Try ${updateInfo.latest.tag} again` : `Install ${updateInfo.latest.tag}`}
+                {installPhase === "failed" && updateInfo?.latest ? (
+                  <button className="primary" type="button" disabled={applying} onClick={() => { grabbed.current = ""; void applyStudioUpdate(); }}>
+                    Try again
                   </button>
                 ) : null}
-                {packaged && updateInfo?.updateAvailable && updateInfo.latest ? (
-                  <button className="secondary" type="button" onClick={() => openPackage(updateInfo.latest?.tag || "")}>
-                    Download package
+                {installPhase !== "ready" && installPhase !== "confirm" && updateInfo?.updateAvailable && updateInfo.latest ? (
+                  <button className="primary" type="button" disabled={applying || checking} onClick={() => void applyStudioUpdate()}>
+                    {applying ? "Downloading" : `Download ${updateInfo.latest.tag}`}
                   </button>
                 ) : null}
-                {(updateInfo?.latest ?? updateInfo?.releases?.[0]) ? (
-                  <button className="secondary" type="button" onClick={() => {
-                    const tag = (updateInfo?.latest ?? updateInfo?.releases?.[0])?.tag || "";
-                    const file = releaseInstaller("windows", tag.replace(/^v/, ""));
-                    if (file) openExternal(`https://github.com/kodai-rr/Smooth-oRion/releases/download/${tag}/${file}`);
-                  }}>
-                    Windows 64-bit installer
+                {installPhase === "ready" || installPhase === "confirm" ? (
+                  <button className="primary" type="button" disabled={applying} onClick={() => void restartUpdate()}>
+                    Restart and update
                   </button>
                 ) : null}
               </div>
-              {updateInfo?.latest?.url ? (
-                <a href={updateInfo.latest.url} target="_blank" rel="noreferrer" onClick={(event) => { if (packaged) { event.preventDefault(); openExternal(updateInfo.latest?.url || ""); } }}>
-                  View the release
-                  <ExternalLink size={14} strokeWidth={1.75} />
-                </a>
-              ) : null}
-              {installPhase === "installing" || updateProgress > 0 ? (
+              {installPhase === "installing" || installPhase === "ready" || updateProgress > 0 ? (
                 <div className="update-meter">
-                  <div className="update-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={updateProgress}>
+                  <div className="update-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={updateProgress} aria-label={installPhase === "ready" ? "Verification complete" : "Download progress"}>
                     <span style={{ width: `${updateProgress}%` }} />
                   </div>
-                  <strong>{updateProgress}%</strong>
+                  <strong>{installPhase === "ready" ? "Verified" : `${updateProgress}%`}</strong>
                 </div>
               ) : null}
             </article>
@@ -1083,7 +1150,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 <ul className="release-list">
                   {(updateInfo?.releases || []).map((item) => (
                     <li key={item.tag}>
-                      <a href={item.url} target="_blank" rel="noreferrer" onClick={(event) => { if (packaged) { event.preventDefault(); openExternal(item.url); } }}>{item.name || item.tag}</a>
+                      <strong>{item.name || item.tag}</strong>
                       <span>{item.tag}{releaseWhen(item.publishedAt) ? ` · ${releaseWhen(item.publishedAt)}` : ""}</span>
                       {item.notes ? (
                         <details className="release-notes">
@@ -1141,11 +1208,11 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             <article className="card" style={{ gridColumn: "1 / -1" }}>
               <h2>
                 <RefreshCw size={22} strokeWidth={1.75} />
-                Updates
+                Software updates
               </h2>
               <p>{updateStatusText}. You are on {version}.</p>
               <div className="row">
-                <button className="secondary" type="button" onClick={() => go("updates")}>Open update screen</button>
+                <button className="secondary" type="button" onClick={() => go("updates")}>About</button>
               </div>
             </article>
             <form className="card setup-card" id="model-setup" onSubmit={saveSettings}>
