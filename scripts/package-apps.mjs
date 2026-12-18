@@ -1,7 +1,11 @@
 import { execFile, spawn } from "node:child_process";
 import { access, cp, mkdir, readdir, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { promisify } from "node:util";
+
+const require = createRequire(import.meta.url);
+const builderCli = require.resolve("electron-builder/cli.js");
 
 const root = process.cwd();
 const version = process.env.ORION_VERSION || "";
@@ -32,7 +36,7 @@ for (const target of targets) {
   try {
     if (target === "mac-arm64" || target === "mac-x64") {
       const arch = target === "mac-arm64" ? "arm64" : "x64";
-      await run("npx", ["electron-builder", "--config", "desktop/electron-shell.cjs", "--mac", "dmg", "--mac", "zip", `--${arch}`, "--publish", "never"], {
+      await run(process.execPath, [builderCli, "--config", "desktop/electron-shell.cjs", "--mac", "dmg", "--mac", "zip", `--${arch}`, "--publish", "never"], {
         ORION_VERSION: version,
       });
       const app = await macApp(arch);
@@ -42,7 +46,7 @@ for (const target of targets) {
       continue;
     }
     if (target === "windows") {
-      await run("npx", ["electron-builder", "--config", "desktop/electron-shell.cjs", "--win", "--x64", "--publish", "never"], {
+      await run(process.execPath, [builderCli, "--config", "desktop/electron-shell.cjs", "--win", "--x64", "--publish", "never"], {
         CSC_IDENTITY_AUTO_DISCOVERY: "false",
         ORION_VERSION: version,
       });
