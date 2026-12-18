@@ -1,0 +1,349 @@
+export const TOPICS = ["general", "technology", "gaming", "science", "development", "entertainment", "help", "community"] as const;
+
+export type Topic = (typeof TOPICS)[number];
+
+export const TOPIC_LABEL: Record<Topic, string> = {
+  general: "General",
+  technology: "Technology",
+  gaming: "Gaming",
+  science: "Science",
+  development: "Development",
+  entertainment: "Entertainment",
+  help: "Help and Support",
+  community: "Community",
+};
+
+export const PUBLIC_WARNING = "Messages sent to Global Chat are public and may be received, stored, copied or redistributed by other participants. Do not share passwords, private keys, financial information or other sensitive personal information.";
+
+const TOPIC_SET = new Set<string>(TOPICS);
+const ACK = "smooth-orion-global-ack";
+const MUTE = "smooth-orion-global-mute";
+const BLOCK = "smooth-orion-global-block";
+const SAVE = "smooth-orion-global-saved";
+const HIDE = "smooth-orion-global-hide";
+const TOPIC_MAP = "smooth-orion-global-topic";
+const FOLLOW = "smooth-orion-global-follow";
+const REPORT = "smooth-orion-global-report";
+const PRIVACY = "smooth-orion-global-privacy";
+const DISCUSS = "smooth-orion-global-discussions";
+
+export type StrangerMessages = "friends" | "followed" | "everyone" | "none";
+
+export type GlobalPrivacy = {
+  presence: boolean;
+  strangers: StrangerMessages;
+  requests: boolean;
+  discover: boolean;
+  filter: boolean;
+};
+
+export const DEFAULT_PRIVACY: GlobalPrivacy = {
+  presence: false,
+  strangers: "none",
+  requests: false,
+  discover: false,
+  filter: true,
+};
+
+export type Discussion = {
+  id: string;
+  topic: Topic;
+  title: string;
+  body: string;
+  at: number;
+  pinned: boolean;
+  nsfw: boolean;
+};
+
+export type GlobalReport = {
+  id: string;
+  at: number;
+  reason: string;
+  note: string;
+  messageId: string;
+  sender: string;
+  peerId: string;
+  submitted: false;
+};
+
+function read<T>(key: string, fallback: T): T {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(key) || "");
+    return parsed ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function write(key: string, value: unknown) {
+  window.localStorage.setItem(key, JSON.stringify(value));
+}
+
+export function topicOf(value: string): Topic {
+  const id = value.trim().toLowerCase().replace(/&/g, "and").replace(/[^a-z]+/g, "-").replace(/^-|-$/g, "");
+  if (id === "help-and-support") return "help";
+  return TOPIC_SET.has(id) ? (id as Topic) : "general";
+}
+
+export function globalAcknowledged() {
+  return read<boolean>(ACK, false) === true;
+}
+
+export function acknowledgeGlobal() {
+  write(ACK, true);
+}
+
+export function loadMutes(): Record<string, number> {
+  const parsed = read<Record<string, number>>(MUTE, {});
+  return parsed && typeof parsed === "object" ? parsed : {};
+}
+
+export function mutePeer(id: string, until: number) {
+  const next = loadMutes();
+  next[id] = until;
+  write(MUTE, next);
+  return next;
+}
+
+export function unmutePeer(id: string) {
+  const next = loadMutes();
+  delete next[id];
+  write(MUTE, next);
+  return next;
+}
+
+export function muteActive(until: number, now = Date.now()) {
+  return until < 0 || until > now;
+}
+
+export function loadBlocks(): string[] {
+  const parsed = read<string[]>(BLOCK, []);
+  return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
+}
+
+export function blockPeerLocal(id: string) {
+  const next = [...new Set([...loadBlocks(), id])];
+  write(BLOCK, next);
+  return next;
+}
+
+export function unblockPeerLocal(id: string) {
+  const next = loadBlocks().filter((item) => item !== id);
+  write(BLOCK, next);
+  return next;
+}
+
+export function loadSaved(): string[] {
+  const parsed = read<string[]>(SAVE, []);
+  return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
+}
+
+export function toggleSaved(id: string) {
+  const current = loadSaved();
+  const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id].slice(-200);
+  write(SAVE, next);
+  return next;
+}
+
+export function loadHidden(): string[] {
+  const parsed = read<string[]>(HIDE, []);
+  return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
+}
+
+export function hideMessage(id: string) {
+  const next = [...new Set([...loadHidden(), id])].slice(-400);
+  write(HIDE, next);
+  return next;
+}
+
+export function loadTopics(): Record<string, Topic> {
+  const parsed = read<Record<string, string>>(TOPIC_MAP, {});
+  const next: Record<string, Topic> = {};
+  if (!parsed || typeof parsed !== "object") return next;
+  for (const [id, topic] of Object.entries(parsed)) next[id] = topicOf(topic);
+  return next;
+}
+
+export function rememberTopic(id: string, topic: Topic) {
+  const next = { ...loadTopics(), [id]: topicOf(topic) };
+  const ids = Object.keys(next).slice(-400);
+  const trimmed = Object.fromEntries(ids.map((key) => [key, next[key]]));
+  write(TOPIC_MAP, trimmed);
+  return trimmed;
+}
+
+export function loadFollowed(): Topic[] {
+  const parsed = read<string[]>(FOLLOW, []);
+  if (!Array.isArray(parsed)) return [];
+  return [...new Set(parsed.map((item) => topicOf(String(item))))];
+}
+
+export function toggleFollow(topic: Topic) {
+  const current = loadFollowed();
+  const next = current.includes(topic) ? current.filter((item) => item !== topic) : [...current, topic];
+  write(FOLLOW, next);
+  return next;
+}
+
+export function loadReports(): GlobalReport[] {
+  const parsed = read<GlobalReport[]>(REPORT, []);
+  return Array.isArray(parsed) ? parsed.filter((item) => item && typeof item.id === "string" && item.submitted === false) : [];
+}
+
+export function saveReport(report: GlobalReport) {
+  const next = [...loadReports(), report].slice(-100);
+  write(REPORT, next);
+  return next;
+}
+
+export function loadPrivacy(): GlobalPrivacy {
+  const parsed = read<Partial<GlobalPrivacy>>(PRIVACY, {});
+  const strangers = parsed.strangers;
+  return {
+    presence: parsed.presence === true,
+    strangers: strangers === "everyone" || strangers === "followed" || strangers === "none" || strangers === "friends" ? strangers : "friends",
+    requests: parsed.requests === true,
+    discover: parsed.discover === true,
+    filter: parsed.filter !== false,
+  };
+}
+
+export function loadDiscussions(): Discussion[] {
+  const parsed = read<Discussion[]>(DISCUSS, []);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter((item) => item && typeof item.id === "string" && typeof item.title === "string").map((item) => ({
+    id: item.id,
+    topic: topicOf(item.topic),
+    title: item.title.slice(0, 120),
+    body: typeof item.body === "string" ? item.body.slice(0, 500) : "",
+    at: typeof item.at === "number" ? item.at : Date.now(),
+    pinned: item.pinned === true,
+    nsfw: item.nsfw === true,
+  }));
+}
+
+const LOOKALIKE: Record<string, string> = {
+  "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x", "і": "i", "ѕ": "s", "һ": "h", "ј": "j", "ӏ": "l", "ԁ": "d", "ɡ": "g", "ѵ": "v",
+  "α": "a", "ο": "o", "ρ": "p", "ε": "e", "τ": "t", "ι": "i", "κ": "k", "ν": "v",
+  "ａ": "a", "ｅ": "e", "ｏ": "o", "ｐ": "p", "ｒ": "r", "ｎ": "n", "ｓ": "s", "ｘ": "x",
+};
+
+const LEET: Record<string, string> = {
+  "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "@": "a", "$": "s", "!": "i", "€": "e",
+};
+
+const ADULT_TERM = /nsfw|p+o+r+n+|h+e+n+t+a+i+|onlyfans|e+r+o+t+i+c+|n+u+d+e+|n+u+d+i+t+y|n+a+k+e+d+|b+l+o+w+j+o+b+|h+a+n+d+j+o+b+|d+e+e+p+t+h+r+o+a+t+|d+i+l+d+o+|v+i+b+r+a+t+o+r+|o+r+g+a+s+m+|m+a+s+t+u+r+b+a+t+|f+e+t+i+s+h+|p+e+n+i+s+|v+a+g+i+n+a+|b+o+o+b+|n+i+p+p+l+e+|h+o+r+n+y+|cumshot|creampie|threesome|b+d+s+m+|camgirl|rule34|sextape|sexchat|s+e+x+|a+n+a+l+/;
+
+const ADULT_TOKEN = /^(?:pron|prn|xxx+)$/;
+
+const ADULT_PHRASE = /only[^a-z]{0,3}fans|blow[^a-z]{0,3}job|hand[^a-z]{0,3}job|deep[^a-z]{0,3}throat|cum[^a-z]{0,3}shot|cream[^a-z]{0,3}pie|sex[^a-z]{0,3}tape|x{3,}/;
+
+const SAFE_WORD = /\b(?:analy(?:sis|st|sts|tical)|analog(?:ue)?s?|analogy|canals?|banal|peninsulas?|peninsular|asexual|essex|sussex|middlesex|unisex|sextants?|sextets?|sexton|documents?|documentary|cucumber|circumstance|accumulate|titles?|constitution|titanic|quantitative|peacock|cockpit|cocktails?|cockatoo|denude)\b/g;
+
+function adultFold(input: string) {
+  const folded = input.normalize("NFKC").replace(/\p{M}/gu, "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad]/g, "").toLowerCase();
+  let text = "";
+  for (const char of folded) text += LOOKALIKE[char] || LEET[char] || char;
+  return text.replace(SAFE_WORD, " ");
+}
+
+function adultTokens(folded: string) {
+  const tightened = folded.replace(/([a-z0-9])[^a-z0-9\s]+(?=[a-z0-9])/g, "$1");
+  const parts = tightened.split(/\s+/).filter(Boolean);
+  const tokens: string[] = [];
+  let singles = "";
+  for (const part of parts) {
+    if (part.length === 1) {
+      singles += part;
+      continue;
+    }
+    if (singles && part.length <= 3) {
+      tokens.push(singles + part);
+      singles = "";
+      continue;
+    }
+    if (singles) tokens.push(singles);
+    singles = "";
+    tokens.push(part);
+  }
+  if (singles) tokens.push(singles);
+  return tokens;
+}
+
+/** True when text is adult content, including spaced, leet, repeated, and lookalike spellings. */
+export function adultContent(input: string) {
+  const folded = adultFold(input);
+  if (ADULT_PHRASE.test(folded)) return true;
+  return adultTokens(folded).some((token) => ADULT_TERM.test(token) || ADULT_TOKEN.test(token));
+}
+
+export function addDiscussion(input: { id?: string; topic: Topic; title: string; body: string; at?: number; nsfw?: boolean }) {
+  const title = input.title.slice(0, 120);
+  const current = loadDiscussions();
+  const nsfw = input.nsfw === true || adultContent(`${title} ${input.body}`);
+  const found = input.id ? current.find((item) => item.id === input.id) : current.find((item) => item.title === title);
+  if (found) {
+    if (!nsfw || found.nsfw) return current;
+    const next = current.map((item) => item.id === found.id ? { ...item, nsfw: true } : item);
+    write(DISCUSS, next);
+    return next;
+  }
+  const next = [{ id: input.id || crypto.randomUUID(), topic: topicOf(input.topic), title, body: input.body.slice(0, 500), at: input.at || Date.now(), pinned: false, nsfw }, ...current].slice(0, 80);
+  write(DISCUSS, next);
+  return next;
+}
+
+export function togglePinned(id: string) {
+  const next = loadDiscussions().map((item) => item.id === id ? { ...item, pinned: !item.pinned } : item);
+  write(DISCUSS, next);
+  return next;
+}
+
+export function savePrivacy(next: GlobalPrivacy) {
+  write(PRIVACY, next);
+  return next;
+}
+
+const pace = new Map<string, number[]>();
+const recent = new Map<string, { text: string; at: number }>();
+
+/** Per-peer limit: 8 accepted messages in 30 seconds, and the same text within 15 seconds is dropped. */
+export function rejectPublicBurst(peerId: string, text: string) {
+  const now = Date.now();
+  const stamps = (pace.get(peerId) || []).filter((at) => now - at < 30_000);
+  const prior = recent.get(peerId);
+  if (prior && prior.text === text && now - prior.at < 15_000) return "duplicate" as const;
+  if (stamps.length >= 8) return "rate" as const;
+  stamps.push(now);
+  pace.set(peerId, stamps);
+  recent.set(peerId, { text, at: now });
+  return null;
+}
+
+export function readNsfw(text: string) {
+  const clean = text.replace(/\s+/g, " ").trim();
+  const marked = /^\[NSFW\]\s+/i.test(clean);
+  return { marked, text: marked ? clean.replace(/^\[NSFW\]\s+/i, "") : clean };
+}
+
+export function quoteParts(replyText: string) {
+  const split = replyText.indexOf(": ");
+  if (split < 0) return { name: "", text: replyText };
+  return { name: replyText.slice(0, split), text: replyText.slice(split + 2) };
+}
+
+export function publicLinks(text: string) {
+  const found: { href: string; domain: string }[] = [];
+  const pattern = /https?:\/\/[^\s<>"']+/gi;
+  for (const match of text.match(pattern) || []) {
+    try {
+      const url = new URL(match.replace(/[),.;]+$/, ""));
+      if (url.protocol !== "https:" && url.protocol !== "http:") continue;
+      found.push({ href: url.toString(), domain: url.hostname });
+    } catch {
+      /* skip malformed links */
+    }
+  }
+  return found.slice(0, 3);
+}

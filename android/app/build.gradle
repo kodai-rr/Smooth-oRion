@@ -1,0 +1,69 @@
+plugins {
+    id "com.android.application"
+}
+
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+def storePath = System.getenv("ANDROID_KEYSTORE_PATH") ?: keystoreProperties.getProperty("storeFile")
+def storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: keystoreProperties.getProperty("storePassword")
+def keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: keystoreProperties.getProperty("keyAlias")
+def keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: keystoreProperties.getProperty("keyPassword")
+def storeType = System.getenv("ANDROID_KEYSTORE_TYPE") ?: keystoreProperties.getProperty("storeType")
+if (!storePath || !storePassword || !keyAlias || !keyPassword) {
+    throw new GradleException("Android release signing needs the ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD secrets, or a local keystore.properties file kept off the repository.")
+}
+
+android {
+    namespace "studio.smoothorion.app"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "studio.smoothorion.app"
+        minSdk 24
+        targetSdk 35
+        versionCode project.hasProperty("versionCode") ? project.versionCode.toInteger() : 10000
+        versionName project.hasProperty("versionName") ? project.versionName : "1.0.0"
+    }
+
+    signingConfigs {
+        release {
+            storeFile rootProject.file(storePath)
+            storePassword storePassword
+            keyAlias keyAlias
+            keyPassword keyPassword
+            storeType storeType
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+            debuggable false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+    }
+}
+
+configurations.configureEach {
+    exclude group: "org.jetbrains.kotlin", module: "kotlin-stdlib-jdk7"
+    exclude group: "org.jetbrains.kotlin", module: "kotlin-stdlib-jdk8"
+}
+
+dependencies {
+    implementation "androidx.appcompat:appcompat:1.7.0"
+    implementation "androidx.activity:activity:1.9.3"
+    implementation "androidx.core:core:1.15.0"
+    implementation "androidx.webkit:webkit:1.12.1"
+}

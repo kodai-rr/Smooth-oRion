@@ -1,0 +1,80 @@
+{
+  "name": "smooth-orion",
+  "version": "2.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "author": {
+    "name": "Zyntrex Studios Ltd"
+  },
+  "description": "Smooth Orion, by Kodai-rr of Zyntrex Studios Ltd.",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "package:desktop": "next build && node scripts/stage-desktop.mjs && electron-builder --mac dmg zip --win zip --publish never",
+    "package:android": "node scripts/build-android-web.mjs",
+    "package:apps": "node scripts/package-apps.mjs",
+    "test:translation": "node --experimental-strip-types --test lib/live-translation/audio.test.ts",
+    "licenses": "node scripts/license-audit.mjs"
+  },
+  "dependencies": {
+    "@fortawesome/fontawesome-svg-core": "^7.3.1",
+    "@fortawesome/free-solid-svg-icons": "^7.3.1",
+    "@fortawesome/react-fontawesome": "^3.5.0",
+    "@huggingface/transformers": "^4.3.2",
+    "@noble/ciphers": "^1.3.0",
+    "@noble/hashes": "^1.8.0",
+    "@noble/post-quantum": "^0.7.1",
+    "astronomy-engine": "^2.1.19",
+    "electron-updater": "^6.6.2",
+    "hls.js": "^1.6.13",
+    "lucide-react": "^1.57.0",
+    "next": "15.5.28",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "satellite.js": "^5.0.0",
+    "trystero": "^0.26.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "@types/react": "^19.1.13",
+    "@types/react-dom": "^19.1.9",
+    "electron": "^45.8.1",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.25.12",
+    "typescript": "^5.9.2"
+  },
+  "build": {
+    "appId": "studio.smoothorion.app",
+    "productName": "Smooth Orion",
+    "asar": true,
+    "directories": {
+      "output": "dist-installers"
+    },
+    "files": [
+      "desktop/main.cjs"
+    ],
+    "extraResources": [
+      {
+        "from": "desktop/bundle",
+        "to": "orion"
+      }
+    ],
+    "mac": {
+      "icon": "build/icon.icns",
+      "category": "public.app-category.productivity",
+      "sign": true,
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "zip"
+      ]
+    }
+  }
+}
