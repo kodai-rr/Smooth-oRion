@@ -1019,19 +1019,18 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             </button>
           </div>
         </header>
-
         {updateInfo?.updateAvailable && updateInfo.latest && updateClosed !== (updateInfo.latest.tag || updateInfo.latest.name) ? (
-          <div className="banner">
-            <RefreshCw size={18} strokeWidth={1.75} />
-            <span>
-              {updateInfo.latest.name || updateInfo.latest.tag} is a new release. You are on {updateInfo.current}.
-            </span>
-            <button className="primary" type="button" disabled={applying} onClick={() => void applyStudioUpdate()}>
-              {applying ? "Installing" : "Apply update"}
-            </button>
-            <button className="banner-x" type="button" aria-label="Close update alert" onClick={() => setUpdateClosed(updateInfo.latest?.tag || updateInfo.latest?.name || "update")}>
-              <X size={16} strokeWidth={1.75} />
-            </button>
+          <div className="update-note" role="status">
+            <RefreshCw size={16} strokeWidth={1.75} />
+            <p>{updateInfo.latest.name || updateInfo.latest.tag} is ready. You are on {updateInfo.current}.</p>
+            <div>
+              <button className="primary" type="button" disabled={applying} onClick={() => void applyStudioUpdate()}>
+                {applying ? "Installing" : "Apply update"}
+              </button>
+              <button className="banner-x" type="button" aria-label="Close update alert" onClick={() => setUpdateClosed(updateInfo.latest?.tag || updateInfo.latest?.name || "update")}>
+                <X size={16} strokeWidth={1.75} />
+              </button>
+            </div>
           </div>
         ) : null}
 

@@ -71,5 +71,5 @@ export function joinPeerRoom(config: RoomConfig, roomId: string, scope: "public"
   if (mode === "local") return joinLocal(localRoomConfig(config), roomId);
   const relays = mode === "custom" ? customRelays() : PUBLIC_RELAYS;
   if (!relays.length) return joinLocal(localRoomConfig(config), roomId);
-  return joinNostr({ ...config, relayConfig: { urls: relays }, rtcConfig: { iceServers: [...STUN, ...customTurn()] } }, roomId);
+  return joinNostr({ ...config, relayConfig: { urls: relays, manualReconnection: true }, rtcConfig: { iceServers: [...STUN, ...customTurn()] } }, roomId);
 }

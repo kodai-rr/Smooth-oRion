@@ -23,19 +23,25 @@ function currentVersion() {
   return pkg.version || "0.0.0";
 }
 
-function numbers(tag: string) {
-  return tag.replace(/^v/i, "").split("-")[0].split(".").map((part) => Number(part) || 0);
+function rank(tag: string) {
+  const raw = tag.replace(/^v/i, "");
+  const dash = raw.indexOf("-");
+  const core = dash < 0 ? raw : raw.slice(0, dash);
+  const pre = dash < 0 ? "" : raw.slice(dash + 1);
+  return { parts: core.split(".").map((part) => Number(part) || 0), pre };
 }
 
 export function isNewer(tag: string, current: string) {
-  const left = numbers(tag);
-  const right = numbers(current);
+  const left = rank(tag);
+  const right = rank(current);
+  if (left.pre && !right.pre) return false;
   for (let index = 0; index < 3; index += 1) {
-    const a = left[index] ?? 0;
-    const b = right[index] ?? 0;
+    const a = left.parts[index] ?? 0;
+    const b = right.parts[index] ?? 0;
     if (a !== b) return a > b;
   }
-  return false;
+  if (!left.pre && right.pre) return true;
+  return left.pre > right.pre;
 }
 
 function installedTag() {

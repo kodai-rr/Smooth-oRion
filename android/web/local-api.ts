@@ -146,12 +146,22 @@ async function playlistOk(stream: string) {
 }
 
 function newer(tag: string, current: string) {
-  const left = tag.replace(/^v/i, "").split("-")[0].split(".").map((part) => Number(part) || 0);
-  const right = current.replace(/^v/i, "").split("-")[0].split(".").map((part) => Number(part) || 0);
+  const rank = (value: string) => {
+    const raw = value.replace(/^v/i, "");
+    const dash = raw.indexOf("-");
+    return {
+      parts: (dash < 0 ? raw : raw.slice(0, dash)).split(".").map((part) => Number(part) || 0),
+      pre: dash < 0 ? "" : raw.slice(dash + 1),
+    };
+  };
+  const left = rank(tag);
+  const right = rank(current);
+  if (left.pre && !right.pre) return false;
   for (let index = 0; index < 3; index += 1) {
-    if ((left[index] ?? 0) !== (right[index] ?? 0)) return (left[index] ?? 0) > (right[index] ?? 0);
+    if ((left.parts[index] ?? 0) !== (right.parts[index] ?? 0)) return (left.parts[index] ?? 0) > (right.parts[index] ?? 0);
   }
-  return false;
+  if (!left.pre && right.pre) return true;
+  return left.pre > right.pre;
 }
 
 async function releases() {

@@ -18,6 +18,7 @@ import { acceptBlock, activeHolder, classifyBlock, connectedPeerHas, isKeptName,
 import { judgePeer } from "@/lib/peer-guard";
 import { adultContent, loadBlocks, loadPrivacy, quoteParts, readNsfw, rejectPublicBurst, rememberTopic, topicOf, type Topic } from "@/lib/global-chat";
 import GlobalChat from "@/components/global-chat";
+import { holdUntilPeerState, type PeerListen } from "@/lib/listen-hold";
 import { publicSignalMode, setPublicSignalMode, setSignalMode, signalLabel, signalMode, type SignalMode } from "@/lib/peer-signal";
 import { dragPane, keepPane, readPane } from "@/lib/pane-resize";
 import type { Posture } from "@/lib/posture";
@@ -431,6 +432,18 @@ function RoomLive({
   const seenSent = useRef(new Set<string>());
   const callRoomRef = useRef<CallMedia | null>(null);
   const publicRoomRef = useRef<CallMedia | null>(null);
+  const signalNow = useRef(signal);
+  const publicSignalNow = useRef(publicSignal);
+  const privateOnNow = useRef(privateOn);
+  const publicOnNow = useRef(publicOn);
+  signalNow.current = signal;
+  publicSignalNow.current = publicSignal;
+  privateOnNow.current = privateOn;
+  publicOnNow.current = publicOn;
+  const publicHandoff = useRef<PeerListen | null>(null);
+  const privateHandoff = useRef<PeerListen | null>(null);
+  const presenceHandoff = useRef<PeerListen | null>(null);
+  const signalBoot = useRef(true);
   const screenTrack = useRef<MediaStreamTrack | null>(null);
   const callNoticeTimer = useRef(0);
   const noteCallRef = useRef<(text: string) => void>(() => {});
@@ -683,6 +696,9 @@ function RoomLive({
         void room.leave();
         return;
       }
+      const prior = publicHandoff.current;
+      publicHandoff.current = null;
+      if (prior) holdUntilPeerState(prior, () => room.getPeers?.() || {});
       const chat = room.makeAction<SealedMessage>("chat");
       publicSend.current = (payload, peerId) => chat.send(payload, peerId ? { target: peerId } : undefined);
       const media = room.makeAction<{ id: string; i: number; n: number; b64: string; kind: RoomFileKind; mime: string; name: string }>("media");
@@ -901,6 +917,12 @@ function RoomLive({
     return () => {
       cancelled = true;
       for (const timer of resend) window.clearTimeout(timer);
+      if (publicOnNow.current && publicSignalNow.current !== publicSignal && leave) {
+        const drop = leave;
+        const peers = link;
+        publicHandoff.current = { leave: () => drop(), peers: () => peers?.getPeers?.() || {} };
+        return;
+      }
       publicRoomRef.current = null;
       publicSend.current = null;
       publicMediaSend.current = null;
@@ -1096,6 +1118,7 @@ function RoomLive({
       });
     }
     let leave: (() => Promise<void>) | null = null;
+    let joined: CallMedia | null = null;
     void (async () => {
       const channel = friendRoom
         ? await (async () => {
@@ -1117,7 +1140,11 @@ function RoomLive({
       if (cancelled) return;
       selfIdRef.current = selfId;
       const room = joinPeerRoom({ appId: APP_ID, password: channel.password, rtcPolyfill: sealedPeerConnection() }, channel.roomId);
+      joined = room;
       callRoomRef.current = room;
+      const prior = privateHandoff.current;
+      privateHandoff.current = null;
+      if (prior) holdUntilPeerState(prior, () => room.getPeers?.() || {});
       room.onPeerStream = (stream: MediaStream) => {
         pendingRemote.current = stream;
         noteCallRef.current("The other person connected to the call.");
@@ -1318,6 +1345,12 @@ function RoomLive({
     return () => {
       cancelled = true;
       for (const timer of faceTimers) window.clearTimeout(timer);
+      if (privateOnNow.current && signalNow.current !== signal && leave && joined) {
+        const drop = leave;
+        const peers = joined;
+        privateHandoff.current = { leave: () => drop(), peers: () => peers.getPeers?.() || {} };
+        return;
+      }
       callRoomRef.current = null;
       localCallRef.current?.getTracks().forEach((track) => track.stop());
       localCallRef.current = null;
@@ -1341,7 +1374,7 @@ function RoomLive({
       void leave?.();
       queueMicrotask(() => connectFriendsRef.current());
     };
-  }, [privateOn, privateNet, roomName, peerEpoch]);
+  }, [privateOn, privateNet, roomName, peerEpoch, signal]);
 
   useEffect(() => {
     if (!privateReady) return;
@@ -2605,6 +2638,9 @@ function RoomLive({
         void room.leave();
         return;
       }
+      const prior = presenceHandoff.current;
+      presenceHandoff.current = null;
+      if (prior) holdUntilPeerState(prior, () => room.getPeers?.() || {});
       const beacon = room.makeAction<{ peer: string; kem?: string; ct?: string; for?: string }>("friend-key");
       const announce = async () => {
         const key = await myFriendPublic();
@@ -2652,11 +2688,16 @@ function RoomLive({
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      if (signalNow.current !== signal && leave) {
+        const drop = leave;
+        presenceHandoff.current = { leave: () => drop(), peers: () => ({}) };
+        return;
+      }
       presenceNames.current.clear();
       void leave?.();
       refreshHereRef.current();
     };
-  }, [privateNet]);
+  }, [privateNet, signal]);
 
   useEffect(() => {
     const host = (window as Window & { SmoothOrion?: { setThreadOpen?: (open: boolean) => void } }).SmoothOrion;
@@ -3652,6 +3693,51 @@ function RoomLive({
   flushFriendRef.current = flushFriend;
   connectFriendsRef.current = connectFriends;
   ensureFriendRef.current = (friend) => { void ensureFriendLink(friend); void ensureFriendDirect(friend); };
+
+  useEffect(() => {
+    if (signalBoot.current) {
+      signalBoot.current = false;
+      return;
+    }
+    const keep = (map: Map<string, FriendPipe>, previous: Map<string, FriendPipe>, restore: boolean) => {
+      for (const [roomId, pipe] of [...previous.entries()]) {
+        const next = map.get(roomId);
+        const peers = next?.media.getPeers;
+        if (!peers) {
+          if (restore && !map.has(roomId)) map.set(roomId, pipe);
+          continue;
+        }
+        previous.delete(roomId);
+        holdUntilPeerState({ leave: () => pipe.leave(), peers: () => pipe.media.getPeers?.() || {} }, () => peers());
+      }
+    };
+    const links = new Map(friendLinks.current);
+    const directs = new Map(friendDirects.current);
+    friendLinks.current.clear();
+    friendDirects.current.clear();
+    for (const roomId of new Set([...links.keys(), ...directs.keys()])) {
+      const friend = friendsRef.current.find((item) => item.room === roomId);
+      if (!friend) {
+        void links.get(roomId)?.leave();
+        void directs.get(roomId)?.leave();
+        continue;
+      }
+      ensureFriendRef.current(friend);
+    }
+    const watch = window.setInterval(() => {
+      keep(friendLinks.current, links, false);
+      keep(friendDirects.current, directs, false);
+    }, 300);
+    const stop = window.setTimeout(() => {
+      window.clearInterval(watch);
+      keep(friendLinks.current, links, true);
+      keep(friendDirects.current, directs, true);
+    }, 8000);
+    return () => {
+      window.clearInterval(watch);
+      window.clearTimeout(stop);
+    };
+  }, [signal]);
   refreshHereRef.current = refreshFriendHere;
   removeFriendRef.current = (friend, block, silent) => { void removeFriend(friend, block, silent); };
   rememberPhotoRef.current = rememberPhoto;
