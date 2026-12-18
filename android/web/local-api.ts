@@ -23,7 +23,7 @@ type Bridge = {
   version?: () => string;
   openUrl?: (url: string) => void;
   beginInstall?: (url: string) => void;
-  downloadUpdate?: () => void;
+  downloadUpdate?: (tag?: string) => void;
   restartToUpdate?: () => void;
   finishInstall?: () => void;
   platform?: () => string;
@@ -340,8 +340,8 @@ async function installUpdate(init?: RequestInit) {
       return json({ error: "This install cannot apply updates itself." }, 400);
     }
     if (host && typeof host.downloadUpdate === "function") {
-      host.downloadUpdate();
-      return json({ started: true, log: "Downloading the update." });
+      host.downloadUpdate(tag);
+      return json({ started: true, log: tag ? `Downloading ${tag}.` : "Downloading the update." });
     }
     return json({ error: "This install cannot apply updates itself." }, 400);
   }

@@ -16,8 +16,14 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   rememberClient(request);
-  if (!localHost(request) || crossSite(request) || limited("update-install", 3, 10 * 60_000)) {
+  if (!localHost(request)) {
+    return NextResponse.json({ error: "Updates install only on this computer." }, { status: 403 });
+  }
+  if (crossSite(request)) {
     return NextResponse.json({ error: "That request was refused." }, { status: 403 });
+  }
+  if (limited("update-install", 8, 10 * 60_000)) {
+    return NextResponse.json({ error: "Wait a moment before trying the update again." }, { status: 429 });
   }
   const body = (await request.json().catch(() => null)) as { tag?: unknown } | null;
   const tag = typeof body?.tag === "string" ? body.tag : "";

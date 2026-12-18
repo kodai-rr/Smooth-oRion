@@ -260,20 +260,37 @@ if (!locked) {
     ipcMain.on("orion-open", (event, url) => {
       if (own(event)) openExternal(String(url || ""));
     });
-    ipcMain.on("orion-update-download", (event) => {
+    ipcMain.on("orion-update-download", (event, tag) => {
       if (!own(event)) return;
-      const feed = attachWindowsFeed();
-      if (!feed) {
+      if (process.platform !== "win32" || !app.isPackaged) {
         report({ phase: "failed", progress: 100, log: "Automatic updates run in the installed Windows app.", error: true, done: true });
         return;
       }
-      windowsWant = true;
-      windowsReady = false;
-      report({ phase: "check", progress: 2, log: "Checking for updates." });
-      feed.checkForUpdates().catch((error) => {
-        const message = error && error.message ? error.message : "Could not reach GitHub";
-        report({ phase: "failed", progress: 100, log: message, error: true, done: true });
-      });
+      const version = String(tag || "").replace(/^v/, "");
+      if (!/^\d+\.\d+\.\d+$/.test(version)) {
+        report({ phase: "failed", progress: 100, log: "That release has no Windows installer.", error: true, done: true });
+        return;
+      }
+      const target = `https://github.com/kodai-rr/Smooth-oRion/releases/download/v${version}/Smooth-Orion-windows-x64-${version}.exe`;
+      if (!officialRelease(target)) {
+        report({ phase: "failed", progress: 100, log: "That download is not a Smooth Orion release.", error: true, done: true });
+        return;
+      }
+      const name = path.basename(new URL(target).pathname);
+      const dir = path.join(app.getPath("userData"), "updates");
+      fs.mkdirSync(dir, { recursive: true });
+      const dest = path.join(dir, name);
+      report({ phase: "download", progress: 8, log: `Downloading ${version}.` });
+      downloadOfficial(target, dest, (progress) => report({ phase: "download", progress, log: `Downloading ${version}.` }))
+        .then(() => {
+          report({ phase: "install", progress: 92, log: `Installing ${version}. Smooth Orion will reopen on that version.` });
+          stageRestart(dest);
+        })
+        .catch((error) => {
+          const message = error instanceof Error && error.message ? error.message : "The update did not apply.";
+          const told = /403/.test(message) ? "GitHub refused the installer download. Try again in a moment." : message;
+          report({ phase: "failed", progress: 100, log: told, error: true, done: true });
+        });
     });
     ipcMain.on("orion-update-restart", (event) => {
       if (!own(event)) return;

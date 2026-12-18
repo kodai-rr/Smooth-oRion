@@ -86,7 +86,7 @@ function Portrait({ name, photo, online }: { name: string; photo?: string; onlin
   );
 }
 type Person = { id: string; name: string };
-type Invite = { peerId: string; from: string; show: string; room: string; pass: string; title?: string };
+type Invite = { peerId: string; from: string; show: string; room: string; pass: string; title?: string; via?: "room" | "public" };
 type RoomRole = "creator" | "member";
 type Privilege = "invite" | "kick" | "roles";
 const PRIVILEGES: Privilege[] = ["invite", "kick", "roles"];
@@ -494,6 +494,7 @@ function RoomLive({
   const hostRef = useRef("");
   const selfIdRef = useRef("");
   const endLocalRef = useRef<() => void>(() => {});
+  const postNoticeRef = useRef<(text: string) => void>(() => {});
   const shareRef = useRef(false);
   const activityRef = useRef(activity);
   const onLinkRef = useRef(onLink);
@@ -848,7 +849,7 @@ function RoomLive({
                 return;
               }
               if (trustRef.current.privacy.discover === "off" || !prefsRef.current.requests || blockedFriendsRef.current.some((item) => item.name === handle) || trustRef.current.bonds.some((item) => item.state === "blocked" && item.name === handle)) return;
-              setIncoming({ peerId: context.peerId, from: handle, show: message.show || "", room: message.room, pass: message.pass });
+              setIncoming({ peerId: context.peerId, from: handle, show: message.show || "", room: message.room, pass: message.pass, via: "public" });
               const mark = await fingerprintOf(message.pass.slice(2));
               const nextBook = putBond(trustRef.current, { name: handle, display: message.show || handle, room: message.room, peer: message.pass.slice(2), fingerprint: mark.fingerprint, state: "incoming", at: Date.now(), delivery: "sent", messages: true, presence: true, via: context.peerId }, `Friend request from ${message.show || handle}`);
               trustRef.current = nextBook;
@@ -1251,7 +1252,7 @@ function RoomLive({
               return;
             }
             if (trustRef.current.privacy.discover === "off" || !prefsRef.current.requests || blockedFriendsRef.current.some((item) => item.name === handle) || trustRef.current.bonds.some((item) => item.state === "blocked" && item.name === handle)) return;
-            setIncoming({ peerId: context.peerId, from: handle, show: message.show || "", room: invitedRoom, pass: invitedPass });
+            setIncoming({ peerId: context.peerId, from: handle, show: message.show || "", room: invitedRoom, pass: invitedPass, via: "room" });
             void fingerprintOf(invitedPass.slice(2)).then((mark) => {
               const nextBook = putBond(trustRef.current, { name: handle, display: message.show || handle, room: invitedRoom, peer: invitedPass.slice(2), fingerprint: mark.fingerprint, state: "incoming", at: Date.now(), delivery: "sent", messages: true, presence: true, via: context.peerId }, `Friend request from ${message.show || handle}`);
               trustRef.current = nextBook;
@@ -1267,8 +1268,16 @@ function RoomLive({
             return;
           }
           if (message.kind === "invite") return;
+          if (message.kind === "signal" && message.text === "block" && !roomLabel.startsWith("friends-")) {
+            const sender = smonHandle(message.name);
+            setFault(`${message.show || sender} blocked you. You are no longer in this group.`);
+            dropGroupRef.current(roomLabel);
+            return;
+          }
           if (message.kind === "signal" && (message.text === "unfriend" || message.text === "block") && roomLabel.startsWith("friends-")) {
             const current = friendsRef.current.find((item) => item.room === roomLabel);
+            const sender = message.show || smonHandle(message.name);
+            setFault(message.text === "block" ? `${sender} blocked you. You are no longer friends.` : `${sender} removed you. You are no longer friends.`);
             if (current) removeFriendRef.current(current, message.text === "block", true);
             return;
           }
@@ -1329,14 +1338,29 @@ function RoomLive({
             return;
           }
           if (message.kind === "signal") {
-            if (message.text === "kick") {
-              const sender = smonHandle(message.name);
-              const allowed = sender === smonHandle(hostRef.current) || (grantsRef.current[sender] || []).includes("kick");
-              if (allowed && roleRef.current !== "creator") {
+            if (message.text === "leave") {
+              const sender = message.show || smonHandle(message.name);
+              postNoticeRef.current(`${sender} left the group.`);
+              setPrivatePeople((current) => current.filter((person) => smonHandle(person.name) !== smonHandle(message.name)));
+              return;
+            }
+            if (message.text === "kick" || message.text.startsWith("kick:")) {
+              const sender = message.show || smonHandle(message.name);
+              const senderHandle = smonHandle(message.name);
+              const allowed = senderHandle === smonHandle(hostRef.current) || (grantsRef.current[senderHandle] || []).includes("kick");
+              const named = message.text.startsWith("kick:") ? smonHandle(message.text.slice(5)) : "";
+              const me = smonHandle(nameRef.current);
+              const mine = Boolean(named ? named === me : roleRef.current !== "creator");
+              if (!allowed) return;
+              if (mine && roleRef.current !== "creator") {
                 const id = roomNameRef.current;
+                setFault(`${sender} removed you from this group.`);
                 if (id.startsWith("room")) dropGroupRef.current(id);
-                setFault("You were removed from this group.");
+                return;
               }
+              const who = named || "Someone";
+              postNoticeRef.current(`${who} was removed by ${sender}.`);
+              if (named) setPrivatePeople((current) => current.filter((person) => smonHandle(person.name) !== named));
               return;
             }
             signalPeerRef.current = context.peerId;
@@ -1503,6 +1527,12 @@ function RoomLive({
     void keepChat(room, kept);
     return true;
   }
+
+  function postNotice(text: string) {
+    rememberLine("private", { id: crypto.randomUUID(), peerId: "room", name: "Group", text, self: false, at: Date.now() });
+    setFault(text);
+  }
+  postNoticeRef.current = postNotice;
 
   async function deliver(which: "public" | "private", text: string, quote?: Quote | null, topic?: Topic) {
     const clean = text.replace(/\s+/g, " ").trim().slice(0, 500);
@@ -2584,10 +2614,25 @@ function RoomLive({
     setRoomRecovery("");
   }
 
-  function blockPerson(person: Person) {
+  async function blockPerson(person: Person) {
     setBlocked((current) => ({ ...current, [person.id]: person.name }));
     setIncoming((current) => (current?.peerId === person.id ? null : current));
     setMenu(null);
+    const friend = friendsRef.current.find((item) => sameName(item.name, person.name) && item.room.startsWith("friends-"));
+    if (friend) {
+      await removeFriend(friend, true);
+      return;
+    }
+    const channel = privateKey.current;
+    const send = privateSend.current;
+    if (!channel || !send || !privateOnRef.current || roomNameRef.current.startsWith("friends-")) return;
+    try {
+      const sealed = await sealNote({ name: smonHandle(nameRef.current), show: prefsRef.current.display, text: "block", at: Date.now(), kind: "signal" }, channel.key);
+      await send(sealed, person.id);
+      setFault(`${person.name} is blocked and removed from this group.`);
+    } catch {
+      setFault(`${person.name} is blocked on this device.`);
+    }
   }
 
   function unblockPerson(id: string) {
@@ -3011,10 +3056,23 @@ function RoomLive({
     const channel = privateKey.current;
     const send = privateSend.current;
     if (!channel || !send) return;
-    const sealed = await sealNote({ name: smonHandle(nameRef.current), text: "kick", at: Date.now(), kind: "signal" }, channel.key);
-    await send(sealed, person.id);
-    setPrivatePeople((current) => current.filter((item) => item.id !== person.id));
+    const sealed = await sealNote({ name: smonHandle(nameRef.current), show: prefsRef.current.display, text: `kick:${handle}`, at: Date.now(), kind: "signal" }, channel.key);
+    await send(sealed);
+    postNoticeRef.current(`${person.name} was removed by you.`);
+    setPrivatePeople((current) => current.filter((item) => item.id !== person.id && smonHandle(item.name) !== handle));
     setMenu(null);
+  }
+
+  async function leaveGroup(group: KeptGroup) {
+    if (roomNameRef.current === group.id && privateKey.current && privateSend.current) {
+      try {
+        const sealed = await sealNote({ name: smonHandle(nameRef.current), show: prefsRef.current.display, text: "leave", at: Date.now(), kind: "signal" }, privateKey.current.key);
+        await privateSend.current(sealed);
+      } catch {
+        /* the local leave still happens */
+      }
+    }
+    forgetGroup(group.id);
   }
 
   async function invitePerson(person: Person) {
@@ -3189,7 +3247,8 @@ function RoomLive({
     if (roomNameRef.current === room) setPeerEpoch((value) => value + 1);
     void fingerprintOf(peer).then((mark) => {
       const friend = friendsRef.current.find((item) => item.room === room);
-      const nextBook = putBond(trustRef.current, { name: friend?.name || prior?.name || "peer", display: friend?.display || prior?.display || "peer", room, peer, fingerprint: mark.fingerprint, state: "accepted", at: Date.now(), delivery: "sent", messages: true, presence: true }, "Friendship synchronized");
+      const nextBook = putBond(trustRef.current, { name: friend?.name || prior?.name || "peer", display: friend?.display || prior?.display || "peer", room, peer, fingerprint: mark.fingerprint, state: "accepted", at: Date.now(), delivery: "sent", messages: true, presence: true }, `${friend?.display || prior?.display || "Your friend"} accepted the friend request.`);
+      setFault(`${friend?.display || prior?.display || "Your friend"} accepted the friend request.`);
       trustRef.current = nextBook;
       setTrustBook(nextBook);
       void saveTrust(nextBook);
@@ -3271,6 +3330,7 @@ function RoomLive({
       void direct.leave();
     }
     rememberRemoved(friend, block);
+    if (!silent) setFault(block ? `${friend.display || friend.name} is blocked. You are no longer friends.` : `You are no longer friends with ${friend.display || friend.name}.`);
     if (block) blockedFriendsRef.current = [{ ...friend, blocked: true }, ...blockedFriendsRef.current.filter((item) => item.name !== friend.name)];
     commitFriends(friendsRef.current.filter((item) => item.room !== friend.room));
     dropChat(friend.room);
@@ -3415,8 +3475,7 @@ function RoomLive({
     setTrustBook(outgoing);
     void saveTrust(outgoing);
     setMenu(null);
-    openFriendRoom({ name: person.name, display: existing?.display || person.name, room: label, pass: "", peer: existing?.peer || "" });
-    setThreadOpen(true);
+    setFault(`Friend request sent to ${person.name}. Waiting for them to accept.`);
   }
 
   async function beginCall(peerId: string, kind: "audio" | "video") {
@@ -3570,6 +3629,8 @@ function RoomLive({
     }
     if (message.kind === "signal" && (message.text === "unfriend" || message.text === "block")) {
       const current = friendsRef.current.find((item) => item.room === friend.room);
+      const sender = message.show || friend.display || friend.name;
+      setFault(message.text === "block" ? `${sender} blocked you. You are no longer friends.` : `${sender} removed you. You are no longer friends.`);
       if (current) removeFriendRef.current(current, message.text === "block", true);
       return;
     }
@@ -4528,14 +4589,17 @@ function RoomLive({
                   }
                   const mine = await myFriendPublic();
                   const peer = incoming.pass.slice(2);
-                  saveFriend({ name: incoming.from, display: incoming.show || incoming.from, room: incoming.room, pass: "", peer });
-                  const channel = publicKey.current;
-                  const send = publicSend.current;
-                  if (channel && send) {
-                    const me = smonHandle(nameRef.current) || ensureSmon();
-                    const sealed = await sealNote({ name: me, show: prefsRef.current.display, text: "accept", at: Date.now(), kind: "invite", room: incoming.room, pass: `p:${mine}` }, channel.key);
-                    await send(sealed, incoming.peerId);
+                  const roomReply = incoming.via === "room" && privateKey.current && privateSend.current;
+                  const channel = roomReply ? privateKey.current : publicKey.current;
+                  const send = roomReply ? privateSend.current : publicSend.current;
+                  if (!channel || !send) {
+                    setFault("Stay in this chat and accept again so the other person is told.");
+                    return;
                   }
+                  saveFriend({ name: incoming.from, display: incoming.show || incoming.from, room: incoming.room, pass: "", peer });
+                  const me = smonHandle(nameRef.current) || ensureSmon();
+                  const sealed = await sealNote({ name: me, show: prefsRef.current.display, text: "accept", at: Date.now(), kind: "invite", room: incoming.room, pass: `p:${mine}` }, channel.key);
+                  await send(sealed, incoming.peerId);
                   setIncoming(null);
                   openFriendRoom({ name: incoming.from, display: incoming.show || incoming.from, room: incoming.room, pass: "", peer });
                   setPeerEpoch((value) => value + 1);
@@ -5196,7 +5260,7 @@ function RoomLive({
                 <button type="submit" disabled={!invitePick}><UserPlus size={16} strokeWidth={1.75} /> Send invite</button>
               </form>
             ) : null}
-            <button type="button" onClick={() => forgetGroup(openGroupRoom.id)}><LogOut size={16} strokeWidth={1.75} /> Leave group</button>
+            <button type="button" onClick={() => void leaveGroup(openGroupRoom)}><LogOut size={16} strokeWidth={1.75} /> Leave group</button>
             {openGroupRoom.creator ? <button type="button" data-tone="bad" onClick={() => setDeleteAsk(true)}><Trash2 size={16} strokeWidth={1.75} /> Delete group for everyone</button> : null}
           </div>
         ) : null}

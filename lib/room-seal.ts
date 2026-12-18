@@ -124,7 +124,7 @@ export async function openNote(data: unknown, key: CryptoKey): Promise<RoomNote 
     if (kind === "chat" && !text) return null;
     if (kind === "station" && !isStationRef(text)) return null;
     if (kind === "close" && text !== "end") return null;
-    if (kind === "signal" && text !== "typing" && text !== "call:ask" && text !== "call:ask:audio" && text !== "call:ask:video" && text !== "call:accept" && text !== "call:end" && text !== "kick" && text !== "unfriend" && text !== "block" && !/^call:(mic|cam|screen):(on|off)$/.test(text) && !/^seen:[0-9a-f-]{8,80}$/i.test(text) && !/^react:[0-9a-f-]{8,80}:(👍|❤️|😂|😮|😢|🙏)$/.test(text)) return null;
+    if (kind === "signal" && text !== "typing" && text !== "call:ask" && text !== "call:ask:audio" && text !== "call:ask:video" && text !== "call:accept" && text !== "call:end" && text !== "kick" && text !== "leave" && text !== "unfriend" && text !== "block" && !/^kick:\S.{0,40}$/.test(text) && !/^call:(mic|cam|screen):(on|off)$/.test(text) && !/^seen:[0-9a-f-]{8,80}$/i.test(text) && !/^react:[0-9a-f-]{8,80}:(👍|❤️|😂|😮|😢|🙏)$/.test(text)) return null;
     const reply = typeof parsed.reply === "string" && /^[0-9a-f-]{8,80}$/i.test(parsed.reply) ? parsed.reply : "";
     const replyText = typeof parsed.replyText === "string" ? parsed.replyText.replace(/\s+/g, " ").trim().slice(0, 140) : "";
     const name = typeof parsed.name === "string" && isKeptName(normalizeName(parsed.name)) ? normalizeName(parsed.name) : "smon";
