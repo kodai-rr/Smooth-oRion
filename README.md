@@ -1,6 +1,6 @@
 # Smooth Orion
 
-Smooth Orion 2.0 is the desktop studio for Mac and Windows. You can talk with people on this machine, follow a song, watch a public station, and look at the sky. This version does not ship a phone app. The old Android release is not part of 2.0, and a version tag no longer builds an APK.
+Smooth Orion 2.0 is a studio you run on your own computer. You can talk with people on this machine, follow a song, watch a public station, and look at the sky. This version does not ship a phone app, and it does not ship a Mac app. The old Android release is not part of 2.0, and a version tag no longer builds an APK.
 
 ## Why version 1 was taken down
 
@@ -14,11 +14,13 @@ A few other problems in 1.x were serious enough that leaving the old app up was 
 - The address key sat where the page could read it.
 - The local signaling socket was willing to listen on the network, not only on this computer.
 
-Version 2.0 keeps peer discovery on this computer unless you choose a public relay. A bad peer is dropped on their own. The app remembers the last several thousand sealed messages across a restart, so a simple replay is refused. On the desktop app, the address secret stays in the desktop host. The signaling socket listens on `127.0.0.1` only.
+Version 2.0 keeps peer discovery on this computer unless you choose a public relay. A bad peer is dropped on their own. The app remembers the last several thousand sealed messages across a restart, so a simple replay is refused. When you run it from the terminal, the address secret stays in the page's address module. The Windows desktop app keeps that secret in the desktop host. The signaling socket listens on `127.0.0.1` only.
 
 A group room is still opened with one shared passphrase. That passphrase is how someone joins the room. It is not a separate key for each person.
 
-## Run it
+## Run it from the terminal
+
+On Mac, Linux, and Windows this is how you open Smooth Orion. Start it in a terminal, then use the page on this computer. There is no Mac app and no Linux app.
 
 ```bash
 cp .env.example .env.local
@@ -39,13 +41,15 @@ Keys, the local database, and `.env.local` stay on this machine. They are not in
 
 Chat still works if the model, X, Spotify, captions, or the map cannot be reached.
 
-## Desktop install
+## Windows desktop app
+
+Windows is the only system with a desktop app. You can still run the terminal steps above on Windows if you want the local page instead.
 
 ```bash
-npm run package:desktop
+node scripts/package-apps.mjs windows
 ```
 
-That writes a Mac disk image and zip, and a Windows zip, under `dist-installers/`. Secrets stay in the app's own data folder. They are not copied into the installer.
+That writes the Windows installer under `dist-installers/`. Secrets stay in the app's own data folder. They are not copied into the installer.
 
 ## Licence
 
