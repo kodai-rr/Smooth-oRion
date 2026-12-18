@@ -53,6 +53,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version="${GITHUB_REF_NAME#v}"
+          candidate=false
+          case "$GITHUB_REF_NAME" in
+            *-rc|*-rc.*) candidate=true ;;
+          esac
           git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}-notes"
           notes="$(git for-each-ref --format='%(contents)' "refs/tags/${GITHUB_REF_NAME}-notes")"
           title="Smooth Orion ${version}"
@@ -61,7 +65,7 @@ jobs:
           fi
           shopt -s nullglob
           files=(dist-installers/Smooth-Orion-windows-*.zip dist-installers/Smooth-Orion-windows-*.exe dist-installers/*.blockmap)
-          if [ -f dist-installers/latest.yml ]; then
+          if [ "$candidate" = false ] && [ -f dist-installers/latest.yml ]; then
             files+=(dist-installers/latest.yml)
           fi
           if [ "${#files[@]}" -lt 2 ]; then
@@ -69,12 +73,17 @@ jobs:
             ls -la dist-installers || true
             exit 1
           fi
+          release_flags=()
+          if [ "$candidate" = true ]; then
+            release_flags+=(--prerelease)
+          fi
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$title" --notes "$notes"
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$title" --notes "$notes" "${release_flags[@]}"
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$GITHUB_REF_NAME" "${files[@]}" \
               --repo "$GITHUB_REPOSITORY" \
               --title "$title" \
-              --notes "$notes"
+              --notes "$notes" \
+              "${release_flags[@]}"
           fi

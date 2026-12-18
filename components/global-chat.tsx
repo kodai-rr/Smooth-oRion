@@ -131,6 +131,7 @@ export default function GlobalChat({
   connected,
   peers,
   people,
+  dial = null,
   selfName,
   selfHandle,
   identity,
@@ -153,6 +154,7 @@ export default function GlobalChat({
   connected: boolean;
   peers: number;
   people: { id: string; name: string }[];
+  dial?: { label: string; step: number } | null;
   selfName: string;
   selfHandle: string;
   identity: "Guest" | "Permanent identity";
@@ -502,6 +504,12 @@ export default function GlobalChat({
         </div>
         <button type="button" className="gc-direct" title="Direct messages" aria-label="Direct messages" onClick={onOpenDirect}><MessageSquare size={20} strokeWidth={1.75} /></button>
       </header>
+      {dial ? (
+        <div className="peer-dial" role="status" aria-label={dial.label}>
+          <span>{dial.label}</span>
+          <i><b style={{ width: `${dial.step}%` }} /></i>
+        </div>
+      ) : null}
       <div className="gc-shell">
         {showNav && flowNav ? <div className="pane-resize" style={{ left: navWidth }} role="separator" aria-orientation="vertical" aria-label="Resize Global Chat menu" aria-valuemin={240} aria-valuemax={480} aria-valuenow={navWidth} tabIndex={0} onPointerDown={resizeNav} onKeyDown={(event) => { if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return; event.preventDefault(); const next = Math.min(480, Math.max(240, navWidth + (event.key === "ArrowRight" ? 24 : -24))); setNavWidth(next); keepPane("smooth-orion-gc-nav", next); }} /> : null}
         {showInfo && flowInfo ? <div className="pane-resize" style={{ right: infoWidth }} role="separator" aria-orientation="vertical" aria-label="Resize Global Chat info" aria-valuemin={320} aria-valuemax={460} aria-valuenow={infoWidth} tabIndex={0} onPointerDown={resizeInfo} onKeyDown={(event) => { if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return; event.preventDefault(); const next = Math.min(460, Math.max(320, infoWidth + (event.key === "ArrowLeft" ? 24 : -24))); setInfoWidth(next); keepPane("smooth-orion-gc-info", next); }} /> : null}

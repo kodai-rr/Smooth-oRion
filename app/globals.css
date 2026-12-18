@@ -6029,16 +6029,13 @@ html[data-wide="on"] .app.shell-android .stations .air-screen audio {
   .app:not(.shell-android) .chat-stream > .chat-people { display: none; }
   .app:not(.shell-android) .talk.room[data-people="true"] .chat-stream > .chat-people {
     display: flex;
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    bottom: 72px;
-    width: min(var(--chat-people, 240px), 42vw);
-    min-width: 0;
-    max-width: 280px;
-    z-index: 4;
-    background: #0c1c28;
-    border-radius: 16px;
+    position: relative;
+    inset: auto;
+    bottom: auto;
+    width: auto;
+    max-width: none;
+    max-height: 132px;
+    height: auto;
   }
 }
 .app:not(.shell-android) .chat-main[data-desk="chats"] .desk-board { display: none; }
@@ -6323,19 +6320,55 @@ body:has(.app:not(.shell-android))::before { opacity: 0.18; }
   color: #04222a;
 }
 .app:not(.shell-android) .chat-entry button[type="submit"]:disabled { opacity: 0.45; }
+.app:not(.shell-android) .talk.room[data-people="true"] .chat-main > .chat-stream {
+  flex-wrap: wrap;
+  align-items: stretch;
+}
 .app:not(.shell-android) .chat-stream > .chat-people { display: none; }
 .app:not(.shell-android) .talk.room[data-people="true"] .chat-stream > .chat-people {
   display: flex;
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  bottom: 8px;
-  width: min(280px, 46%);
-  z-index: 5;
+  position: relative;
+  inset: auto;
+  order: -1;
+  align-self: flex-start;
+  flex: 1 0 100%;
+  flex-flow: row wrap;
+  align-items: center;
+  align-content: flex-start;
+  width: auto;
+  max-width: none;
+  height: auto;
+  max-height: 132px;
+  margin: 8px 12px 0;
+  z-index: 2;
+  overflow: auto;
   border: 1px solid #1b3443;
   border-radius: 16px;
   background: #0a1c29;
 }
+.app:not(.shell-android) .chat-people > .pane-resize { display: none; }
+.peer-dial {
+  display: grid;
+  gap: 6px;
+  margin: 8px 16px 0;
+}
+.peer-dial span { color: #7af4ff; font-size: 0.78rem; }
+.peer-dial i {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(0, 207, 234, 0.16);
+}
+.peer-dial b {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #00e5f5;
+  box-shadow: 0 0 12px rgba(0, 229, 245, 0.65);
+  transition: width 240ms ease;
+}
+.seal-mark, .ops-logo, .air-mark-logo { object-fit: contain; display: block; }
 .app:not(.shell-android) .nerd-card { display: grid; gap: 10px; }
 .app:not(.shell-android) .account { background: transparent; }
 .app:not(.shell-android) .seal-mark {
@@ -6491,7 +6524,7 @@ body:has(.app:not(.shell-android))::before { opacity: 0.18; }
   place-items: center;
 }
 .app:not(.shell-android) .desk-security p { display: flex; justify-content: space-between; gap: 12px; }
-.app:not(.shell-android) .desk-security p span { color: #718797; }
+.app:not(.shell-android) .desk-security p span { color: #718797; white-space: nowrap; flex: none; }
 .app:not(.shell-android) .desk-security [data-tone="good"] { color: #19d99a; }
 .app:not(.shell-android) .desk-security button[data-tone="good"] { color: #19d99a; border-color: #19d99a; }
 .app:not(.shell-android) .desk-security [data-tone="warn"] { color: #f2b65d; }

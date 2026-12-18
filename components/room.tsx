@@ -869,8 +869,9 @@ function RoomLive({
         });
       };
       const recount = () => setPublicPeers(Object.keys(room.getPeers()).length);
-      room.onPeerJoin = () => {
+      room.onPeerJoin = (peerId?: string) => {
         recount();
+        if (peerId) setLinkHealth((current) => current[peerId]?.state === "connected" ? current : { ...current, [peerId]: { state: "connecting", ms: null } });
         shareChain();
         announce();
         resend.push(window.setTimeout(() => {
@@ -1147,6 +1148,35 @@ function RoomLive({
         if (!key) return;
         void openNote(data, key).then((message) => {
           if (!message) return;
+          const invitedRoom = message.room;
+          const invitedPass = message.pass;
+          if (message.kind === "invite" && invitedRoom?.startsWith("friends-") && invitedPass?.startsWith("p:") && invitedPass.length >= 40) {
+            const handle = smonHandle(message.name);
+            if (message.text === "accept") {
+              takeFriendKey(invitedRoom, invitedPass.slice(2));
+              return;
+            }
+            if (message.text === "decline") {
+              const prior = trustRef.current.bonds.find((item) => item.room === invitedRoom);
+              if (prior) {
+                const nextBook = putBond(trustRef.current, { ...prior, state: "declined", at: Date.now(), delivery: "sent" }, `${handle} declined the friend request`);
+                trustRef.current = nextBook;
+                setTrustBook(nextBook);
+                void saveTrust(nextBook);
+              }
+              return;
+            }
+            if (trustRef.current.privacy.discover === "off" || !prefsRef.current.requests || blockedFriendsRef.current.some((item) => item.name === handle) || trustRef.current.bonds.some((item) => item.state === "blocked" && item.name === handle)) return;
+            setIncoming({ peerId: context.peerId, from: handle, show: message.show || "", room: invitedRoom, pass: invitedPass });
+            void fingerprintOf(invitedPass.slice(2)).then((mark) => {
+              const nextBook = putBond(trustRef.current, { name: handle, display: message.show || handle, room: invitedRoom, peer: invitedPass.slice(2), fingerprint: mark.fingerprint, state: "incoming", at: Date.now(), delivery: "sent", messages: true, presence: true, via: context.peerId }, `Friend request from ${message.show || handle}`);
+              trustRef.current = nextBook;
+              setTrustBook(nextBook);
+              void saveTrust(nextBook);
+            });
+            pingRoomRef.current("invite", `${message.show || handle} sent a friend request`);
+            return;
+          }
           if (message.kind === "invite" && message.room && message.pass && roomLabel.startsWith("friends-") && !message.room.startsWith("friends-")) {
             setIncoming({ peerId: context.peerId, from: smonHandle(message.name), show: message.show || "", room: message.room, pass: message.pass, title: message.text });
             setThreadOpen(true);
@@ -1257,6 +1287,7 @@ function RoomLive({
         void sealNote({ name: smonHandle(nameRef.current), text: prefsRef.current.online ? "" : "quiet", at: Date.now(), kind: "hello", show: prefsRef.current.display, photo }, channel.key).then((sealed) => chat.send(sealed));
       };
       room.onPeerJoin = (peerId?: string) => {
+        if (peerId) setLinkHealth((current) => current[peerId]?.state === "connected" ? current : { ...current, [peerId]: { state: "connecting", ms: null } });
         const ids = Object.keys(room.getPeers());
         if (peerId && !ids.includes(peerId)) ids.push(peerId);
         privatePeerIds.current = ids;
@@ -1531,7 +1562,7 @@ function RoomLive({
   noteCallRef.current = noteCall;
 
   useEffect(() => {
-    const room = tab === "public" ? publicRoomRef.current : callRoomRef.current;
+    const room = surface === "global" || tab === "public" ? publicRoomRef.current : callRoomRef.current;
     if (!room?.getPeers || !room.ping) return;
     let stopped = false;
     const tick = async () => {
@@ -1552,12 +1583,12 @@ function RoomLive({
       if (!stopped) setLinkHealth(next);
     };
     void tick();
-    const timer = window.setInterval(() => void tick(), 5000);
+    const timer = window.setInterval(() => void tick(), 1500);
     return () => {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [tab, publicReady, privateReady, publicPeers, privatePeers]);
+  }, [surface, tab, publicReady, privateReady, publicPeers, privatePeers]);
 
   useEffect(() => {
     if (localVideo.current) localVideo.current.srcObject = localCall;
@@ -3207,26 +3238,13 @@ function RoomLive({
   }
 
   async function requestFriend(person: Person) {
-    const channel = publicKey.current;
-    if (!channel || !publicSend.current) {
-      setFault("Connect to global chat before sending a friend request.");
-      setMenu(null);
-      return;
-    }
     const me = smonHandle(nameRef.current) || ensureSmon();
     const them = smonHandle(person.name);
     if (!them || them === me) {
       setMenu(null);
       return;
     }
-    const listed = peopleRef.current.find((item) => smonHandle(item.name) === them);
-    const target = listed?.id || (tabRef.current === "public" ? person.id : "");
-    if (!target) {
-      setFault(`${person.name} is not in global chat, so the friend request cannot be delivered.`);
-      setMenu(null);
-      return;
-    }
-    if (blockedRef.current[target]) {
+    if (blockedRef.current[person.id]) {
       setFault(`Unblock ${person.name} before sending a friend request.`);
       setMenu(null);
       return;
@@ -3241,16 +3259,48 @@ function RoomLive({
     }
     const label = existing?.room || `friends-${freshSecret().slice(0, 6)}`;
     const mine = await myFriendPublic();
+    const note = { name: me, show: prefsRef.current.display, text: "", at: Date.now(), kind: "invite" as const, room: label, pass: `p:${mine}` };
+    const roomMate = tabRef.current === "private" && privateOnRef.current
+      ? privatePeople.find((item) => item.id === person.id) || privatePeople.find((item) => sameName(item.name, person.name))
+      : undefined;
+    try {
+      if (roomMate && privateKey.current && privateSend.current) {
+        const sealed = await sealNote(note, privateKey.current.key);
+        await privateSend.current(sealed, roomMate.id);
+      } else {
+        const channel = publicKey.current;
+        if (!channel || !publicSend.current) {
+          setFault("Connect to global chat before sending a friend request.");
+          setMenu(null);
+          return;
+        }
+        const listed = peopleRef.current.find((item) => smonHandle(item.name) === them);
+        const target = listed?.id || (tabRef.current === "public" ? person.id : "");
+        if (!target) {
+          setFault(`${person.name} is not in global chat, so the friend request cannot be delivered.`);
+          setMenu(null);
+          return;
+        }
+        if (blockedRef.current[target]) {
+          setFault(`Unblock ${person.name} before sending a friend request.`);
+          setMenu(null);
+          return;
+        }
+        const sealed = await sealNote(note, channel.key);
+        await publicSend.current(sealed, target);
+      }
+    } catch {
+      setFault("The friend request could not be sent.");
+      setMenu(null);
+      return;
+    }
     if (!existing) saveFriend({ name: person.name, display: person.name, room: label, pass: "", peer: "" });
-    openFriendRoom({ name: person.name, display: existing?.display || person.name, room: label, pass: "", peer: existing?.peer || "" });
     const outgoing = putBond(trustRef.current, { name: person.name, display: person.name, room: label, peer: "", fingerprint: "", state: "outgoing", at: Date.now(), delivery: "sent", messages: true, presence: true }, `Friend request sent to ${person.name}. Waiting for them to accept.`);
     trustRef.current = outgoing;
     setTrustBook(outgoing);
     void saveTrust(outgoing);
-    const sealed = await sealNote({ name: me, show: prefsRef.current.display, text: "", at: Date.now(), kind: "invite", room: label, pass: `p:${mine}` }, channel.key);
-    await publicSend.current(sealed, target);
     setMenu(null);
-    setTab("private");
+    openFriendRoom({ name: person.name, display: existing?.display || person.name, room: label, pass: "", peer: existing?.peer || "" });
     setThreadOpen(true);
   }
 
@@ -3706,6 +3756,14 @@ function RoomLive({
     : tab === "public" && !publicOn ? "Off" : !ready ? "Connecting" : count === 0 ? "Just you" : count === 1 ? "1 here" : `${count} here`;
   const accountLabel = owned ? "Permanent" : "Guest";
   const chatChosen = Boolean(openFriend || openGroupRoom || (privateOn && roomName.trim()));
+  const dialPeers = surface === "global" || tab === "public" ? people : privatePeople;
+  const dialOpening = surface === "global" || tab === "public" ? publicOn && !publicReady : Boolean(privateOn && !privateReady && chatChosen);
+  const dialPending = Object.entries(linkHealth).find(([, row]) => row.state === "new" || row.state === "checking" || row.state === "connecting");
+  const dial = dialOpening
+    ? { label: "Starting the connection", step: 28 }
+    : dialPending
+      ? { label: `Connecting to ${dialPeers.find((person) => person.id === dialPending[0])?.name || "a peer"}`, step: dialPending[1].state === "checking" ? 76 : dialPending[1].state === "connecting" ? 58 : 40 }
+      : null;
   const peopleRoom = Boolean(openGroupRoom) || tab === "public";
   const inviteGroups = groups.filter((group) => {
     if (!group.id || group.id.startsWith("friends-")) return false;
@@ -3847,6 +3905,7 @@ function RoomLive({
         connected={publicOn}
         peers={publicPeers}
         people={people}
+        dial={dial}
         selfName={prefs.display || smon}
         selfHandle={smonHandle(smon) || smonHandle(nameRef.current) || "me"}
         reactions={reactions}
@@ -4216,6 +4275,12 @@ function RoomLive({
             ) : null}
           </div>
         </header>
+        {dial ? (
+          <div className="peer-dial" role="status" aria-label={dial.label}>
+            <span>{dial.label}</span>
+            <i><b style={{ width: `${dial.step}%` }} /></i>
+          </div>
+        ) : null}
         <div className="link-card" data-ready={ready ? "yes" : "no"} role="status">
           <Shield size={16} strokeWidth={1.75} />
           <span>
