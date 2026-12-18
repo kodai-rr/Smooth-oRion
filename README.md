@@ -4,7 +4,7 @@ Smooth Orion 2.0 is a studio you run on your own computer. You can talk with peo
 
 ## Why version 1 was taken down
 
-The public 1.x repository was removed, and this repository was started again with only a licence, because the Android signing key and its passwords had been committed. A phone that trusted that key would have trusted an update signed with it. That key is not in this history. Do not use it to sign anything again.
+The public 1.x repository was removed because the Android signing key and its passwords had been committed. A phone that trusted that key would have trusted an update signed with it. This repository is the 2.0 app, and that key is not in it. Do not use it to sign anything again.
 
 A few other problems in 1.x were serious enough that leaving the old app up was the wrong call.
 
