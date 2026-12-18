@@ -81,9 +81,14 @@ function write(key: string, value: unknown) {
 }
 
 export function topicOf(value: string): Topic {
+  return chosenTopic(value) || "general";
+}
+
+/** A topic the writer actually selected. An unknown value stays blank. */
+export function chosenTopic(value: string): Topic | "" {
   const id = value.trim().toLowerCase().replace(/&/g, "and").replace(/[^a-z]+/g, "-").replace(/^-|-$/g, "");
-  if (id === "help-and-support") return "help";
-  return TOPIC_SET.has(id) ? (id as Topic) : "general";
+  const topic = id === "help-and-support" ? "help" : id;
+  return TOPIC_SET.has(topic) ? (topic as Topic) : "";
 }
 
 export function globalAcknowledged() {
@@ -171,6 +176,74 @@ export function rememberTopic(id: string, topic: Topic) {
   const trimmed = Object.fromEntries(ids.map((key) => [key, next[key]]));
   write(TOPIC_MAP, trimmed);
   return trimmed;
+}
+
+const BOARD = "smooth-orion-global-board";
+
+export type BoardPost = {
+  id: string;
+  name: string;
+  text: string;
+  at: number;
+  topic: Topic;
+  self?: boolean;
+  reply?: string;
+  replyName?: string;
+  replyText?: string;
+};
+
+function asBoard(value: unknown): BoardPost[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const post = item as Partial<BoardPost>;
+    const id = typeof post.id === "string" && /^[0-9a-f-]{8,80}$/i.test(post.id) ? post.id : "";
+    const text = typeof post.text === "string" ? post.text.replace(/\s+/g, " ").trim().slice(0, 500) : "";
+    const topic = chosenTopic(typeof post.topic === "string" ? post.topic : "");
+    if (!id || !text || !topic) return [];
+    return [{
+      id,
+      name: typeof post.name === "string" ? post.name.replace(/\s+/g, " ").trim().slice(0, 32) : "smon",
+      text,
+      at: typeof post.at === "number" && Number.isFinite(post.at) ? post.at : Date.now(),
+      topic,
+      self: post.self === true,
+      reply: typeof post.reply === "string" && /^[0-9a-f-]{8,80}$/i.test(post.reply) ? post.reply : "",
+      replyName: typeof post.replyName === "string" ? post.replyName.slice(0, 32) : "",
+      replyText: typeof post.replyText === "string" ? post.replyText.slice(0, 120) : "",
+    }];
+  }).slice(-40);
+}
+
+export function loadBoard(): BoardPost[] {
+  return asBoard(read<unknown>(BOARD, []));
+}
+
+export function saveBoard(posts: BoardPost[]) {
+  const next = asBoard(posts);
+  write(BOARD, next);
+  return next;
+}
+
+export function mergeBoard(posts: BoardPost[]) {
+  const byId = new Map(loadBoard().map((post) => [post.id, post]));
+  for (const post of asBoard(posts)) {
+    const prior = byId.get(post.id);
+    byId.set(post.id, prior && prior.topic !== "general" && post.topic === "general" ? { ...post, topic: prior.topic } : post);
+  }
+  return saveBoard([...byId.values()].sort((left, right) => left.at - right.at));
+}
+
+export function packBoard(posts: BoardPost[]) {
+  return JSON.stringify(asBoard(posts));
+}
+
+export function unpackBoard(text: string) {
+  try {
+    return asBoard(JSON.parse(text) as unknown);
+  } catch {
+    return [];
+  }
 }
 
 export function loadFollowed(): Topic[] {
@@ -284,8 +357,11 @@ export function addDiscussion(input: { id?: string; topic: Topic; title: string;
   const nsfw = input.nsfw === true || adultContent(`${title} ${input.body}`);
   const found = input.id ? current.find((item) => item.id === input.id) : current.find((item) => item.title === title);
   if (found) {
-    if (!nsfw || found.nsfw) return current;
-    const next = current.map((item) => item.id === found.id ? { ...item, nsfw: true } : item);
+    const incoming = chosenTopic(input.topic);
+    const topic = incoming && (incoming !== "general" || found.topic === "general") ? incoming : found.topic;
+    const marked = found.nsfw || nsfw;
+    if (topic === found.topic && marked === found.nsfw) return current;
+    const next = current.map((item) => item.id === found.id ? { ...item, topic, nsfw: marked } : item);
     write(DISCUSS, next);
     return next;
   }

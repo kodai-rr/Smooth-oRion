@@ -39,7 +39,7 @@ import {
 } from "@/lib/global-chat";
 import { dragPane, keepPane, readPane } from "@/lib/pane-resize";
 
-type Line = { id: string; peerId: string; name: string; text: string; self: boolean; at: number; quote?: { id: string; name: string; text: string } };
+type Line = { id: string; peerId: string; name: string; text: string; self: boolean; at: number; quote?: { id: string; name: string; text: string }; topic?: Topic };
 type Feed = "all" | "following" | "trending" | "active";
 type Side = "explore" | "topics" | "following" | "trending" | "saved" | "activity";
 
@@ -260,6 +260,18 @@ export default function GlobalChat({
   useEffect(() => {
     let next = loadDiscussions();
     let changed = false;
+    const picked = (line: Line) => {
+      if (line.topic && line.topic !== "general") return line.topic;
+      const quoted = line.quote?.id ? topics[line.quote.id] : undefined;
+      if (quoted && quoted !== "general") return quoted;
+      return topics[line.id] || line.topic || "general";
+    };
+    const take = (id: string, topic: Topic, title: string, body: string, at: number, nsfw: boolean) => {
+      const before = next.find((item) => item.id === id);
+      next = addDiscussion({ id, topic, title, body, at, nsfw });
+      const after = next.find((item) => item.id === id);
+      if (!before || before.topic !== after?.topic || before.nsfw !== after?.nsfw || before.title !== after?.title) changed = true;
+    };
     for (const line of lines) {
       const packed = readNsfw(line.text);
       if ((line.quote?.name === "Discussion" || line.quote?.name === "NSFW") && line.quote.id && line.quote.text) {
@@ -267,20 +279,14 @@ export default function GlobalChat({
         const text = packed.text;
         if (text === title || text.startsWith(`${title} — `)) {
           const body = text.startsWith(`${title} — `) ? text.slice(title.length + 3) : "";
-          const before = next.length;
-          const marks = next.filter((item) => item.nsfw).length;
-          next = addDiscussion({ id: line.quote.id, topic: topics[line.id] || "general", title, body, at: line.at, nsfw: packed.marked || line.quote.name === "NSFW" || adultContent(`${title} ${body}`) });
-          if (next.length !== before || next.filter((item) => item.nsfw).length !== marks) changed = true;
+          take(line.quote.id, picked(line), title, body, line.at, packed.marked || line.quote.name === "NSFW" || adultContent(`${title} ${body}`));
         }
         continue;
       }
       if (line.quote?.id) continue;
       const title = packed.text.slice(0, 120);
       if (!title) continue;
-      const before = next.length;
-      const marks = next.filter((item) => item.nsfw).length;
-      next = addDiscussion({ id: line.id, topic: topics[line.id] || "general", title, body: "", at: line.at, nsfw: packed.marked || adultContent(title) });
-      if (next.length !== before || next.filter((item) => item.nsfw).length !== marks) changed = true;
+      take(line.id, picked(line), title, "", line.at, packed.marked || adultContent(title));
     }
     if (changed) setDiscussions(next);
   }, [lines, topics]);
@@ -329,7 +335,7 @@ export default function GlobalChat({
     const byTopic: Record<Topic, { messages: number; people: Set<string>; latest: number }> = Object.fromEntries(TOPICS.map((id) => [id, { messages: 0, people: new Set<string>(), latest: 0 }])) as Record<Topic, { messages: number; people: Set<string>; latest: number }>;
     for (const line of lines) {
       if (blocks.includes(line.peerId)) continue;
-      const id = topics[line.id] || "general";
+      const id = (line.topic && line.topic !== "general" ? line.topic : "") || topics[line.id] || "general";
       byTopic[id].messages += 1;
       byTopic[id].people.add(line.name);
       byTopic[id].latest = Math.max(byTopic[id].latest, line.at);

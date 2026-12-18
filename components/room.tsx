@@ -16,7 +16,7 @@ import TrustPanel from "@/components/trust-panel";
 import { fingerprintOf, loadTrust, putBond, saveTrust, type Bond, type TrustBook } from "@/lib/trust";
 import { acceptBlock, activeHolder, classifyBlock, connectedPeerHas, isKeptName, keptHandle, loadChain, relinquishLostName, setLiveNames, type NameBlock } from "@/lib/name-chain";
 import { judgePeer } from "@/lib/peer-guard";
-import { adultContent, loadBlocks, loadPrivacy, quoteParts, readNsfw, rejectPublicBurst, rememberTopic, topicOf, type Topic } from "@/lib/global-chat";
+import { adultContent, chosenTopic, loadBlocks, loadBoard, loadPrivacy, mergeBoard, packBoard, quoteParts, readNsfw, rejectPublicBurst, rememberTopic, topicOf, unpackBoard, type BoardPost, type Topic } from "@/lib/global-chat";
 import GlobalChat from "@/components/global-chat";
 import { holdUntilPeerState, type PeerListen } from "@/lib/listen-hold";
 import { publicSignalMode, setPublicSignalMode, setSignalMode, signalLabel, signalMode, type SignalMode } from "@/lib/peer-signal";
@@ -25,7 +25,7 @@ import type { Posture } from "@/lib/posture";
 import { assignLinkGuest, burnGuest, clearLinkGuest, ensureSmon, linkGuestName, replaceLinkGuest, smonHandle } from "@/lib/smon";
 
 type Quote = { id: string; name: string; text: string };
-type Line = { id: string; peerId: string; name: string; text: string; self: boolean; at: number; quote?: Quote; sent?: boolean; who?: string };
+type Line = { id: string; peerId: string; name: string; text: string; self: boolean; at: number; quote?: Quote; sent?: boolean; who?: string; topic?: Topic };
 type CallVia = "room" | "direct" | "link";
 type CallMedia = {
   addStream: (stream: MediaStream, options?: { target?: string }) => void;
@@ -664,6 +664,22 @@ function RoomLive({
 
   useEffect(() => {
     if (!publicOn) return;
+    if (publicLinesRef.current.length === 0) {
+      const kept = loadBoard().map((post) => ({
+        id: post.id,
+        peerId: post.self ? "self" : "kept",
+        name: post.name,
+        text: post.text,
+        self: post.self === true,
+        at: post.at,
+        topic: post.topic,
+        quote: post.reply ? { id: post.reply, name: post.replyName || "Discussion", text: post.replyText || "" } : undefined,
+      }));
+      if (kept.length) {
+        publicLinesRef.current = kept;
+        setPublicLines(kept);
+      }
+    }
     let cancelled = false;
     let leave: (() => Promise<void>) | null = null;
     const resend: number[] = [];
@@ -861,9 +877,34 @@ function RoomLive({
             signalRef.current("public", handle, message.text);
             return;
           }
+          if (message.kind === "board") {
+            const posts = unpackBoard(message.text);
+            const fresh = posts.filter((post) => !publicLinesRef.current.some((item) => item.id === post.id));
+            if (!fresh.length) return;
+            for (const post of fresh) {
+              rememberTopic(post.id, post.topic);
+              if (post.reply) rememberTopic(post.reply, post.topic);
+            }
+            const next = [...publicLinesRef.current, ...fresh.map((post) => ({
+              id: post.id,
+              peerId: context.peerId,
+              name: post.name,
+              text: showText(post.text),
+              self: false,
+              at: post.at,
+              topic: post.topic,
+              quote: post.reply ? { id: post.reply, name: post.replyName || "Discussion", text: post.replyText || "" } : undefined,
+            }))].slice(-200);
+            publicLinesRef.current = next;
+            setPublicLines(next);
+            mergeBoard(publicBoard(next));
+            return;
+          }
           if (message.kind !== "chat") return;
           if (blockedRef.current[context.peerId] || loadBlocks().includes(context.peerId)) return;
+          if (message.id && publicLinesRef.current.some((item) => item.id === message.id)) return;
           if (rejectPublicBurst(context.peerId, message.text)) return;
+          const heard = chosenTopic(message.topic || "");
           const line: Line = {
             id: message.id || crypto.randomUUID(),
             peerId: context.peerId,
@@ -872,11 +913,17 @@ function RoomLive({
             text: showText(message.text),
             self: false,
             at: Date.now(),
+            topic: heard || undefined,
             quote: message.reply && message.replyText ? { id: message.reply, ...(() => { const parts = quoteParts(message.replyText); return { name: parts.name || handle, text: parts.text }; })() } : undefined,
           };
-          const next = [...publicLinesRef.current.slice(-80), line];
+          if (heard) {
+            rememberTopic(line.id, heard);
+            if (line.quote?.id) rememberTopic(line.quote.id, heard);
+          }
+          const next = [...publicLinesRef.current.slice(-200), line];
           publicLinesRef.current = next;
           setPublicLines(next);
+          mergeBoard(publicBoard(next));
           if (tabRef.current !== "public") setUnread((current) => ({ ...current, public: current.public + 1 }));
           const packed = readNsfw(line.text);
           const adult = packed.marked || adultContent(packed.text);
@@ -885,9 +932,19 @@ function RoomLive({
         });
       };
       const recount = () => setPublicPeers(Object.keys(room.getPeers()).length);
+      const sharePosts = (peerId: string) => {
+        const posts = loadBoard();
+        if (!posts.length) return;
+        void sealNote({ name: smonHandle(nameRef.current), text: packBoard(posts), at: Date.now(), kind: "board" }, channel.key).then((sealed) => {
+          void chat.send(sealed, { target: peerId });
+        });
+      };
       room.onPeerJoin = (peerId?: string) => {
         recount();
-        if (peerId) setLinkHealth((current) => current[peerId]?.state === "connected" ? current : { ...current, [peerId]: { state: "connecting", ms: null } });
+        if (peerId) {
+          setLinkHealth((current) => current[peerId]?.state === "connected" ? current : { ...current, [peerId]: { state: "connecting", ms: null } });
+          sharePosts(peerId);
+        }
         shareChain();
         announce();
         resend.push(window.setTimeout(() => {
@@ -1413,6 +1470,20 @@ function RoomLive({
     };
   }, [privateReady, privateRole, grants, roomName]);
 
+  function publicBoard(lines: Line[]): BoardPost[] {
+    return lines.slice(-40).map((line) => ({
+      id: line.id,
+      name: line.name,
+      text: line.text,
+      at: line.at,
+      topic: line.topic || "general",
+      self: line.self,
+      reply: line.quote?.id || "",
+      replyName: line.quote?.name || "",
+      replyText: line.quote?.text || "",
+    }));
+  }
+
   function rememberLine(which: "public" | "private", line: Line) {
     const current = which === "public" ? publicLinesRef.current : privateLinesRef.current;
     if (current.some((item) => item.id === line.id)) return false;
@@ -1420,7 +1491,8 @@ function RoomLive({
     if (which === "public") {
       publicLinesRef.current = next;
       setPublicLines(next);
-      return;
+      mergeBoard(publicBoard(next));
+      return true;
     }
     privateLinesRef.current = next;
     setPrivateLines(next);
@@ -1432,7 +1504,7 @@ function RoomLive({
     return true;
   }
 
-  async function deliver(which: "public" | "private", text: string, quote?: Quote | null) {
+  async function deliver(which: "public" | "private", text: string, quote?: Quote | null, topic?: Topic) {
     const clean = text.replace(/\s+/g, " ").trim().slice(0, 500);
     if (!clean) return false;
     if (which === "private" && !privateNetRef.current) {
@@ -1457,7 +1529,8 @@ function RoomLive({
     const id = crypto.randomUUID();
     const handle = smonHandle(nameRef.current);
     const show = prefsRef.current.display;
-    const line: Line = { id, peerId: "self", name: show || handle, text: clean, self: true, at: Date.now(), quote: quote || undefined, sent: false };
+    const picked = chosenTopic(topic || "");
+    const line: Line = { id, peerId: "self", name: show || handle, text: clean, self: true, at: Date.now(), quote: quote || undefined, sent: false, ...(picked ? { topic: picked } : {}) };
     const hidden = sealAddresses(clean, browserAddressKey().publicKey);
     const note = {
       name: handle,
@@ -1468,6 +1541,7 @@ function RoomLive({
       id,
       reply: quote?.id,
       replyText: quote ? `${quote.name}: ${quote.text}`.slice(0, 140) : "",
+      ...(picked ? { topic: picked } : {}),
     };
     const friend = friendRoom ? friendsRef.current.find((item) => item.room === room) : undefined;
     const allowed = Boolean(friend && registeredFriend(friend));
@@ -3974,11 +4048,14 @@ function RoomLive({
   }
 
   async function sendGlobalMessage(text: string, topic: Topic, quote?: Quote | null) {
-    const sent = await deliver("public", text, quote || null);
+    const sent = await deliver("public", text, quote || null, topic);
     if (!sent) return false;
     const clean = text.replace(/\s+/g, " ").trim();
     const line = [...publicLinesRef.current].reverse().find((item) => item.self && item.text === clean);
-    if (line) rememberTopic(line.id, topicOf(topic));
+    if (line) {
+      rememberTopic(line.id, topicOf(topic));
+      if (line.quote?.id) rememberTopic(line.quote.id, topicOf(topic));
+    }
     return true;
   }
 

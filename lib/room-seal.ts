@@ -15,7 +15,7 @@ export type RoomNote = {
   name: string;
   text: string;
   at: number;
-  kind: "chat" | "activity" | "invite" | "hello" | "roster" | "close" | "station" | "news" | "signal";
+  kind: "chat" | "activity" | "invite" | "hello" | "roster" | "close" | "station" | "news" | "signal" | "board";
   on?: boolean;
   room?: string;
   pass?: string;
@@ -24,6 +24,7 @@ export type RoomNote = {
   id?: string;
   show?: string;
   photo?: string;
+  topic?: string;
 };
 
 export type RoomChannel = {
@@ -112,13 +113,14 @@ export async function openNote(data: unknown, key: CryptoKey): Promise<RoomNote 
     const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64ToBytes(record.iv) }, key, b64ToBytes(record.ct));
     const parsed = JSON.parse(decoder.decode(plain)) as Partial<RoomNote>;
     const kind =
-      parsed.kind === "activity" || parsed.kind === "chat" || parsed.kind === "invite" || parsed.kind === "hello" || parsed.kind === "roster" || parsed.kind === "close" || parsed.kind === "station" || parsed.kind === "news" || parsed.kind === "signal"
+      parsed.kind === "activity" || parsed.kind === "chat" || parsed.kind === "invite" || parsed.kind === "hello" || parsed.kind === "roster" || parsed.kind === "close" || parsed.kind === "station" || parsed.kind === "news" || parsed.kind === "signal" || parsed.kind === "board"
         ? parsed.kind
         : null;
     if (!kind) return null;
     const raw = typeof parsed.text === "string" ? parsed.text.trim() : "";
-    const text = kind === "roster" ? raw.slice(0, 2000) : kind === "news" ? raw.slice(0, 800) : raw.replace(/\s+/g, " ").slice(0, 500);
+    const text = kind === "board" ? raw.slice(0, 24000) : kind === "roster" ? raw.slice(0, 2000) : kind === "news" ? raw.slice(0, 800) : raw.replace(/\s+/g, " ").slice(0, 500);
     if (kind === "news" && !text.startsWith("{")) return null;
+    if (kind === "board" && !text.startsWith("[")) return null;
     if (kind === "chat" && !text) return null;
     if (kind === "station" && !isStationRef(text)) return null;
     if (kind === "close" && text !== "end") return null;
@@ -133,9 +135,11 @@ export async function openNote(data: unknown, key: CryptoKey): Promise<RoomNote 
     const room = typeof parsed.room === "string" ? parsed.room.trim().slice(0, 40) : "";
     const pass = typeof parsed.pass === "string" ? parsed.pass.slice(0, 160) : "";
     const photo = typeof parsed.photo === "string" && parsed.photo.startsWith("data:image/jpeg;base64,") && parsed.photo.length <= 90000 ? parsed.photo : "";
+    const topicRaw = typeof parsed.topic === "string" ? parsed.topic.trim().toLowerCase() : "";
+    const topic = /^(general|technology|gaming|science|development|entertainment|help|community)$/.test(topicRaw) ? topicRaw : "";
     if (kind === "invite" && (!room || pass.length < 8)) return null;
     if (!await rememberSeal(seal)) return null;
-    return { name, text, at, kind, on: parsed.on !== false, room, pass, reply, replyText, id, show, photo };
+    return { name, text, at, kind, on: parsed.on !== false, room, pass, reply, replyText, id, show, photo, ...(topic ? { topic } : {}) };
   } catch {
     return null;
   }
