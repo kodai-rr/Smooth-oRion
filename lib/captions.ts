@@ -47,7 +47,7 @@ type Bridge = {
   httpPostB64?: (url: string, body: string, contentType: string, authorization: string, apiKey: string) => string | Promise<string>;
 };
 
-const MISSING = "Captions need a Groq, OpenAI, or Gemini key in Account.";
+const MISSING = "Captions need a Groq, OpenAI, or Gemini key in Preferences.";
 
 export function captionLabel(value: string) {
   const id = value.trim().toLowerCase().slice(0, 8);

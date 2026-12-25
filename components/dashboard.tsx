@@ -1,19 +1,24 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Bell, Cpu, Flame, FlaskConical, Gamepad2, Globe, MessageCircle, MessageSquare, Plus, Radio, Rocket, Settings, Shield, Users, Zap, type LucideIcon } from "lucide-react";
+import { Activity, Bell, Cpu, Flame, FlaskConical, Gamepad2, Globe, HardDrive, MessageCircle, MessageSquare, Plus, Radio, Rocket, Settings, Shield, Trash2, Users, Zap, type LucideIcon } from "lucide-react";
+import { binOverLimit, clearTempAndCache, formatStore, measureAppStorage, STORAGE_EVENT, type StorageSlice } from "@/lib/app-storage";
 import { loadFriends, loadGroups, loadPortraits, readChat, type KeptFriend, type KeptGroup } from "@/lib/chat-keep";
 import { smonHandle } from "@/lib/smon";
 import { loadDashEvents, loadPeerSamples, noteDashEvent, type DashEvent, type PeerSample } from "@/lib/dash-live";
-import { TOPIC_LABEL, loadDiscussions, loadFollowed, loadPrivacy, type Discussion, type Topic } from "@/lib/global-chat";
+import { ACTIVITY_EVENT, activityAutosaveOn, downloadActivityLog, loadActivityLog, setActivityAutosave, type ActivityEntry } from "@/lib/activity-log";
+import { TOPIC_LABEL, loadDiscussions, loadFollowed, loadGone, loadHidden, loadPrivacy, type Discussion, type Topic } from "@/lib/global-chat";
+import { loadFollowedPeople } from "@/lib/follow-people";
+import { measureLiveNetwork, probeNat, type LiveRoom, type QualityRank } from "@/lib/net-measure";
 import OrionMark from "./orion-mark";
 
-type View = "dashboard" | "room" | "global" | "stations" | "eye" | "account" | "updates";
+type View = "dashboard" | "room" | "global" | "stations" | "eye" | "account" | "linking" | "preferences" | "updates";
 
 type Release = { tag: string; name: string; notes: string; url: string; publishedAt?: string };
 
 const TOPIC_ICON: Record<Topic, LucideIcon> = {
   general: MessageSquare,
+  broadcast: Radio,
   technology: Cpu,
   gaming: Gamepad2,
   science: FlaskConical,
@@ -25,6 +30,7 @@ const TOPIC_ICON: Record<Topic, LucideIcon> = {
 
 const TOPIC_TONE: Record<Topic, string> = {
   general: "#7ee7ff",
+  broadcast: "#ff8f6b",
   technology: "#f2b65d",
   gaming: "#b77bff",
   science: "#19d99a",
@@ -84,10 +90,19 @@ export default function Dashboard({
   const [previews, setPreviews] = useState<Record<string, { text: string; at: number }>>({});
   const [portraits, setPortraits] = useState<Record<string, string>>({});
   const [followed, setFollowed] = useState(0);
+  const [followedPeers, setFollowedPeers] = useState(0);
   const [talks, setTalks] = useState<Discussion[]>([]);
   const [filter, setFilter] = useState(true);
   const [samples, setSamples] = useState<PeerSample[]>([]);
   const [events, setEvents] = useState<DashEvent[]>([]);
+  const [log, setLog] = useState<ActivityEntry[]>([]);
+  const [autosave, setAutosave] = useState(true);
+  const [storage, setStorage] = useState<StorageSlice | null>(null);
+  const [clearAsk, setClearAsk] = useState(false);
+  const [storageNote, setStorageNote] = useState("");
+  const [quality, setQuality] = useState("Measuring…");
+  const [qualityTone, setQualityTone] = useState<QualityRank>("measuring");
+  const [nat, setNat] = useState("Measuring…");
 
   useEffect(() => {
     let gone = false;
@@ -121,12 +136,41 @@ export default function Dashboard({
   }, []);
 
   useEffect(() => {
+    let gone = false;
+    let probedAt = 0;
+    const tick = async () => {
+      const room = (window as Window & { __orionPeerRoom?: () => LiveRoom | null }).__orionPeerRoom?.() || null;
+      const live = await measureLiveNetwork(room);
+      if (gone) return;
+      setQuality(live.quality);
+      setQualityTone(live.rank);
+      if (live.nat) setNat(live.nat);
+      const stale = Date.now() - probedAt > 30_000;
+      if (!live.nat && stale) {
+        probedAt = Date.now();
+        const probe = await probeNat();
+        if (gone) return;
+        if (probe.nat) setNat(probe.nat);
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), 2000);
+    return () => {
+      gone = true;
+      window.clearInterval(timer);
+    };
+  }, [network.on]);
+
+  useEffect(() => {
     const pull = () => {
       setPortraits(loadPortraits());
       setFollowed(loadFollowed().length);
+      setFollowedPeers(loadFollowedPeople().length);
       const privacy = loadPrivacy();
       setFilter(privacy.filter);
-      const found = loadDiscussions();
+      const hidden = new Set(loadHidden());
+      const gone = new Set(loadGone());
+      const found = loadDiscussions().filter((item) => !hidden.has(item.id) && !gone.has(item.id));
       setTalks(found);
       noteDashEvent("discussion", found.length ? `${found.length} discussion${found.length === 1 ? "" : "s"} stored on this device` : "No discussions stored on this device");
     };
@@ -140,15 +184,50 @@ export default function Dashboard({
   }, []);
 
   useEffect(() => {
+    let gone = false;
+    const pull = () => {
+      void (async () => {
+        let updates = 0;
+        let extraCache = 0;
+        try {
+          const response = await fetch("/api/app-storage", { cache: "no-store" });
+          const body = await response.json() as { updates?: number; cache?: number };
+          if (response.ok && typeof body.updates === "number") updates = body.updates;
+          if (response.ok && typeof body.cache === "number") extraCache = body.cache;
+        } catch {
+          updates = 0;
+        }
+        const next = await measureAppStorage(updates, extraCache);
+        if (!gone) setStorage(next);
+      })();
+    };
+    pull();
+    window.addEventListener(STORAGE_EVENT, pull);
+    window.addEventListener("orion-chat-prefs", pull);
+    return () => {
+      gone = true;
+      window.removeEventListener(STORAGE_EVENT, pull);
+      window.removeEventListener("orion-chat-prefs", pull);
+    };
+  }, []);
+
+  useEffect(() => {
     const applySamples = () => setSamples(loadPeerSamples());
     const applyEvents = () => setEvents(loadDashEvents());
+    const applyLog = () => {
+      setLog(loadActivityLog());
+      setAutosave(activityAutosaveOn());
+    };
     applySamples();
     applyEvents();
+    applyLog();
     window.addEventListener("orion-peer-samples", applySamples);
     window.addEventListener("orion-dash-events", applyEvents);
+    window.addEventListener(ACTIVITY_EVENT, applyLog);
     return () => {
       window.removeEventListener("orion-peer-samples", applySamples);
       window.removeEventListener("orion-dash-events", applyEvents);
+      window.removeEventListener(ACTIVITY_EVENT, applyLog);
     };
   }, []);
 
@@ -192,7 +271,7 @@ export default function Dashboard({
             <div className="ops-actions">
               <button type="button" className="ops-primary" onClick={() => onDash("dm")}><MessageCircle size={16} /> Start a New Chat</button>
               <button type="button" onClick={() => onOpen("global")}><Globe size={16} /> Explore Global Chat</button>
-              <button type="button" onClick={() => onOpen("stations")}><Radio size={16} /> Open a Station</button>
+              <button type="button" onClick={() => onOpen("stations")}><Radio size={16} /> Open Live Streams</button>
             </div>
           </div>
           <OrionMark className="ops-logo" />
@@ -200,27 +279,33 @@ export default function Dashboard({
 
         <div className="ops-stats">
           <article>
-            <i><Users size={18} /></i>
-            <strong>{network.on ? network.peers : "—"}</strong>
+            <i><Users size={16} /></i>
             <span>Connected peers</span>
+            <strong>{network.on ? network.peers : "—"}</strong>
             <em>{network.on ? "Seen from this device" : "Global chat is off"}</em>
           </article>
           <article>
-            <i><MessageSquare size={18} /></i>
-            <strong>{directCount + groupCount}</strong>
+            <i><MessageSquare size={16} /></i>
             <span>Active chats</span>
+            <strong>{directCount + groupCount}</strong>
             <em>{directCount} direct · {groupCount} groups saved</em>
           </article>
           <article>
-            <i><Globe size={18} /></i>
-            <strong>{followed}</strong>
-            <span>Followed topics</span>
-            <em>In Global Chat on this device</em>
+            <i><Users size={16} /></i>
+            <span>Followed peers</span>
+            <strong>{followedPeers}</strong>
+            <em>People followed in Global Chat</em>
           </article>
           <article>
-            <i><Bell size={18} /></i>
-            <strong>{updateCount === null ? "—" : updateCount}</strong>
+            <i><Globe size={16} /></i>
+            <span>Followed topics</span>
+            <strong>{followed}</strong>
+            <em>Topics followed in Global Chat</em>
+          </article>
+          <article>
+            <i><Bell size={16} /></i>
             <span>New updates</span>
+            <strong>{updateCount === null ? "—" : updateCount}</strong>
             <em>{updateInfo?.updateAvailable ? "Release available" : updateInfo?.error ? "Check unavailable" : "App and network"}</em>
           </article>
         </div>
@@ -237,9 +322,11 @@ export default function Dashboard({
                   <li key={row.id}>
                     <button type="button" onClick={() => (row.kind === "direct" ? onFriend(row.id) : onDash("open-group", row.id))}>
                       {row.photo ? <img src={row.photo} alt="" /> : <span>{row.title.slice(0, 1).toUpperCase()}</span>}
-                      <strong>{row.title}</strong>
-                      <em>{row.preview}</em>
-                      <time>{row.at ? stamp(row.at) : "No activity"}</time>
+                      <span className="ops-row-copy">
+                        <strong>{row.title}</strong>
+                        <em>{row.preview}</em>
+                        <time>{row.at ? stamp(row.at) : "No activity"}</time>
+                      </span>
                     </button>
                   </li>
                 ))}
@@ -259,10 +346,11 @@ export default function Dashboard({
                   return (
                     <li key={item.id}>
                       <button type="button" className="ops-topic" onClick={() => onDash("discussion", item.id)}>
-                        <i style={{ color: TOPIC_TONE[item.topic] }}><Icon size={16} /></i>
-                        <strong>[{TOPIC_LABEL[item.topic]}] {hidden ? "NSFW" : item.title}</strong>
-                        <em>{hidden ? "Hidden on this device" : item.body || "No description stored"}</em>
-                        <time>{stamp(item.at)}</time>
+                        <span className="ops-row-copy">
+                          <strong><i style={{ color: TOPIC_TONE[item.topic] }}><Icon size={14} /></i> {TOPIC_LABEL[item.topic]} · {hidden ? "NSFW" : item.title}</strong>
+                          <em>{hidden ? "Hidden on this device" : item.author ? `Posted by ${item.author}` : item.body || "No description stored"}</em>
+                          <time>{stamp(item.at)}</time>
+                        </span>
                       </button>
                     </li>
                   );
@@ -272,13 +360,67 @@ export default function Dashboard({
           </article>
         </div>
 
+        <article className="ops-card ops-log">
+          <header>
+            <h2><Activity size={16} /> Activity log</h2>
+            <div className="ops-log-actions">
+              <button
+                type="button"
+                className="ops-log-save"
+                aria-pressed={autosave}
+                onClick={() => setAutosave(setActivityAutosave(!autosave))}
+              >
+                {autosave ? "Autosave on close: on" : "Autosave on close: off"}
+              </button>
+              <button type="button" className="ops-log-save" onClick={() => downloadActivityLog()}>
+                Download saved logs
+              </button>
+            </div>
+          </header>
+          <p className="ops-note">This device records navigation, clicks, typing, settings, sends, uploads, and traffic it can actually see. Secret fields stay hidden. Byte counts appear only when a file size is known. The log autosaves when this window or app closes.</p>
+          {log.length ? (
+            <ol className="ops-log-list">
+              {log.slice().reverse().map((item) => (
+                <li key={item.id}>
+                  <time>{stamp(item.at)}</time>
+                  <b data-dir={item.dir}>{item.dir === "in" ? "IN" : item.dir === "out" ? "OUT" : "LOCAL"}</b>
+                  <em>{item.kind}</em>
+                  <span>
+                    <strong>{item.text}</strong>
+                    {item.detail ? <small>{item.detail}</small> : null}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          ) : <p className="ops-note">No activity recorded on this device yet.</p>}
+        </article>
+
+        <article className="ops-card ops-storage">
+          <header>
+            <h2><HardDrive size={16} /> App storage</h2>
+            <strong>{storage ? formatStore(storage.total) : "—"}</strong>
+          </header>
+          <p className="ops-note">These figures are local to this device. They do not include other people’s files.</p>
+          {storage && binOverLimit(storage.recycle) ? <p className="ops-warn" role="status">The recycle bin is over 1 GB. Open Global Chat and permanently delete items you no longer need.</p> : null}
+          {storageNote ? <p role="status">{storageNote}</p> : null}
+          <ul className="ops-store-list">
+            <li><span>Updates</span><b>{storage ? formatStore(storage.updates) : "—"}</b></li>
+            <li><span>Direct messages</span><b>{storage ? formatStore(storage.messages) : "—"}</b></li>
+            <li><span>Posts</span><b>{storage ? formatStore(storage.posts) : "—"}</b></li>
+            <li><span>Recycle bin</span><b>{storage ? formatStore(storage.recycle) : "—"}</b></li>
+            <li><span>Cache and temp</span><b>{storage ? formatStore(storage.cache) : "—"}</b></li>
+            <li><span>Other app data</span><b>{storage ? formatStore(storage.other) : "—"}</b></li>
+          </ul>
+          <button type="button" onClick={() => setClearAsk(true)}><Trash2 size={16} /> Delete temp data and cache</button>
+        </article>
+
         <article className="ops-card ops-quick-card">
           <header><h2><Zap size={16} /> Quick actions</h2></header>
           <div className="ops-quick">
             <button type="button" onClick={() => onDash("dm")}><MessageCircle size={18} /> New direct message</button>
             <button type="button" onClick={() => onDash("group")}><Users size={18} /> Create group</button>
-            <button type="button" onClick={() => onOpen("stations")}><Plus size={18} /> New station</button>
-            <button type="button" onClick={() => onOpen("account")}><Settings size={18} /> App settings</button>
+            <button type="button" onClick={() => onOpen("stations")}><Plus size={18} /> New live stream</button>
+            <button type="button" onClick={() => onOpen("preferences")}><Settings size={18} /> App settings</button>
           </div>
         </article>
       </div>
@@ -291,14 +433,20 @@ export default function Dashboard({
           <p className="ops-note">{latestSample ? `${latestSample.peers} peers now, saved on this device` : "No peer history yet"}</p>
           <dl>
             <div><dt><Users size={14} /> Peers seen here</dt><dd>{network.on ? network.peers : "—"}</dd></div>
-            <div><dt><Activity size={14} /> Network quality</dt><dd>Not measured</dd></div>
-            <div><dt><Shield size={14} /> NAT</dt><dd>Unavailable</dd></div>
+            <div className="ops-quality"><dt><Activity size={14} /> Network quality</dt><dd data-rank={qualityTone}>{quality}</dd></div>
+            <div><dt><Shield size={14} /> NAT</dt><dd>{nat}</dd></div>
           </dl>
           <button type="button" className="ops-primary" onClick={() => onDash("connect")}>{network.on ? "Reconnect" : "Connect"}</button>
         </article>
         <article className="ops-card">
           <header><h2><Activity size={16} /> Recent activity</h2></header>
-          {events.length ? (
+          {log.length ? (
+            <ul className="ops-activity">
+              {log.slice().reverse().slice(0, 6).map((item) => (
+                <li key={item.id}><span>{item.text}</span><time>{stamp(item.at)}</time></li>
+              ))}
+            </ul>
+          ) : events.length ? (
             <ul className="ops-activity">
               {events.slice().reverse().filter((item, index, list) => list.findIndex((other) => other.text === item.text) === index).slice(0, 6).map((item) => (
                 <li key={item.id}><span>{item.text}</span><time>{stamp(item.at)}</time></li>
@@ -315,6 +463,29 @@ export default function Dashboard({
           <button type="button" onClick={() => onOpen("updates")}>Open updates</button>
         </article>
       </aside>
+      {clearAsk ? (
+        <div className="gc-modal" role="alertdialog" aria-modal="true" aria-labelledby="clear-store-title">
+          <article className="gc-modal-card">
+            <h2 id="clear-store-title">Delete temp data and cache?</h2>
+            <p>This clears Smooth Orion cache, temporary local records, and leftover update files on this computer. Chats, posts, identity, and other people’s files stay.</p>
+            <div className="gc-row">
+              <button type="button" data-tone="warn" onClick={() => {
+                void (async () => {
+                  const cleared = await clearTempAndCache();
+                  try {
+                    await fetch("/api/app-storage", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true, scope: "temp" }) });
+                  } catch {
+                    /* local cache still cleared */
+                  }
+                  setClearAsk(false);
+                  setStorageNote(`Cleared ${cleared.cache} cache store${cleared.cache === 1 ? "" : "s"} and ${cleared.temp} temporary record${cleared.temp === 1 ? "" : "s"}.`);
+                })();
+              }}>Delete temp data and cache</button>
+              <button type="button" data-tone="quiet" onClick={() => setClearAsk(false)}>Keep</button>
+            </div>
+          </article>
+        </div>
+      ) : null}
     </section>
   );
 }

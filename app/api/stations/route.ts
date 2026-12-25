@@ -4,7 +4,7 @@ import { isCatalogId, listChannels, resolveChannel, type CatalogSource } from "@
 export const dynamic = "force-dynamic";
 
 function sourceOf(value: string | null): CatalogSource {
-  if (value === "org" || value === "radio") return value;
+  if (value === "org" || value === "radio" || value === "archive" || value === "commons") return value;
   return "free";
 }
 
@@ -12,10 +12,12 @@ async function playlistOk(stream: string) {
   try {
     const response = await fetch(stream, {
       redirect: "follow",
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(6000),
       headers: { Range: "bytes=0-512", "User-Agent": "SmoothOrion/1.0" },
     });
-    if (!response.ok) return false;
+    if (!response.ok && response.status !== 206) return false;
+    const type = (response.headers.get("content-type") || "").toLowerCase();
+    if (type.startsWith("video/") || type.startsWith("audio/") || type.includes("mp4") || type.includes("webm") || type.includes("ogg")) return true;
     const text = (await response.text()).slice(0, 512);
     return text.includes("#EXTM3U");
   } catch {

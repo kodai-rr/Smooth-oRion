@@ -13,6 +13,13 @@ export const REACTION_GIFS = [
   { id: "cool", label: "Cool" },
 ] as const;
 
+export const QUICK_REACTS = ["👍", "❤️", "😂", "😮", "😢", "🙏"] as const;
+export const MORE_REACTS = ["🔥", "🎉", "👏", "💯", "✅", "👀", "🤝", "😍", "🤔", "😎", "🥳", "😡"] as const;
+
+export function allowedReact(emoji: string) {
+  return (QUICK_REACTS as readonly string[]).includes(emoji) || (MORE_REACTS as readonly string[]).includes(emoji);
+}
+
 export const TEXT_LIMIT = 400;
 export const GIF_BYTES = 96_000;
 export const GIF_EDGE = 96;

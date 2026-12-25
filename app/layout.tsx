@@ -1,11 +1,23 @@
 import type { Metadata, Viewport } from "next";
-import { Plus_Jakarta_Sans } from "next/font/google";
+import { IBM_Plex_Sans, Orbitron, Source_Serif_4 } from "next/font/google";
 import "./globals.css";
 
-const jakarta = Plus_Jakarta_Sans({
+const plex = IBM_Plex_Sans({
   subsets: ["latin"],
-  variable: "--font-jakarta",
+  variable: "--font-ui",
   weight: ["400", "500", "600", "700"],
+});
+
+const serif = Source_Serif_4({
+  subsets: ["latin"],
+  variable: "--font-display",
+  weight: ["500", "600", "700"],
+});
+
+const brand = Orbitron({
+  subsets: ["latin"],
+  variable: "--font-brand",
+  weight: ["700"],
 });
 
 export const metadata: Metadata = {
@@ -23,10 +35,31 @@ export const viewport: Viewport = {
   viewportFit: "cover" as const,
 };
 
+const relayGuard = `(() => {
+  if (window.__orionRelayGuard) return;
+  window.__orionRelayGuard = true;
+  const textOf = (value) => value && value.message ? value.message : String(value || "");
+  const handled = (text) => text.includes("failed to parse JSON") || text.includes("relay failure") || text.includes("WebSocket") || text.includes("peer disconnected") || text.includes("data channel stopped draining");
+  window.addEventListener("error", (event) => {
+    const text = (event.message || "") + " " + textOf(event.error);
+    if (!handled(text)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+  window.addEventListener("unhandledrejection", (event) => {
+    if (!handled(textOf(event.reason))) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+})();`;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={jakarta.variable}>
-      <body className={jakarta.className}>{children}</body>
+    <html lang="en" className={`${plex.variable} ${serif.variable} ${brand.variable}`}>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: relayGuard }} />
+      </head>
+      <body className={plex.className}>{children}</body>
     </html>
   );
 }

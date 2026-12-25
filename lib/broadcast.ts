@@ -84,5 +84,5 @@ export function stationById(id: string) {
 }
 
 export function isStationRef(value: string) {
-  return Boolean(stationById(value)) || /^(free|org|radio):[A-Za-z0-9][A-Za-z0-9._@+-]{0,80}$/.test(value);
+  return Boolean(stationById(value)) || /^(free|org|radio):[A-Za-z0-9][A-Za-z0-9._@+-]{0,80}$/.test(value) || /^archive:[A-Za-z0-9][A-Za-z0-9._@+-]{0,160}$/.test(value) || /^commons:[0-9]{1,16}$/.test(value);
 }

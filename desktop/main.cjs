@@ -105,8 +105,8 @@ async function open() {
   window = new BrowserWindow({
     width: 1280,
     height: 840,
-    minWidth: 900,
-    minHeight: 640,
+    minWidth: 1280,
+    minHeight: 800,
     title: "Smooth Orion",
     backgroundColor: "#07131c",
     icon: fs.existsSync(icon) ? nativeImage.createFromPath(icon) : undefined,

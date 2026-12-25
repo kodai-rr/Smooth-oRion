@@ -57,7 +57,7 @@ export function NerdReadout({ room }: { room: () => { getPeers?: () => Record<st
       <p>Local and read-only. Nerd Mode does not open connections and does not upload anything.</p>
       <p>Active peers: {rows.length}. Active rooms, uptime, and DataChannel count: unknown from this readout.</p>
       <p>Direct versus relayed, bitrate, buffered amount, and RTP stats: unknown unless a selected candidate pair reports them.</p>
-      <p>Key agreement on calls is ML-KEM-768 for addresses. Message encryption is AES-GCM. A connection is not secure just because encryption is on.</p>
+      <p>Device ids come from ML-KEM-768. Relay joins and sent messages are ML-DSA-65 signed. Room seals use AES-256-GCM. A connection is not secure just because encryption is on.</p>
       <p>Packet loss for ordinary chat is unknown. Nothing here is uploaded.</p>
       {rows.length === 0 ? <p>No existing peer connection.</p> : null}
       {rows.map((row) => (

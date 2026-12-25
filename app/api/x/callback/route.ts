@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 function back(origin: string, error: string, message?: string) {
   const url = new URL(origin);
-  url.searchParams.set("view", "account");
+  url.searchParams.set("view", "linking");
   url.searchParams.set("error", error);
   if (message) url.searchParams.set("m", message.slice(0, 180));
   return NextResponse.redirect(url);
@@ -40,7 +40,7 @@ export async function GET(request: Request) {
       };
       delete session.data.oauth;
       await session.save(session.data);
-      return NextResponse.redirect(`${origin}/?view=account&connected=1`);
+      return NextResponse.redirect(`${origin}/?view=linking&connected=1`);
     } catch (error) {
       delete session.data.oauth;
       await session.save(session.data);

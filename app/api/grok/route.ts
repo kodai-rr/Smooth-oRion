@@ -75,7 +75,7 @@ export async function POST(request: Request) {
   const call = { provider: creds.provider, apiKey: creds.apiKey, model: creds.model };
   if (!call.apiKey) {
     return NextResponse.json(
-      { error: "Add an API key for this model in Account. X does not need to be connected." },
+      { error: "Add an API key for this model in Preferences. X does not need to be connected." },
       { status: 400 },
     );
   }

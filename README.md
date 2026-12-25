@@ -1,24 +1,31 @@
 # Smooth Orion
 
-Smooth Orion 2.0 is a studio you run on your own computer. There is no phone app and no Mac app.
+Smooth Orion 3.0 is a studio you run on your own computer. The packaged release is the Windows app.
 
-## What is in 2.0
+## What is in 3.0
 
-- **Dashboard.** Local peers, saved chats, followed topics, updates, recent conversations, and highlights from Global Chat.
-- **Inbox.** Direct messages and groups saved on this device.
-- **Global Chat.** A public room with topics, discussions you follow, and a privacy filter. Messages there can be copied by anyone in the room.
-- **Stations.** Free public television and radio. Live subtitles stay with the stream, including a translated line when you pick a language other than English.
+- **Dashboard.** Local peers, saved chats, followed topics, updates, recent conversations, and highlights from Global Chat. Network quality is ranked from the peer link this device can measure. The activity log records what this device can see, hides secret fields, autosaves when the window closes, and can be downloaded.
+- **Inbox.** Direct messages and groups saved on this device. Messages are sealed between peers. A chat can translate incoming text. A dropped peer is named with the reason, and that notice can be closed.
+- **Global Chat.** A public room with topics, discussions, Following, Trending, Saved, and My Activity. You can follow a person without sending a friend request. Messages there can be copied by anyone in the room. If a public peer is dropped, the notice gives the reason and stays until you close it.
+- **Live Streams.** Free public television, radio, and cameras. Live subtitles stay with the stream, including a translated line when you pick a language other than English. A stream can carry chat, and a station can be shared as a post.
 - **Sola Skimer.** The live solar system and public signals from Earth.
-- **Account.** Your name, a model key, X, and Spotify. Keys stay encrypted on this machine.
+- **Profile.** A permanent username tied to this device, a profile picture, and a recovery key that stays on this machine until you reveal it.
+- **Account linking.** A model key, X, and Spotify. Keys stay encrypted on this machine.
+- **Preferences.** Chat sound, receipts, online status, friend requests, a verified display name for public spaces, and the Global Chat privacy filter.
+- **Relays.** This computer can run a local relay for this machine and this network. A join key is required. You can also use a personal relay or public relays. A relay can see who is signaling. It cannot read sealed messages.
 - **Updates.** Check the desktop app for a newer Windows release.
 
 Chat still works if the model, X, Spotify, captions, or the map cannot be reached.
 
+## What 3.0 adds
+
+3.0 keeps the 2.0 studio and adds the current Dashboard log and network ranks, people you follow in Global Chat, Live Streams chat and station posts, Profile and Account linking as separate screens, Preferences, personal relays, device identity, and the disconnect notices that name why a peer left.
+
 ## Why version 1 was taken down
 
-The public 1.x repository was removed because the Android signing key and its passwords had been committed. This repository is the 2.0 app, and that key is not in it. Do not use it to sign anything again.
+The public 1.x repository was removed because the Android signing key and its passwords had been committed. This repository is the later app, and that key is not in it. Do not use it to sign anything again.
 
-Version 1 also looked up peers through the app server, let one bad peer drop a whole room, accepted a sealed message again after a restart, left the address key where the page could read it, and opened local signaling on the network. Version 2 keeps discovery on this computer unless you choose a public relay, drops only the bad peer, remembers recent seals across a restart, and listens on `127.0.0.1` only. A group still joins with one shared passphrase.
+Version 1 also looked up peers through the app server, let one bad peer drop a whole room, accepted a sealed message again after a restart, left the address key where the page could read it, and opened local signaling on the network. Later versions drop only the bad peer and remember recent seals across a restart. In 3.0 the local relay listens for this computer and this network, and a join is refused without the current key. A group still joins with one shared passphrase.
 
 ## Run it
 
@@ -36,7 +43,7 @@ Open http://127.0.0.1:3001. Use the same host in the X developer portal. `127.0.
 
 ## Windows desktop app
 
-Windows is the only packaged app. The terminal steps above also work on Windows.
+Windows is the packaged release. The terminal steps above also work on Windows.
 
 ```bash
 node scripts/package-apps.mjs windows

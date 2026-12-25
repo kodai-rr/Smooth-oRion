@@ -46,7 +46,7 @@ function anthropicError(payload: unknown, status: number) {
     const record = payload as { error?: { message?: string } };
     if (record.error?.message) return record.error.message;
   }
-  if (status === 401 || status === 403) return "Anthropic refused the API key. Check it in Account.";
+  if (status === 401 || status === 403) return "Anthropic refused the API key. Check it in Preferences.";
   return "Anthropic could not complete that request.";
 }
 

@@ -4,12 +4,17 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Keyboard
 import { Captions, Check, ChevronLeft, CircleAlert, CircleDot, Clock, Globe, Heart, LoaderCircle, Lock, Maximize2, MessageSquare, Minimize2, PanelRightClose, PanelRightOpen, Pause, PictureInPicture2, Pin, Play, Radio, RectangleHorizontal, Share2, Star, Tv, Volume2, VolumeX, X } from "lucide-react";
 import { BROADCASTS, isStationRef, stationById, type FeedKind } from "@/lib/broadcast";
 import { CAPTION_LANGS } from "@/lib/captions";
-import { stationSpeech } from "@/lib/live-translation/languages";
+import { isTranslateLang, nllbCode, stationSpeech, translateLabel } from "@/lib/live-translation/languages";
 import { LiveTranslationController } from "@/lib/live-translation/controller";
 import { shellPhone } from "@/lib/shell-host";
 import { dragPane, keepPane, readPane } from "@/lib/pane-resize";
 import OrionMark from "@/components/orion-mark";
 import { GIF_BYTES, GIF_EDGE, REACTION_GIFS, TEXT_LIMIT, gifEdge, reactionGif } from "@/lib/reaction";
+import { LANG_EVENT, preferredLang } from "@/lib/app-lang";
+import { sourceForTranslate } from "@/lib/guess-lang";
+import { translateRoomText } from "@/lib/live-translation/engines";
+import { insertMention, mentionQuery, splitMentions } from "@/lib/mentions";
+import { loadTranslatePrefs, saveTranslatePrefs, TRANSLATE_EVENT } from "@/lib/dm-translate";
 
 const KINDS: { id: FeedKind; label: string }[] = [
   { id: "tv", label: "TV" },
@@ -84,6 +89,14 @@ function readDefaultTv(): Saved | null {
 const QUICK = ["🔥", "👏", "😂", "♥", "😮"];
 const EMOTES = ["😭", "😍", "🤣", "👍", "👎", "🎉", "💯", "🙏", "😎", "🤯", "😴", "😬", "🤝", "👀", "💪", "✨", "💀", "🥳", "😢", "😡", "🤔", "🙌", "💖", "⭐", "🚀", "🎵", "👋", "😅", "🫶", "🫡"];
 
+function chatWhen(at: number) {
+  return new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function MentionText({ text }: { text: string }) {
+  return <>{splitMentions(text).map((part, index) => part.mention ? <span key={`${part.text}-${index}`} className="air-mention">{part.text}</span> : part.text)}</>;
+}
+
 function LiveChat({
   title,
   draft,
@@ -109,10 +122,79 @@ function LiveChat({
   const [gifLink, setGifLink] = useState("");
   const [gifQuery, setGifQuery] = useState("");
   const [openGifs, setOpenGifs] = useState<{ url: string; label: string; source: string }[]>([]);
+  const [autoTranslate, setAutoTranslate] = useState(true);
+  const [translateFrom, setTranslateFrom] = useState("en");
+  const [targetLang, setTargetLang] = useState("en");
+  const [gloss, setGloss] = useState<Record<string, { text: string; source: string; target: string }>>({});
+  const [glossBusy, setGlossBusy] = useState("");
+  const translateSeen = useRef(new Set<string>());
+  const translateQueue = useRef(Promise.resolve());
+  const people = [...new Set(chat.lines.map((line) => line.name).filter(Boolean))];
   useEffect(() => {
     const node = log.current;
     if (node) node.scrollTop = node.scrollHeight;
-  }, [chat.lines, log]);
+  }, [chat.lines, gloss, log]);
+  useEffect(() => {
+    const sync = () => {
+      const prefs = loadTranslatePrefs();
+      setAutoTranslate(prefs.auto);
+      setTranslateFrom(prefs.from);
+      setTargetLang(preferredLang());
+      translateSeen.current.clear();
+    };
+    sync();
+    window.addEventListener(LANG_EVENT, sync);
+    window.addEventListener(TRANSLATE_EVENT, sync);
+    return () => {
+      window.removeEventListener(LANG_EVENT, sync);
+      window.removeEventListener(TRANSLATE_EVENT, sync);
+    };
+  }, []);
+  useEffect(() => {
+    if (!autoTranslate) return;
+    for (const line of chat.lines) {
+      if (reactionGif(line.text)) continue;
+      const source = sourceForTranslate(line.text, isTranslateLang(translateFrom) ? translateFrom : "en", isTranslateLang(targetLang) ? targetLang : "en");
+      if (!source || source === targetLang) continue;
+      if (gloss[line.id]?.target === targetLang) continue;
+      const key = `${line.id}:${source}:${targetLang}`;
+      if (translateSeen.current.has(key)) continue;
+      translateSeen.current.add(key);
+      translateQueue.current = translateQueue.current.then(async () => {
+        const from = nllbCode(source);
+        const to = nllbCode(targetLang);
+        if (!from || !to || from === to) return;
+        setGlossBusy(line.id);
+        try {
+          const translated = await translateRoomText(line.text, from, to, () => {});
+          if (translated.trim()) setGloss((current) => ({ ...current, [line.id]: { text: translated, target: targetLang, source } }));
+        } finally {
+          setGlossBusy("");
+        }
+      }).catch(() => {
+        translateSeen.current.delete(key);
+      });
+    }
+  }, [autoTranslate, chat.lines, gloss, targetLang, translateFrom]);
+  function tagChoices(value: string) {
+    const query = mentionQuery(value);
+    if (query == null) return [];
+    const needle = query.toLowerCase();
+    return people.filter((name) => name.toLowerCase().includes(needle)).slice(0, 6);
+  }
+  async function translateLine(line: { id: string; text: string }) {
+    const source = sourceForTranslate(line.text, isTranslateLang(translateFrom) ? translateFrom : "en", isTranslateLang(targetLang) ? targetLang : "en");
+    const from = nllbCode(source);
+    const to = nllbCode(targetLang);
+    if (!from || !to) return;
+    setGlossBusy(line.id);
+    try {
+      const translated = await translateRoomText(line.text, from, to, () => {});
+      if (translated.trim()) setGloss((current) => ({ ...current, [line.id]: { text: translated, target: targetLang, source } }));
+    } finally {
+      setGlossBusy("");
+    }
+  }
   useEffect(() => {
     if (tray !== "gifs") return;
     const query = gifQuery.trim() || "reaction";
@@ -138,18 +220,30 @@ function LiveChat({
       <header>
         <strong>Chat</strong>
         <span>{chat.ready ? title : "This stream"}</span>
+        <button type="button" data-active={autoTranslate} aria-pressed={autoTranslate} onClick={() => {
+          const next = saveTranslatePrefs({ ...loadTranslatePrefs(), auto: !autoTranslate });
+          setAutoTranslate(next.auto);
+        }}>
+          Auto translate {autoTranslate ? "on" : "off"}
+        </button>
       </header>
       <div className="air-chat-log" ref={log}>
         {chat.lines.length === 0 ? (
-          <p>{chat.held ? "Verify your name in Chat before chatting." : chat.ready ? "Say something, or send a reaction." : "Connect to talk with people watching this station."}</p>
+          <p>{chat.held ? "Verify your name in Chat before chatting." : chat.ready ? "Say something, or send a reaction." : "Connect to talk with people watching this live stream."}</p>
         ) : (
           chat.lines.map((line) => {
             const visual = reactionGif(line.text);
             const src = visual?.kind === "blob" ? chat.gifs[visual.src] : visual?.src;
             return (
               <article key={line.id} data-self={line.self ? "true" : "false"}>
-                {line.self ? null : <strong>{line.name}</strong>}
-                {visual && src ? <img className="air-gif" src={src} alt="GIF reaction" referrerPolicy="no-referrer" /> : <p>{visual ? "GIF" : line.text}</p>}
+                <p className="air-chat-meta">
+                  <strong>{line.self ? "You" : line.name}</strong>
+                  <time dateTime={new Date(line.at).toISOString()}>{chatWhen(line.at)}</time>
+                </p>
+                {visual && src ? <img className="air-gif" src={src} alt="GIF reaction" referrerPolicy="no-referrer" /> : <p>{visual ? "GIF" : <MentionText text={line.text} />}</p>}
+                {autoTranslate && gloss[line.id]?.target === targetLang ? <p className="air-gloss"><span>{translateLabel(gloss[line.id].source)} to {translateLabel(gloss[line.id].target)}</span>{gloss[line.id].text}</p> : null}
+                {glossBusy === line.id ? <p className="air-gloss">Translating on this device…</p> : null}
+                {!visual ? <button type="button" className="air-translate" onClick={() => void translateLine(line)}>Translate this message</button> : null}
               </article>
             );
           })
@@ -225,6 +319,13 @@ function LiveChat({
             />
           </div>
           {gifNote ? <p>{gifNote}</p> : null}
+        </div>
+      ) : null}
+      {tagChoices(draft).length ? (
+        <div className="air-tag-pick" role="listbox" aria-label="Tag a person">
+          {tagChoices(draft).map((name) => (
+            <button key={name} type="button" role="option" onClick={() => onDraft(insertMention(draft, name))}>@{name}</button>
+          ))}
         </div>
       ) : null}
       <form
@@ -329,7 +430,7 @@ export default function Broadcast({
   const [behind, setBehind] = useState(false);
   const [shared, setShared] = useState<"" | "public" | "private">("");
   const [guide, setGuide] = useState<Guide | null>(null);
-  const [catalogSource, setCatalogSource] = useState<"free" | "org">("org");
+  const [catalogSource, setCatalogSource] = useState<"free" | "org" | "archive" | "commons">("org");
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState("");
   const [sections, setSections] = useState<Section[]>([]);
@@ -384,7 +485,7 @@ export default function Broadcast({
       title: "Choose a channel",
       detail: "Pick a default TV channel",
       stream: undefined,
-      credit: "Stations",
+      credit: "Live Streams",
       still: undefined as string | undefined,
     };
   }, [guide, id]);
@@ -617,6 +718,17 @@ export default function Broadcast({
       void node.play().catch(() => setPhase("error"));
     };
     node.pause();
+    const livePlaylist = /\.m3u8(\?|$)/i.test(stream) || /mpegurl/i.test(stream);
+    if (!livePlaylist) {
+      node.src = stream;
+      node.onloadedmetadata = start;
+      return () => {
+        cancelled = true;
+        node.onloadedmetadata = null;
+        node.removeAttribute("src");
+        node.load();
+      };
+    }
     void import("hls.js").then(({ default: Hls }) => {
       if (cancelled || !node) return;
       if (Hls.isSupported()) {
@@ -647,6 +759,20 @@ export default function Broadcast({
       node.removeAttribute("src");
       node.load();
     };
+  }, [feed]);
+
+  useEffect(() => {
+    const pauseHidden = () => {
+      const node = feed.kind === "tv" ? video.current : feed.kind === "radio" ? audio.current : null;
+      if (!node) return;
+      if (document.hidden) {
+        node.pause();
+        return;
+      }
+      if (wantPlay.current) void node.play().catch(() => undefined);
+    };
+    document.addEventListener("visibilitychange", pauseHidden);
+    return () => document.removeEventListener("visibilitychange", pauseHidden);
   }, [feed]);
 
   useEffect(() => {
@@ -1041,7 +1167,7 @@ export default function Broadcast({
   }
 
   const list = (
-    <div className="air-list" role="listbox" aria-label="Stations" tabIndex={0} onKeyDownCapture={onListKey}>
+    <div className="air-list" role="listbox" aria-label="Live Streams" tabIndex={0} onKeyDownCapture={onListKey}>
       {choices.map((item) => (
         <button
           key={item.id}
@@ -1086,15 +1212,15 @@ export default function Broadcast({
       {rooms.public || rooms.private ? (
         <>
           <button type="button" className="ghost icon" disabled={!rooms.public} aria-label={shared === "public" ? "Shared to global chat" : "Share to global chat"} onClick={() => markShared("public")}>
-            {shared === "public" ? <Check size={16} strokeWidth={1.75} /> : <Globe size={16} strokeWidth={1.75} />}
+            {shared === "public" ? <Check size={18} strokeWidth={1.75} /> : <Globe size={18} strokeWidth={1.75} />}
           </button>
           <button type="button" className="ghost icon" disabled={!rooms.private} aria-label={shared === "private" ? "Shared to the private room" : "Share to the private room"} onClick={() => markShared("private")}>
-            {shared === "private" ? <Check size={16} strokeWidth={1.75} /> : <Lock size={16} strokeWidth={1.75} />}
+            {shared === "private" ? <Check size={18} strokeWidth={1.75} /> : <Lock size={18} strokeWidth={1.75} />}
           </button>
         </>
       ) : (
         <button type="button" className="ghost icon" aria-label="Connect in Chat to share" onClick={() => onTogether?.(feed.id, "public")}>
-          <Share2 size={16} strokeWidth={1.75} />
+          <Share2 size={18} strokeWidth={1.75} />
         </button>
       )}
     </div>
@@ -1153,7 +1279,7 @@ export default function Broadcast({
   const rows = lane === "all"
     ? ((group || query) ? catalogRows : (catalogRows.length ? catalogRows : studioRows.filter((item) => !blockedDefault(item.id, item.title))))
     : library.filter((item) => !query || `${item.title} ${item.group} ${item.country}`.toLowerCase().includes(query.toLowerCase()));
-  const topicNames = ["Anime", "K-drama", "News", "Sports", "Movies", "Entertainment"].filter((name) => genres.some((item) => item.toLowerCase() === name.toLowerCase()));
+  const topicNames = genres.length ? genres : ["Anime", "K-drama", "News", "Sports", "Movies", "Entertainment"].filter((name) => genres.some((item) => item.toLowerCase() === name.toLowerCase()));
 
   function onGuideKey(event: KeyboardEvent) {
     if (!rows.length) return;
@@ -1217,27 +1343,27 @@ export default function Broadcast({
               <div className="air-overlay air-hero-actions" onPointerDown={(event) => event.stopPropagation()}>
                 <div className="air-hero-scroll">
                 <button type="button" className="ghost icon" aria-label="Previous channel" disabled={!before} onClick={goBack}>
-                  <ChevronLeft size={16} strokeWidth={1.75} />
+                  <ChevronLeft size={18} strokeWidth={1.75} />
                 </button>
                 {feed.kind === "tv" || feed.kind === "radio" ? (
                   phase === "paused" ? (
                     <button type="button" className="primary icon" aria-label="Resume" onClick={() => playFrom("here")}>
-                      <Play size={16} strokeWidth={1.75} />
+                      <Play size={18} strokeWidth={1.75} />
                     </button>
                   ) : (
                     <button type="button" className="primary icon" aria-label={playing ? "Pause" : "Play"} onClick={togglePlayback}>
-                      {playing ? <Pause size={16} strokeWidth={1.75} /> : <Play size={16} strokeWidth={1.75} />}
+                      {playing ? <Pause size={18} strokeWidth={1.75} /> : <Play size={18} strokeWidth={1.75} />}
                     </button>
                   )
                 ) : null}
                 {behind || phase === "paused" ? (
                   <button type="button" className="ghost icon" aria-label="Back to live" onClick={() => playFrom("live")}>
-                    <CircleDot size={16} strokeWidth={1.75} />
+                    <CircleDot size={18} strokeWidth={1.75} />
                   </button>
                 ) : null}
                 {feed.kind === "tv" || feed.kind === "radio" ? (
                   <button type="button" className="ghost icon" aria-label={theatre ? "Exit theatre" : "Theatre"} aria-pressed={theatre} onClick={toggleTheatre}>
-                    <RectangleHorizontal size={16} strokeWidth={1.75} />
+                    <RectangleHorizontal size={18} strokeWidth={1.75} />
                   </button>
                 ) : null}
                 {feed.kind === "tv" && feed.id && !blockedDefault(feed.id, feed.title) ? (
@@ -1248,12 +1374,12 @@ export default function Broadcast({
                     aria-label={defaultTv?.id === feed.id ? "Default channel" : "Set as default"}
                     onClick={() => saveDefault(asSaved({ id: feed.id, title: feed.title, group: feed.credit, kind: "tv" }))}
                   >
-                    <Pin size={16} strokeWidth={1.75} />
+                    <Pin size={18} strokeWidth={1.75} />
                   </button>
                 ) : null}
                 {feed.kind === "tv" || feed.kind === "radio" ? (
                   <button type="button" className="ghost icon" aria-pressed={subsOn} aria-label="Subtitles" title="Subtitles" onClick={toggleSubs}>
-                    <Captions size={16} strokeWidth={1.75} />
+                    <Captions size={18} strokeWidth={1.75} />
                   </button>
                 ) : null}
                 {subsOn && (feed.kind === "tv" || feed.kind === "radio") ? (
@@ -1263,7 +1389,7 @@ export default function Broadcast({
                   </select>
                 ) : null}
                 <button type="button" className="ghost icon" aria-label={muted || volume === 0 ? "Unmute" : "Mute"} aria-pressed={muted || volume === 0} onClick={toggleMute}>
-                  {muted || volume === 0 ? <VolumeX size={16} strokeWidth={1.75} /> : <Volume2 size={16} strokeWidth={1.75} />}
+                  {muted || volume === 0 ? <VolumeX size={18} strokeWidth={1.75} /> : <Volume2 size={18} strokeWidth={1.75} />}
                 </button>
                 <label className="air-volume">
                   <span className="sr">Volume</span>
@@ -1279,11 +1405,11 @@ export default function Broadcast({
                 </label>
                 {onFloat && feed.kind === "tv" && phase !== "idle" && phase !== "error" ? (
                   <button type="button" className="ghost icon" aria-label="Picture in picture" aria-pressed={floating} onClick={() => onFloat(!floating)}>
-                    <PictureInPicture2 size={16} strokeWidth={1.75} />
+                    <PictureInPicture2 size={18} strokeWidth={1.75} />
                   </button>
                 ) : null}
                 <button type="button" className="ghost icon" aria-label={sidebar ? "Hide channels" : "Show channels"} aria-pressed={sidebar} onClick={() => setSidebar((open) => !open)}>
-                  {sidebar ? <PanelRightClose size={16} strokeWidth={1.75} /> : <PanelRightOpen size={16} strokeWidth={1.75} />}
+                  {sidebar ? <PanelRightClose size={18} strokeWidth={1.75} /> : <PanelRightOpen size={18} strokeWidth={1.75} />}
                 </button>
                 <button
                   type="button"
@@ -1296,15 +1422,15 @@ export default function Broadcast({
                     return next;
                   })}
                 >
-                  <MessageSquare size={16} strokeWidth={1.75} />
+                  <MessageSquare size={18} strokeWidth={1.75} />
                 </button>
                 {share}
                 <span className="air-phase" role="status" aria-label={phaseLabel} title={phaseLabel}>
-                  {phase === "live" ? <Play size={14} strokeWidth={1.75} /> : phase === "opening" ? <LoaderCircle size={14} strokeWidth={1.75} /> : phase === "paused" ? <Pause size={14} strokeWidth={1.75} /> : phase === "error" ? <CircleAlert size={14} strokeWidth={1.75} /> : <Radio size={14} strokeWidth={1.75} />}
+                  {phase === "live" ? <Play size={18} strokeWidth={1.75} /> : phase === "opening" ? <LoaderCircle size={18} strokeWidth={1.75} /> : phase === "paused" ? <Pause size={18} strokeWidth={1.75} /> : phase === "error" ? <CircleAlert size={18} strokeWidth={1.75} /> : <Radio size={18} strokeWidth={1.75} />}
                 </span>
                 </div>
                 <button type="button" className="ghost icon air-full" aria-pressed={full} aria-label={full ? "Exit full screen" : "Full screen"} onClick={toggleFull}>
-                  {full ? <Minimize2 size={16} strokeWidth={1.75} /> : <Maximize2 size={16} strokeWidth={1.75} />}
+                  {full ? <Minimize2 size={18} strokeWidth={1.75} /> : <Maximize2 size={18} strokeWidth={1.75} />}
                 </button>
               </div>
             )}
@@ -1317,7 +1443,7 @@ export default function Broadcast({
                   ) : (
                     <button type="button" aria-label={playing ? "Pause" : "Play"} onClick={togglePlayback}>{playing ? <Pause size={14} strokeWidth={1.75} /> : <Play size={14} strokeWidth={1.75} />}</button>
                   )}
-                  <button type="button" aria-label="Stations" onClick={() => onOpenStations?.()}><Tv size={14} strokeWidth={1.75} /></button>
+                  <button type="button" aria-label="Live Streams" onClick={() => onOpenStations?.()}><Tv size={14} strokeWidth={1.75} /></button>
                   <button type="button" aria-label="Close picture in picture" onClick={() => { wantPlay.current = false; video.current?.pause(); onFloat?.(false); }}>
                     <X size={14} strokeWidth={1.75} />
                   </button>
@@ -1406,16 +1532,18 @@ export default function Broadcast({
             <>
               <button type="button" className="ghost" data-active={catalogSource === "free"} onClick={() => { setCatalogSource("free"); setLane("all"); setGroup(""); setOffset(0); }}>Free-TV</button>
               <button type="button" className="ghost" data-active={catalogSource === "org"} onClick={() => { setCatalogSource("org"); setLane("all"); setGroup(""); setOffset(0); }}>Countries</button>
+              <button type="button" className="ghost" data-active={catalogSource === "archive"} onClick={() => { setCatalogSource("archive"); setLane("all"); setGroup(""); setOffset(0); }}>Archive</button>
+              <button type="button" className="ghost" data-active={catalogSource === "commons"} onClick={() => { setCatalogSource("commons"); setLane("all"); setGroup(""); setOffset(0); }}>Commons</button>
             </>
           ) : null}
           <label className="air-filter">
-            Country
+            {catalogSource === "archive" || catalogSource === "commons" ? "Category" : "Country"}
             <select
-              aria-label="Filter by country"
+              aria-label={catalogSource === "archive" || catalogSource === "commons" ? "Filter by category" : "Filter by country"}
               value={groups.includes(group) ? group : ""}
               onChange={(event) => { setLane("all"); setGroup(event.target.value); setOffset(0); }}
             >
-              <option value="">All countries</option>
+              <option value="">{catalogSource === "archive" || catalogSource === "commons" ? "All categories" : "All countries"}</option>
               {groups.map((name) => (
                 <option key={name} value={name}>{name}</option>
               ))}
@@ -1442,7 +1570,7 @@ export default function Broadcast({
             <button key={name} type="button" role="tab" data-active={lane === "all" && group === name} onClick={() => { setLane("all"); setGroup(name); setQuery(""); setOffset(0); }}>{name}</button>
           ))}
         </div>
-        {query.trim() ? <p className="note">{matchTotal ? `${matchTotal} stations` : "No stations match"}{group ? ` in ${group}` : ""}</p> : null}
+        {query.trim() ? <p className="note">{matchTotal ? `${matchTotal} live streams` : "No live streams match"}{group ? ` in ${group}` : ""}</p> : null}
         {catalogNote ? <p className="note">{catalogNote}</p> : null}
         </div>
         <div className="air-side-scroll">

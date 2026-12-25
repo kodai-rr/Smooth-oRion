@@ -1,9 +1,12 @@
-export const TOPICS = ["general", "technology", "gaming", "science", "development", "entertainment", "help", "community"] as const;
+import { stripTracking } from "./safe-link";
+
+export const TOPICS = ["general", "broadcast", "technology", "gaming", "science", "development", "entertainment", "help", "community"] as const;
 
 export type Topic = (typeof TOPICS)[number];
 
 export const TOPIC_LABEL: Record<Topic, string> = {
   general: "General",
+  broadcast: "Broadcast",
   technology: "Technology",
   gaming: "Gaming",
   science: "Science",
@@ -21,6 +24,8 @@ const MUTE = "smooth-orion-global-mute";
 const BLOCK = "smooth-orion-global-block";
 const SAVE = "smooth-orion-global-saved";
 const HIDE = "smooth-orion-global-hide";
+const GONE = "smooth-orion-global-gone";
+const BIN = "smooth-orion-global-bin";
 const TOPIC_MAP = "smooth-orion-global-topic";
 const FOLLOW = "smooth-orion-global-follow";
 const REPORT = "smooth-orion-global-report";
@@ -53,7 +58,14 @@ export type Discussion = {
   at: number;
   pinned: boolean;
   nsfw: boolean;
+  author: string;
+  italic: boolean;
+  font: "sans" | "serif" | "mono";
 };
+
+function authorOf(value: unknown) {
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, 32) : "";
+}
 
 export type GlobalReport = {
   id: string;
@@ -157,9 +169,81 @@ export function loadHidden(): string[] {
 }
 
 export function hideMessage(id: string) {
-  const next = [...new Set([...loadHidden(), id])].slice(-400);
+  return hideMessages([id]);
+}
+
+export function hideMessages(ids: string[]) {
+  const next = [...new Set([...loadHidden(), ...ids.filter((id) => typeof id === "string" && id)])].slice(-800);
   write(HIDE, next);
   return next;
+}
+
+export function unhideMessage(id: string) {
+  if (loadGone().includes(id)) return loadHidden();
+  const next = loadHidden().filter((item) => item !== id);
+  write(HIDE, next);
+  return next;
+}
+
+export function loadBin(): Record<string, string[]> {
+  const parsed = read<Record<string, string[]>>(BIN, {});
+  if (!parsed || typeof parsed !== "object") return {};
+  const next: Record<string, string[]> = {};
+  for (const [id, ids] of Object.entries(parsed)) {
+    if (typeof id === "string" && Array.isArray(ids)) next[id] = ids.filter((item) => typeof item === "string");
+  }
+  return next;
+}
+
+export function archivePost(postId: string, threadIds: string[]) {
+  const ids = [...new Set([postId, ...threadIds.filter((id) => typeof id === "string" && id)])];
+  const bin = loadBin();
+  bin[postId] = ids;
+  write(BIN, bin);
+  return hideMessages(ids);
+}
+
+export function restoreArchived(postId: string) {
+  if (loadGone().includes(postId)) return loadHidden();
+  const bin = loadBin();
+  const ids = new Set(bin[postId] || [postId]);
+  const hidden = loadHidden().filter((id) => !ids.has(id));
+  write(HIDE, hidden);
+  delete bin[postId];
+  write(BIN, bin);
+  return hidden;
+}
+
+export function dropArchived(postId: string) {
+  const bin = loadBin();
+  delete bin[postId];
+  write(BIN, bin);
+}
+
+export function forgetDiscussion(postId: string) {
+  const ids = new Set(loadBin()[postId] || [postId]);
+  const next = loadDiscussions().filter((item) => !ids.has(item.id));
+  write(DISCUSS, next);
+  write(HIDE, loadHidden().filter((id) => !ids.has(id)));
+  dropArchived(postId);
+  return next;
+}
+
+export function loadGone(): string[] {
+  const parsed = read<string[]>(GONE, []);
+  return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
+}
+
+export function markGone(id: string) {
+  const next = [...new Set([...loadGone(), id])].slice(-400);
+  write(GONE, next);
+  hideMessage(id);
+  return next;
+}
+
+export function goneToken(text: string) {
+  const match = text.trim().match(/^gone:([0-9a-f-]{8,80})$/i);
+  return match ? match[1] : "";
 }
 
 export function loadTopics(): Record<string, Topic> {
@@ -212,7 +296,7 @@ function asBoard(value: unknown): BoardPost[] {
       replyName: typeof post.replyName === "string" ? post.replyName.slice(0, 32) : "",
       replyText: typeof post.replyText === "string" ? post.replyText.slice(0, 120) : "",
     }];
-  }).slice(-40);
+  }).slice(-120);
 }
 
 export function loadBoard(): BoardPost[] {
@@ -235,7 +319,13 @@ export function mergeBoard(posts: BoardPost[]) {
 }
 
 export function packBoard(posts: BoardPost[]) {
-  return JSON.stringify(asBoard(posts));
+  let next = asBoard(posts);
+  let packed = JSON.stringify(next);
+  while (packed.length > 24000 && next.length > 1) {
+    next = next.slice(1);
+    packed = JSON.stringify(next);
+  }
+  return packed;
 }
 
 export function unpackBoard(text: string) {
@@ -293,6 +383,9 @@ export function loadDiscussions(): Discussion[] {
     at: typeof item.at === "number" ? item.at : Date.now(),
     pinned: item.pinned === true,
     nsfw: item.nsfw === true,
+    author: authorOf(item.author),
+    italic: item.italic === true,
+    font: item.font === "serif" || item.font === "mono" ? item.font : "sans",
   }));
 }
 
@@ -351,21 +444,28 @@ export function adultContent(input: string) {
   return adultTokens(folded).some((token) => ADULT_TERM.test(token) || ADULT_TOKEN.test(token));
 }
 
-export function addDiscussion(input: { id?: string; topic: Topic; title: string; body: string; at?: number; nsfw?: boolean }) {
+export function addDiscussion(input: { id?: string; topic: Topic; title: string; body: string; at?: number; nsfw?: boolean; author?: string; italic?: boolean; font?: "sans" | "serif" | "mono" }): Discussion[] {
   const title = input.title.slice(0, 120);
   const current = loadDiscussions();
   const nsfw = input.nsfw === true || adultContent(`${title} ${input.body}`);
+  const author = authorOf(input.author);
+  const italic = input.italic === true;
+  const font = input.font === "serif" || input.font === "mono" ? input.font : "sans";
   const found = input.id ? current.find((item) => item.id === input.id) : current.find((item) => item.title === title);
   if (found) {
     const incoming = chosenTopic(input.topic);
     const topic = incoming && (incoming !== "general" || found.topic === "general") ? incoming : found.topic;
     const marked = found.nsfw || nsfw;
-    if (topic === found.topic && marked === found.nsfw) return current;
-    const next = current.map((item) => item.id === found.id ? { ...item, topic, nsfw: marked } : item);
+    const body = input.body.slice(0, 500);
+    const nextAuthor = author || found.author;
+    const nextItalic = input.italic === undefined ? found.italic : input.italic === true;
+    const nextFont = input.font === "serif" || input.font === "mono" || input.font === "sans" ? input.font : found.font;
+    if (topic === found.topic && marked === found.nsfw && found.title === title && found.body === body && nextAuthor === found.author && nextItalic === found.italic && nextFont === found.font) return current;
+    const next = current.map((item) => item.id === found.id ? { ...item, topic, nsfw: marked, title, body, author: nextAuthor, italic: nextItalic, font: nextFont } : item);
     write(DISCUSS, next);
     return next;
   }
-  const next = [{ id: input.id || crypto.randomUUID(), topic: topicOf(input.topic), title, body: input.body.slice(0, 500), at: input.at || Date.now(), pinned: false, nsfw }, ...current].slice(0, 80);
+  const next = [{ id: input.id || crypto.randomUUID(), topic: topicOf(input.topic), title, body: input.body.slice(0, 500), at: input.at || Date.now(), pinned: false, nsfw, author, italic, font }, ...current].slice(0, 80);
   write(DISCUSS, next);
   return next;
 }
@@ -397,6 +497,14 @@ export function rejectPublicBurst(peerId: string, text: string) {
   return null;
 }
 
+export function postedWhen(at: number, now = Date.now()) {
+  const elapsed = Math.max(0, now - at);
+  if (elapsed < 60_000) return "just now";
+  if (elapsed < 3_600_000) return `${Math.max(1, Math.round(elapsed / 60_000))}m ago`;
+  if (elapsed < 86_400_000) return `${Math.max(1, Math.round(elapsed / 3_600_000))}h ago`;
+  return new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
 export function readNsfw(text: string) {
   const clean = text.replace(/\s+/g, " ").trim();
   const marked = /^\[NSFW\]\s+/i.test(clean);
@@ -414,7 +522,9 @@ export function publicLinks(text: string) {
   const pattern = /https?:\/\/[^\s<>"']+/gi;
   for (const match of text.match(pattern) || []) {
     try {
-      const url = new URL(match.replace(/[),.;]+$/, ""));
+      const raw = match.replace(/[),.;]+$/, "");
+      const href = stripTracking(raw) || raw;
+      const url = new URL(href);
       if (url.protocol !== "https:" && url.protocol !== "http:") continue;
       found.push({ href: url.toString(), domain: url.hostname });
     } catch {

@@ -1,4 +1,6 @@
-export type CatalogSource = "free" | "org" | "radio";
+import { isPublicMediaId, listPublicMedia, resolvePublicMedia } from "./public-media";
+
+export type CatalogSource = "free" | "org" | "radio" | "archive" | "commons";
 
 export type CatalogChannel = {
   id: string;
@@ -9,7 +11,7 @@ export type CatalogChannel = {
   stream: string;
 };
 
-const SOURCES: Record<CatalogSource, string> = {
+const SOURCES: Record<"free" | "org" | "radio", string> = {
   free: "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
   org: "https://iptv-org.github.io/iptv/index.country.m3u",
   radio: "https://iptv-org.github.io/iptv/index.country.m3u",
@@ -116,7 +118,7 @@ export function parsePlaylist(text: string, source: CatalogSource) {
 }
 
 export function isCatalogId(value: string) {
-  return ID.test(value);
+  return ID.test(value) || isPublicMediaId(value);
 }
 
 function relayed(stream: string) {
@@ -189,6 +191,12 @@ async function poolChannels() {
 async function load(source: CatalogSource) {
   const hit = buckets.get(source);
   if (hit && Date.now() - hit.at < TTL) return hit.channels;
+  if (source === "archive" || source === "commons") {
+    const channels = await listPublicMedia(source);
+    buckets.set(source, { at: Date.now(), channels });
+    return channels;
+  }
+  if (source !== "free" && source !== "org" && source !== "radio") return [];
   const response = await fetch(SOURCES[source], { cache: "no-store" });
   if (!response.ok) return hit?.channels ?? [];
   const channels = parsePlaylist(await response.text(), source);
@@ -329,6 +337,7 @@ function sectionOrder(names: string[]) {
 export async function listChannels(source: CatalogSource, query: { q?: string; group?: string; offset?: number; limit?: number }) {
   if (source === "radio") return listRadio(query);
   const channels = await catalogChannels(source);
+  const publicSource = source === "archive" || source === "commons";
   const needle = (query.q || "").trim().toLowerCase();
   const group = (query.group || "").trim();
   const countries: string[] = [];
@@ -336,19 +345,19 @@ export async function listChannels(source: CatalogSource, query: { q?: string; g
   const presentGenres: string[] = [];
   const seenGenres = new Set<string>();
   for (const item of channels) {
-    if (isGenreName(item.group) && !seenGenres.has(item.group)) {
+    if ((publicSource || isGenreName(item.group)) && item.group && !seenGenres.has(item.group)) {
       seenGenres.add(item.group);
       presentGenres.push(item.group);
     }
-    const place = isGenreName(item.group) ? countryOf(item) : (item.group || "Other");
-    if (!place || isGenreName(place) || seenCountries.has(place)) continue;
+    const place = publicSource || isGenreName(item.group) ? (publicSource ? item.group : countryOf(item)) : (item.group || "Other");
+    if (!place || (!publicSource && isGenreName(place)) || seenCountries.has(place)) continue;
     seenCountries.add(place);
     countries.push(place);
   }
-  const genres = GENRE_NAMES.filter((name) => presentGenres.includes(name));
+  const genres = publicSource ? presentGenres : GENRE_NAMES.filter((name) => presentGenres.includes(name));
   const matched = channels.filter((item) => {
     if (group) {
-      const hit = isGenreName(group) ? item.group === group : countryOf(item) === group || item.group === group;
+      const hit = publicSource || isGenreName(group) ? item.group === group : countryOf(item) === group || item.group === group;
       if (!hit) return false;
     }
     if (!needle) return true;
@@ -357,7 +366,7 @@ export async function listChannels(source: CatalogSource, query: { q?: string; g
   const buckets = new Map<string, CatalogChannel[]>();
   const order: string[] = [];
   for (const item of matched) {
-    const name = isGenreName(item.group) ? item.group : (countryOf(item) || item.group || "Other");
+    const name = publicSource || isGenreName(item.group) ? item.group : (countryOf(item) || item.group || "Other");
     const bucket = buckets.get(name);
     if (bucket) bucket.push(item);
     else {
@@ -406,6 +415,7 @@ export async function listChannels(source: CatalogSource, query: { q?: string; g
 }
 
 export async function resolveChannel(id: string) {
+  if (isPublicMediaId(id)) return resolvePublicMedia(id);
   const source = id.startsWith("free:") ? "free" : id.startsWith("org:") ? "org" : id.startsWith("radio:") ? "radio" : null;
   if (!source || !isCatalogId(id)) return null;
   if (source === "radio") {

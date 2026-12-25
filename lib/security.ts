@@ -28,6 +28,10 @@ export function localHost(request: Request) {
   }
 }
 
+function localName(host: string) {
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+}
+
 /** True when a browser sent this request from another site. */
 export function crossSite(request: Request) {
   if (request.headers.get("sec-fetch-site") === "cross-site") return true;
@@ -36,7 +40,9 @@ export function crossSite(request: Request) {
   try {
     const left = new URL(origin);
     const right = new URL(request.url);
-    return left.protocol !== right.protocol || left.host !== right.host;
+    if (left.protocol !== right.protocol) return true;
+    if (left.host === right.host) return false;
+    return !(localName(left.hostname) && localName(right.hostname) && left.port === right.port);
   } catch {
     return true;
   }

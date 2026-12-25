@@ -9,8 +9,8 @@ import Room from "./room";
 import EyeView from "./eye";
 import Broadcast from "./broadcast";
 import OssLicences from "./oss-licences";
-import { NerdReadout } from "./nerd-mode";
 import { stationById } from "@/lib/broadcast";
+import { TOPIC_LABEL, TOPICS, type Topic } from "@/lib/global-chat";
 import { loadFriends, loadPortraits, loadPrefs, type KeptFriend } from "@/lib/chat-keep";
 import { modelLabel, PROVIDERS, type ProviderId } from "@/lib/models";
 import pkg from "@/package.json";
@@ -19,26 +19,34 @@ import { shellPlatform } from "@/lib/shell-host";
 import { smonHandle } from "@/lib/smon";
 import { dragPane, keepPane, readPane } from "@/lib/pane-resize";
 import { noteDashEvent, recordPeers } from "@/lib/dash-live";
+import { bindActivityAutosave, bindActivityCapture, noteActivity } from "@/lib/activity-log";
+import { guessMainLang, loadMainLang, saveMainLang } from "@/lib/app-lang";
+import { DM_COUNT_EVENT, POST_COUNT_EVENT, postCounts } from "@/lib/post-counts";
+import { TRANSLATE_LANGS } from "@/lib/live-translation/languages";
 import Dashboard from "./dashboard";
 import {
   AlertCircle,
   AtSign,
   Check,
   CircleCheck,
-  CircleHelp,
   Copy,
   Eye,
   EyeOff,
   Globe,
-  KeyRound,
+  User,
   LayoutDashboard,
   Link2,
   LoaderCircle,
+  Code2,
+  Cpu,
+  Flame,
+  Gamepad2,
   MessageCircle,
+  MessageSquare,
   Music2,
   Orbit,
   Radio,
-  ChevronDown,
+  Shield,
   PanelLeft,
   PanelLeftClose,
   RefreshCw,
@@ -46,12 +54,25 @@ import {
   Smile,
   Sparkles,
   Unlink,
+  Unplug,
   Users,
   X,
   type LucideIcon,
 } from "lucide-react";
 
-type View = "dashboard" | "room" | "global" | "stations" | "eye" | "account" | "updates";
+const TOPIC_ICON: Record<Topic, LucideIcon> = {
+  general: MessageSquare,
+  broadcast: Radio,
+  technology: Cpu,
+  gaming: Gamepad2,
+  science: Sparkles,
+  development: Code2,
+  entertainment: Flame,
+  help: Shield,
+  community: Users,
+};
+
+type View = "dashboard" | "room" | "global" | "stations" | "eye" | "account" | "linking" | "preferences" | "updates";
 type XUser = { id: string; name: string; username: string; profileImageUrl?: string };
 type Post = { id: string; text: string; url: string; createdAt: string };
 type DayCount = { replies: number; drafts: number; posts: number };
@@ -97,9 +118,10 @@ const NAV: { id: View; label: string; short: string; icon: LucideIcon }[] = [
   { id: "dashboard", label: "Dashboard", short: "Home", icon: LayoutDashboard },
   { id: "room", label: "Inbox", short: "Inbox", icon: MessageCircle },
   { id: "global", label: "Global chat", short: "Global", icon: Globe },
-  { id: "stations", label: "Stations", short: "Live", icon: Radio },
+  { id: "stations", label: "Live Streams", short: "Live", icon: Radio },
   { id: "eye", label: "Sola Skimer", short: "Sky", icon: Orbit },
-  { id: "account", label: "Account", short: "You", icon: KeyRound },
+  { id: "account", label: "Profile", short: "You", icon: User },
+  { id: "linking", label: "Account linking", short: "Links", icon: Unplug },
   { id: "updates", label: "Updates", short: "Updates", icon: RefreshCw },
 ];
 
@@ -125,7 +147,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [portrait, setPortrait] = useState("");
   const [syncNames, setSyncNames] = useState(false);
   const [network, setNetwork] = useState<{ on: boolean; peers: number; since: number | null; privateNet: boolean; people: { id: string; name: string }[] }>({ on: false, peers: 0, since: null, privateNet: false, people: [] });
-  const [nerdOn, setNerdOn] = useState(false);
   const [watched, setWatched] = useState<WatchedStation[]>([]);
   const [friendOpen, setFriendOpen] = useState<{ room: string; token: number } | null>(null);
   const [shareRooms, setShareRooms] = useState({ public: false, private: false });
@@ -140,6 +161,8 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [playToken, setPlayToken] = useState(0);
   const [livePlay, setLivePlay] = useState<{ stream: string; title: string; kind: "tv" | "radio"; group: string } | null>(null);
   const [policy, setPolicy] = useState<"unknown" | "yes" | "no">("unknown");
+  const [mainLang, setMainLang] = useState("en");
+  const [needLang, setNeedLang] = useState(false);
   const [smon, setSmon] = useState("");
   const [updateInfo, setUpdateInfo] = useState<{
     current: string;
@@ -159,6 +182,9 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [eyeOpen, setEyeOpen] = useState(false);
   const [aside, setAside] = useState(false);
   const [railWidth, setRailWidth] = useState(300);
+  const [postsUnread, setPostsUnread] = useState(0);
+  const [sharePost, setSharePost] = useState<{ id: string; caption: string; topic: Topic } | null>(null);
+  const [dmUnread, setDmUnread] = useState(0);
   const [planet, setPlanet] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
   const [notice, setNotice] = useState<{ tone: "bad" | "good"; text: string } | null>(null);
@@ -176,7 +202,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const credsReady = useRef(false);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState<"x" | "spotify" | null>(null);
-  const [guideOpen, setGuideOpen] = useState(false);
   const [spotifyId, setSpotifyId] = useState("");
   const [spotifySecret, setSpotifySecret] = useState("");
   const [now, setNow] = useState<Track | null>(null);
@@ -206,7 +231,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const nextView = params.get("view");
-    if (nextView === "dashboard" || nextView === "room" || nextView === "stations" || nextView === "eye" || nextView === "account" || nextView === "updates") {
+    if (nextView === "dashboard" || nextView === "room" || nextView === "stations" || nextView === "eye" || nextView === "account" || nextView === "linking" || nextView === "preferences" || nextView === "updates") {
       setView(nextView);
       if (nextView === "room") setRoomOpen(true);
       if (nextView === "eye") setEyeOpen(true);
@@ -225,11 +250,22 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
       setUpdateLogs((current) => [...current, { id: Date.now(), text: `Install of ${interrupted} stopped when the app reloaded. Check the version, then try again if it is still old.`, tone: "bad", at: Date.now() }]);
     }
     setPolicy(window.localStorage.getItem("smooth-orion-policy") === "2026-12" ? "yes" : "no");
+    const keptLang = loadMainLang();
+    setMainLang(keptLang || guessMainLang());
+    setNeedLang(!keptLang);
     setSmon(keptHandle() ?? "");
+    const counts = postCounts();
+    setPostsUnread(counts.unread);
     void loadStatus();
     if ("serviceWorker" in navigator) {
       void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
+  }, []);
+
+  useEffect(() => {
+    bindActivityAutosave();
+    bindActivityCapture();
+    noteActivity({ kind: "session", dir: "local", text: "App opened", detail: "This device started Smooth Orion" });
   }, []);
 
   useEffect(() => {
@@ -241,13 +277,36 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
       const people = Array.isArray(detail?.people)
         ? detail.people.flatMap((person) => (person && typeof person.id === "string" && typeof person.name === "string" && person.name ? [{ id: person.id, name: person.name }] : []))
         : [];
-      setNetwork((current) => ({ on, peers, privateNet, people, since: on || privateNet ? current.since ?? Date.now() : null }));
+      const current = networkRef.current;
+      if (current.privateNet !== privateNet) noteActivity({ kind: "connection", dir: "local", text: privateNet ? "Private chats on" : "Private chats off" });
+      if (current.peers !== peers) noteActivity({ kind: "peer", dir: "local", text: peers ? `${peers} peer${peers === 1 ? "" : "s"} seen from this device` : "No peers seen from this device" });
+      const next = { on, peers, privateNet, people, since: on || privateNet ? current.since ?? Date.now() : null };
+      networkRef.current = next;
+      setNetwork(next);
     };
     window.addEventListener("orion-public", onPublic);
     const timer = window.setInterval(() => recordPeers(networkRef.current.peers), 60_000);
     return () => {
       window.removeEventListener("orion-public", onPublic);
       window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    const refreshPosts = () => {
+      const counts = postCounts();
+      setPostsUnread(counts.unread);
+    };
+    const refreshDms = (event: Event) => {
+      const count = (event as CustomEvent<number>).detail;
+      setDmUnread(typeof count === "number" && count > 0 ? count : 0);
+    };
+    refreshPosts();
+    window.addEventListener(POST_COUNT_EVENT, refreshPosts);
+    window.addEventListener(DM_COUNT_EVENT, refreshDms);
+    return () => {
+      window.removeEventListener(POST_COUNT_EVENT, refreshPosts);
+      window.removeEventListener(DM_COUNT_EVENT, refreshDms);
     };
   }, []);
 
@@ -259,8 +318,13 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
 
   useEffect(() => {
     if (!updateInfo) return;
-    if (updateInfo.updateAvailable && updateInfo.latest) noteDashEvent("update", `${updateInfo.latest.tag} is available`);
-    else if (!updateInfo.error) noteDashEvent("update", `Up to date on ${updateInfo.current}`);
+    if (updateInfo.updateAvailable && updateInfo.latest) {
+      noteDashEvent("update", `${updateInfo.latest.tag} is available`);
+      noteActivity({ kind: "update", dir: "in", text: `${updateInfo.latest.tag} is available`, detail: "Release check" });
+    } else if (!updateInfo.error) {
+      noteDashEvent("update", `Up to date on ${updateInfo.current}`);
+      noteActivity({ kind: "update", dir: "local", text: `Up to date on ${updateInfo.current}`, detail: "Release check" });
+    }
   }, [updateInfo]);
 
   useEffect(() => {
@@ -298,15 +362,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
-
-  useEffect(() => {
-    if (!guideOpen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setGuideOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [guideOpen]);
 
   async function loadStatus() {
     const response = await fetch("/api/session", { cache: "no-store" });
@@ -694,7 +749,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     },
     stations: {
       kicker: "Public",
-      title: "Stations",
+      title: "Live Streams",
       lede: "Free public television and radio.",
     },
     eye: {
@@ -703,8 +758,18 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
       lede: "",
     },
     account: {
+      kicker: "Profile",
+      title: "Profile",
+      lede: "",
+    },
+    linking: {
       kicker: "Account",
-      title: "Account",
+      title: "Account linking",
+      lede: "Connect the model, X, and Spotify to this studio.",
+    },
+    preferences: {
+      kicker: "Preferences",
+      title: "Preferences",
       lede: "",
     },
     updates: {
@@ -747,6 +812,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   }, []);
 
   function go(next: View) {
+    if (next !== view) noteActivity({ kind: "navigation", dir: "local", text: `Opened ${NAV.find((item) => item.id === next)?.label || next}`, detail: `From ${NAV.find((item) => item.id === view)?.label || view}` });
     if (shell !== "android" && next !== "stations" && view === "stations" && tvOn) setFloatTv(true);
     if (next === "stations") setFloatTv(false);
     setView(next);
@@ -757,7 +823,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   useEffect(() => {
     const onOpen = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
-      if (id === "dashboard" || id === "account" || id === "stations" || id === "eye" || id === "updates" || id === "room" || id === "global") go(id);
+      if (id === "dashboard" || id === "account" || id === "linking" || id === "preferences" || id === "stations" || id === "eye" || id === "updates" || id === "room" || id === "global") go(id);
     };
     window.addEventListener("orion-open", onOpen);
     return () => window.removeEventListener("orion-open", onOpen);
@@ -893,15 +959,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             <strong>Smooth Orion</strong>
             <em>Studio</em>
           </div>
-          <button
-            type="button"
-            className="brand-menu"
-            aria-pressed={aside}
-            aria-label={aside ? "Show the menu" : "Hide the menu"}
-            onClick={() => setAside((open) => !open)}
-          >
-            <ChevronDown size={16} strokeWidth={1.75} />
-          </button>
         </div>
         <nav className="nav">
           {NAV.map((item) => (
@@ -909,10 +966,21 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               key={item.id}
               type="button"
               data-active={view === item.id}
+              aria-label={
+                item.id === "room" && dmUnread > 0
+                  ? `${item.label}, ${dmUnread} unread`
+                  : item.id === "global" && postsUnread > 0
+                    ? `${item.label}, ${postsUnread} unread`
+                    : item.label
+              }
               onClick={() => go(item.id)}
             >
               <span className="nav-label">
-                <item.icon size={18} strokeWidth={1.75} />
+                <span className="nav-icon">
+                  <item.icon size={18} strokeWidth={1.75} />
+                  {item.id === "room" && dmUnread > 0 ? <i className="nav-badge">{dmUnread > 99 ? "99+" : dmUnread}</i> : null}
+                  {item.id === "global" && postsUnread > 0 ? <i className="nav-badge">{postsUnread > 99 ? "99+" : postsUnread}</i> : null}
+                </span>
                 <span className="nav-long">{item.label}</span>
                 <span className="nav-short">{item.short}</span>
               </span>
@@ -930,7 +998,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               <strong>{smon ? smonHandle(smon) : "guest"}</strong>
               <small>{shareRooms.public || shareRooms.private ? "Online" : "Offline"}</small>
             </span>
-            <button className="rail-gear" type="button" aria-label="Profile and settings" title="Profile and settings" onClick={() => go("account")}>
+            <button className="rail-gear" type="button" aria-label="Preferences" title="Preferences" onClick={() => go("preferences")}>
               <Settings size={16} strokeWidth={1.75} />
             </button>
           </div>
@@ -1002,7 +1070,10 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
           <div>
             <p className="greet">{hello}</p>
             <p className="eyebrow">{heading.kicker}</p>
-            <h1>{heading.title}</h1>
+            <h1 className={view === "linking" ? "page-title-icon" : undefined}>
+              {view === "linking" ? <Unplug size={18} strokeWidth={1.75} aria-hidden="true" /> : null}
+              {heading.title}
+            </h1>
             {heading.lede ? <p>{heading.lede}</p> : null}
           </div>
           <div className="stage-actions">
@@ -1013,10 +1084,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 {checkLabel}
               </button>
             </div>
-            <button className="ghost" type="button" title="How to connect" aria-label="How to connect" onClick={() => setGuideOpen(true)} aria-expanded={guideOpen}>
-              <CircleHelp size={16} strokeWidth={1.75} />
-              How to connect
-            </button>
           </div>
         </header>
         {updateInfo?.updateAvailable && updateInfo.latest && updateClosed !== (updateInfo.latest.tag || updateInfo.latest.name) ? (
@@ -1032,6 +1099,41 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               </button>
             </div>
           </div>
+        ) : null}
+
+        {sharePost ? (
+          <form
+            className="share-stream-sheet"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const caption = sharePost.caption.replace(/\s+/g, " ").trim();
+              if (!caption) {
+                setNotice({ tone: "bad", text: "Add a caption before posting this stream." });
+                return;
+              }
+              window.dispatchEvent(new CustomEvent("orion-share-station", { detail: { id: sharePost.id, where: "public", caption, topic: "broadcast" } }));
+              setSharePost(null);
+              setRoomOpen(true);
+              go("global");
+              setNotice({ tone: "good", text: "Posted to Global Chat. Everyone there can play it." });
+            }}
+          >
+            <strong>Post this stream to Global Chat</strong>
+            <p>Add a caption. The stream posts to Broadcast, and people in Global Chat can play it without accepting.</p>
+            <label>
+              Caption
+              <input value={sharePost.caption} maxLength={120} aria-label="Stream caption" onChange={(event) => setSharePost({ ...sharePost, caption: event.target.value })} />
+            </label>
+            <div className="gc-topics" role="group" aria-label="Stream tags">
+              {TOPICS.map((id) => (
+                <button key={id} type="button" data-topic={id} data-active={sharePost.topic === id} onClick={() => setSharePost({ ...sharePost, topic: id })}>{(() => { const Icon = TOPIC_ICON[id]; return <Icon size={14} strokeWidth={1.75} />; })()} {TOPIC_LABEL[id]}</button>
+              ))}
+            </div>
+            <div className="share-stream-actions">
+              <button className="primary" type="submit">Post stream</button>
+              <button className="ghost" type="button" onClick={() => setSharePost(null)}>Cancel</button>
+            </div>
+          </form>
         ) : null}
 
         {stationOffer ? (
@@ -1173,12 +1275,16 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                   go("room");
                   setNotice({
                     tone: "bad",
-                    text: where === "private" ? "Open a private chat, then share the station there." : "Connect in Chat, then share the station with the people there.",
+                    text: where === "private" ? "Open a private chat, then share the live stream there." : "Connect in Chat, then share the live stream with the people there.",
                   });
                   return;
                 }
+                if (where === "public") {
+                  setSharePost({ id, caption: stationById(id)?.title || "", topic: "broadcast" });
+                  return;
+                }
                 window.dispatchEvent(new CustomEvent("orion-share-station", { detail: { id, where } }));
-                setNotice({ tone: "good", text: where === "private" ? "Shared with the private chat." : "Shared with global chat. People there can join or decline." });
+                setNotice({ tone: "good", text: "Shared with the private chat." });
               }}
             />
           </section>
@@ -1209,7 +1315,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                   Download updates automatically
                 </label>
               ) : null}
-              {(androidInstall || windowsInstall) && (callOn || liveStation) && (installPhase === "ready" || (androidInstall && installPhase === "confirm")) ? <p className="update-now" data-tone="bad">A call or a live station is open. {androidInstall ? "Installing" : "Restarting"} will disconnect it.</p> : null}
+              {(androidInstall || windowsInstall) && (callOn || liveStation) && (installPhase === "ready" || (androidInstall && installPhase === "confirm")) ? <p className="update-now" data-tone="bad">A call or a live stream is open. {androidInstall ? "Installing" : "Restarting"} will disconnect it.</p> : null}
               {updateLogs.length ? <p className="update-now" data-tone={updateLogs[updateLogs.length - 1].tone}>{updateLogs[updateLogs.length - 1].text}</p> : null}
               {(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes ? (
                 <details className="release-notes">
@@ -1287,26 +1393,19 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
         ) : null}
 
 
-        {view === "account" ? (
-          <section className="account">
-            <Identity
-              onName={setSmon}
-              onSync={() => {
-                setRoomOpen(true);
-                setSyncNames(true);
-              }}
-            />
-            <GlobalPrivacyCard />
-            <article className="card nerd-card" id="nerd-stats">
-              <h2>Nerd Statistics</h2>
-              <p>Local only. Nerd Mode stays off until you turn it on. It reads connections that already exist and does not upload anything.</p>
-              <button className="secondary" type="button" aria-pressed={nerdOn} data-on={nerdOn ? "1" : "0"} onClick={() => setNerdOn((on) => !on)}>
-                {nerdOn ? "Nerd Mode on" : "Nerd Mode off"}
-              </button>
-              {nerdOn ? <NerdReadout room={() => (window as Window & { __orionPeerRoom?: () => { getPeers?: () => Record<string, never> } | null }).__orionPeerRoom?.() ?? null} /> : null}
-            </article>
+        {view === "preferences" ? (
+          <section className="account" aria-label="Preferences">
+            <p className="account-kicker">Chat</p>
             <ChatSettings />
-            <div className="link-board" aria-label="Connections">
+            <p className="account-kicker">Privacy</p>
+            <GlobalPrivacyCard />
+          </section>
+        ) : null}
+
+        {view === "linking" ? (
+          <section className="account" aria-label="Account linking">
+            <p className="account-kicker">Linked accounts</p>
+            <div className="link-board" aria-label="Linked accounts">
               <button className="link-tile" type="button" data-on={status?.llm && status.provider === provider ? "1" : "0"} onClick={() => document.getElementById("model-setup")?.scrollIntoView({ block: "start" })}>
                 <Sparkles size={18} strokeWidth={1.75} />
                 <strong>Model</strong>
@@ -1323,16 +1422,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 <em>{status?.spotifyConnected ? "Connected" : status?.spotifyConfigured ? "Ready to link" : "Add the app"}</em>
               </button>
             </div>
-            <article className="card" style={{ gridColumn: "1 / -1" }}>
-              <h2>
-                <RefreshCw size={22} strokeWidth={1.75} />
-                Software updates
-              </h2>
-              <p>{updateStatusText}. You are on {version}.</p>
-              <div className="row">
-                <button className="secondary" type="button" onClick={() => go("updates")}>About</button>
-              </div>
-            </article>
+
             <form className="card setup-card" id="model-setup" onSubmit={saveSettings}>
               <div className="setup-head">
                 <h2>
@@ -1670,93 +1760,66 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             </div>
           </section>
         ) : null}
+
+        {view === "account" ? (
+          <section className="account" aria-label="Profile">
+            <Identity
+              onName={setSmon}
+              onSync={() => {
+                setRoomOpen(true);
+                setSyncNames(true);
+              }}
+            />
+          </section>
+        ) : null}
         <footer className="rights">
           <span>{year ? `© ${year} Smooth Orion` : "© Smooth Orion"}</span>
         </footer>
       </main>
-      {policy === "no" ? (
+      {policy === "no" || (policy === "yes" && needLang) ? (
         <div className="policy-gate">
           <article className="card policy-card">
-            <p className="eyebrow">Before you continue</p>
-            <h2>How this studio may be used</h2>
-            <ul>
-              <li>Smooth Orion is intended for good use.</li>
-              <li>Misuse is a violation of this policy.</li>
-              <li>You are liable for the consequences of how you use the app.</li>
-              <li>The developers are not responsible for how the app is used, and they are not responsible in any way for misuse or what follows from it.</li>
-            </ul>
+            {policy === "no" ? (
+              <>
+                <p className="eyebrow">Before you continue</p>
+                <h2>How this studio may be used</h2>
+                <ul>
+                  <li>Smooth Orion is intended for good use.</li>
+                  <li>Misuse is a violation of this policy.</li>
+                  <li>You are liable for the consequences of how you use the app.</li>
+                  <li>The developers are not responsible for how the app is used, and they are not responsible in any way for misuse or what follows from it.</li>
+                </ul>
+              </>
+            ) : (
+              <>
+                <p className="eyebrow">Language</p>
+                <h2>Choose your main language</h2>
+              </>
+            )}
+            <label>
+              Main language
+              <select aria-label="Main language" value={mainLang} onChange={(event) => setMainLang(event.target.value)}>
+                {TRANSLATE_LANGS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </label>
             <button
               className="primary"
               type="button"
               onClick={() => {
-                window.localStorage.setItem("smooth-orion-policy", "2026-12");
-                setPolicy("yes");
+                saveMainLang(mainLang);
+                setNeedLang(false);
+                if (policy === "no") {
+                  window.localStorage.setItem("smooth-orion-policy", "2026-12");
+                  setPolicy("yes");
+                }
               }}
             >
               <Check size={16} strokeWidth={1.75} />
-              I understand and accept
+              {policy === "no" ? "I understand and accept" : "Use this language"}
             </button>
           </article>
         </div>
       ) : null}
-      {guideOpen ? (
-        <button className="guide-backdrop" type="button" aria-label="Close connect guide" onClick={() => setGuideOpen(false)} />
-      ) : null}
-      <aside className={`guide${guideOpen ? " open" : ""}`} hidden={!guideOpen} aria-hidden={!guideOpen}>
-        <div className="guide-head">
-          <div>
-            <p className="eyebrow">Setup</p>
-            <h2>How to connect</h2>
-          </div>
-          <button className="ghost icon" type="button" onClick={() => setGuideOpen(false)} aria-label="Close">
-            <X size={16} strokeWidth={1.75} />
-          </button>
-        </div>
-        <ol className="steps">
-          <li>
-            <strong>Model</strong>
-            In Account, choose xAI, OpenRouter, Groq, Gemini, OpenAI, or Anthropic. Free models are marked Free. Paste that provider&apos;s key and save. Smooth Orion stores it encrypted.
-          </li>
-          <li>
-            <strong>X</strong>
-            On developer.x.com, open User authentication settings. Choose a confidential web app with Read and Write, then paste this callback URI.
-            <p className="uri-label">X callback URI</p>
-            <div className="code">
-              <code>{status?.callbackUrl || "Loading the address from this browser"}</code>
-              <button
-                className="ghost"
-                type="button"
-                disabled={!status?.callbackUrl}
-                onClick={() => {
-                  if (status?.callbackUrl) copyUri("x", status.callbackUrl);
-                }}
-              >
-                {copied === "x" ? <Check size={16} strokeWidth={1.75} /> : <Copy size={16} strokeWidth={1.75} />}
-                {copied === "x" ? "Copied" : "Copy"}
-              </button>
-            </div>
-          </li>
-          <li>
-            <strong>Spotify</strong>
-            On developer.spotify.com, open the app Settings and add this redirect URI. Set the website URL to the same host and port as the address bar.
-            <p className="uri-label">Spotify redirect URI</p>
-            <div className="code">
-              <code>{status?.spotifyCallbackUrl || "Loading the address from this browser"}</code>
-              <button
-                className="ghost"
-                type="button"
-                disabled={!status?.spotifyCallbackUrl}
-                onClick={() => {
-                  if (status?.spotifyCallbackUrl) copyUri("spotify", status.spotifyCallbackUrl);
-                }}
-              >
-                {copied === "spotify" ? <Check size={16} strokeWidth={1.75} /> : <Copy size={16} strokeWidth={1.75} />}
-                {copied === "spotify" ? "Copied" : "Copy"}
-              </button>
-            </div>
-          </li>
-        </ol>
-      </aside>
     </div>
   );
 }

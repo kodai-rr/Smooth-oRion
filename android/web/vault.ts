@@ -334,7 +334,7 @@ async function modelReply(raw: string) {
   const body = JSON.parse(raw) as { mode?: string; name?: string; messages?: { role?: string; content?: string }[] };
   const provider = safeProvider(session.provider);
   const call = { provider, apiKey: savedKey(provider), model: safeModel(session.model, provider) };
-  if (!call.apiKey) return JSON.stringify({ error: "Add an API key for this model in Account. X does not need to be connected.", status: 400 });
+  if (!call.apiKey) return JSON.stringify({ error: "Add an API key for this model in Preferences. X does not need to be connected.", status: 400 });
   if (body.mode !== "standin") return JSON.stringify({ error: "That model action is not available on this phone.", status: 400 });
   const name = typeof body.name === "string" ? body.name.trim().slice(0, 24) : "";
   const turns = (Array.isArray(body.messages) ? body.messages : []).flatMap((item) => {
@@ -364,7 +364,7 @@ async function caption(audio: string, mime: string, lang: string) {
     return JSON.stringify(line);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Captions failed.";
-    return JSON.stringify({ error: message, status: message.includes("key in Account") ? 400 : 502 });
+    return JSON.stringify({ error: message, status: message.includes("key in Preferences") ? 400 : 502 });
   }
 }
 

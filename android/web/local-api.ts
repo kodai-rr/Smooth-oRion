@@ -131,14 +131,16 @@ function secret(value: unknown, max: number) {
 }
 
 function sourceOf(value: string | null): CatalogSource {
-  if (value === "org" || value === "radio") return value;
+  if (value === "org" || value === "radio" || value === "archive" || value === "commons") return value;
   return "free";
 }
 
 async function playlistOk(stream: string) {
   try {
     const response = await fetch(stream, { headers: { Range: "bytes=0-512" } });
-    if (!response.ok) return false;
+    if (!response.ok && response.status !== 206) return false;
+    const type = (response.headers.get("content-type") || "").toLowerCase();
+    if (type.startsWith("video/") || type.startsWith("audio/") || type.includes("mp4") || type.includes("webm") || type.includes("ogg")) return true;
     return (await response.text()).slice(0, 512).includes("#EXTM3U");
   } catch {
     return false;
@@ -275,7 +277,7 @@ async function handleApi(url: URL, init?: RequestInit) {
 
 function signInPage() {
   const where = surface === "windows" ? "on this computer" : "on this phone";
-  const html = `<!DOCTYPE html><html><body style="background:#07131c;color:#e7f4fb;font-family:sans-serif;padding:24px"><p>X and Spotify sign-in call back to a registered studio address. Save the keys in Account. Rooms, stations, sky, news, and the model work ${where}.</p></body></html>`;
+  const html = `<!DOCTYPE html><html><body style="background:#07131c;color:#e7f4fb;font-family:sans-serif;padding:24px"><p>X and Spotify sign-in call back to a registered studio address. Save the keys in Preferences. Rooms, live streams, sky, news, and the model work ${where}.</p></body></html>`;
   return new Response(html, { headers: { "Content-Type": "text/html" } });
 }
 
@@ -379,7 +381,7 @@ async function captions(data: SessionData, init?: RequestInit) {
     const lang = String(body.get("lang") || "orig");
     if (!(file instanceof Blob) || file.size < 800 || file.size > 500_000) return json({ error: "That clip is the wrong size." }, 400);
     const host = bridge();
-    if (!host?.caption) return json({ error: "Captions need a Groq, OpenAI, or Gemini key in Account." }, 400);
+    if (!host?.caption) return json({ error: "Captions need a Groq, OpenAI, or Gemini key in Preferences." }, 400);
     const bytes = new Uint8Array(await file.arrayBuffer());
     let binary = "";
     for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
@@ -400,7 +402,7 @@ async function captions(data: SessionData, init?: RequestInit) {
     return json(line);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Captions failed.";
-    return json({ error: message }, message.includes("key in Account") ? 400 : 502);
+    return json({ error: message }, message.includes("key in Preferences") ? 400 : 502);
   }
 }
 
@@ -419,7 +421,7 @@ async function grok(data: SessionData, init?: RequestInit) {
   }
   const provider = safeProvider(data.provider);
   const call = { provider, apiKey: savedKey(data, provider), model: safeModel(data.model, provider) };
-  if (!call.apiKey) return json({ error: "Add an API key for this model in Account. X does not need to be connected." }, 400);
+  if (!call.apiKey) return json({ error: "Add an API key for this model in Preferences. X does not need to be connected." }, 400);
   if (body.mode !== "standin") return json({ error: surface === "windows" ? "That model action is not available in this app." : "That model action is not available on this phone." }, 400);
   const name = typeof body.name === "string" ? body.name.trim().slice(0, 24) : "";
   const messages = Array.isArray(body.messages) ? body.messages : [];

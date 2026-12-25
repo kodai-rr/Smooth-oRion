@@ -14,6 +14,17 @@ export function remoteAddressKey(sdp: string) {
   return takeKey(sdp).publicKey;
 }
 
+function localPage() {
+  if (typeof location === "undefined") return false;
+  return location.hostname === "localhost" || location.hostname === "127.0.0.1" || location.hostname === "::1";
+}
+
+/** Chrome hides same-machine host addresses behind .local names that a second browser on this computer often cannot resolve. */
+function reachableCandidate(candidate: string) {
+  if (!localPage()) return candidate;
+  return candidate.replace(/ (\S+\.local) (\d+) typ host/g, " 127.0.0.1 $2 typ host");
+}
+
 function takeKey(sdp: string) {
   const match = sdp.match(/a=orion-mlkem:([0-9a-f]+)/i);
   const clean = sdp.replace(/\r?\na=orion-mlkem:[^\r\n]*/g, "");
@@ -97,7 +108,7 @@ function defineSealedPeer() {
     }
     this.peerKey = parsed.publicKey;
     this.decided = true;
-    await super.setRemoteDescription({ ...description, sdp: parsed.sdp });
+    await super.setRemoteDescription({ ...description, sdp: reachableCandidate(parsed.sdp) });
     this.flush();
   }
 
@@ -107,7 +118,7 @@ function defineSealedPeer() {
       return;
     }
     const opened = await openOwnAddresses(candidate.candidate);
-    await super.addIceCandidate({ ...candidate, candidate: opened });
+    await super.addIceCandidate({ ...candidate, candidate: reachableCandidate(opened) });
   }
 
   private onIce(event: RTCPeerConnectionIceEvent) {

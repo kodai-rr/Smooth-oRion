@@ -24,7 +24,7 @@ export async function POST(request: Request) {
       return NextResponse.json(line);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Captions failed.";
-      const status = message.includes("key in Account") ? 400 : 502;
+      const status = message.includes("key in Preferences") ? 400 : 502;
       return NextResponse.json({ error: message }, { status });
     }
   });

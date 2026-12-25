@@ -10,7 +10,7 @@ export async function GET(request: Request) {
     const creds = credentials(session.data);
 
     if (!creds.xClientId) {
-      return NextResponse.redirect(`${origin}/?view=account&error=x_client`);
+      return NextResponse.redirect(`${origin}/?view=linking&error=x_client`);
     }
 
     const { verifier, challenge, state } = pkcePair();

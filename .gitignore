@@ -18,4 +18,5 @@ android/app/src/main/assets/www/
 android/*.keystore
 android/keystore.properties
 shell/www/
+public/speech-worker.js
 apple/build/

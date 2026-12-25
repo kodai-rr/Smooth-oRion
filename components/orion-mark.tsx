@@ -1,9 +1,7 @@
 "use client";
 
-import { useId } from "react";
-
 export default function OrionMark({ className }: { className?: string }) {
-  const id = useId().replace(/:/g, "");
+  const id = `orion-${(className || "mark").replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const sea = `${id}-sea`;
   const limb = `${id}-limb`;
   const ring = `${id}-ring`;

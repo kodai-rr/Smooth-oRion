@@ -1,11 +1,5 @@
 export type RoomFileKind = "photo" | "voice" | "file";
 
-const LIMITS: Record<RoomFileKind, number> = {
-  photo: 700_000,
-  voice: 2_000_000,
-  file: 2_000_000,
-};
-
 const REJECT = "Corrupt file rejected.";
 
 export type RoomFileCheck = { ok: true; mime: string } | { ok: false; reason: string };
@@ -29,8 +23,7 @@ export function attachName(value: string) {
 
 export function encodeWav(samples: Float32Array, sampleRate: number) {
   const rate = sampleRate >= 8000 && sampleRate <= 48000 ? Math.round(sampleRate) : 16000;
-  const maxSamples = Math.floor((LIMITS.voice - 44) / 2);
-  const count = Math.min(samples.length, maxSamples);
+  const count = samples.length;
   const bytes = new Uint8Array(44 + count * 2);
   const view = new DataView(bytes.buffer);
   const write = (offset: number, text: string) => {
@@ -65,6 +58,35 @@ function jpegPhoto(bytes: Uint8Array) {
     && bytes[bytes.length - 1] === 0xd9;
 }
 
+function pngPhoto(bytes: Uint8Array) {
+  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  return bytes.length >= 24 && signature.every((byte, index) => bytes[index] === byte);
+}
+
+function gifPhoto(bytes: Uint8Array) {
+  const head = ascii(bytes, 0, 6);
+  return bytes.length >= 10 && (head === "GIF87a" || head === "GIF89a");
+}
+
+function webmClip(bytes: Uint8Array) {
+  return bytes.length >= 16 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
+}
+
+function mp4Clip(bytes: Uint8Array) {
+  return bytes.length >= 12 && ascii(bytes, 4, 4) === "ftyp";
+}
+
+export function readFileToken(text: string) {
+  const match = text.trim().match(/(?:^|\s)file:([a-f0-9]{16}):(photo|voice|file)(?::([a-f0-9]{64}))?$/);
+  if (!match) return null;
+  return { id: match[1], kind: match[2] as RoomFileKind, hash: match[3] || "" };
+}
+
+export function fileCaption(text: string) {
+  if (!readFileToken(text)) return text.trim();
+  return text.trim().replace(/(?:^|\s)file:[a-f0-9]{16}:(?:photo|voice|file)(?::[a-f0-9]{64})?$/, "").trim();
+}
+
 function wavVoice(bytes: Uint8Array) {
   if (bytes.length < 46 || ascii(bytes, 0, 4) !== "RIFF" || ascii(bytes, 8, 4) !== "WAVE") return false;
   if (ascii(bytes, 12, 4) !== "fmt " || ascii(bytes, 36, 4) !== "data") return false;
@@ -94,11 +116,19 @@ function wavVoice(bytes: Uint8Array) {
 
 export function inspectRoomFile(bytes: Uint8Array, kind: string): RoomFileCheck {
   if (kind !== "photo" && kind !== "voice" && kind !== "file") return { ok: false, reason: REJECT };
-  if (bytes.length < 1 || bytes.length > LIMITS[kind]) {
-    return { ok: false, reason: bytes.length > LIMITS[kind] ? "That file is too large for the room." : REJECT };
+  if (bytes.length < 1) return { ok: false, reason: REJECT };
+  if (kind === "photo") {
+    if (jpegPhoto(bytes)) return { ok: true, mime: "image/jpeg" };
+    if (pngPhoto(bytes)) return { ok: true, mime: "image/png" };
+    if (gifPhoto(bytes)) return { ok: true, mime: "image/gif" };
+    return { ok: false, reason: REJECT };
   }
-  if (kind === "photo") return jpegPhoto(bytes) ? { ok: true, mime: "image/jpeg" } : { ok: false, reason: REJECT };
   if (kind === "voice") return wavVoice(bytes) ? { ok: true, mime: "audio/wav" } : { ok: false, reason: REJECT };
+  if (jpegPhoto(bytes)) return { ok: true, mime: "image/jpeg" };
+  if (pngPhoto(bytes)) return { ok: true, mime: "image/png" };
+  if (gifPhoto(bytes)) return { ok: true, mime: "image/gif" };
+  if (webmClip(bytes)) return { ok: true, mime: "video/webm" };
+  if (mp4Clip(bytes)) return { ok: true, mime: "video/mp4" };
   return { ok: true, mime: "application/octet-stream" };
 }
 
@@ -106,6 +136,35 @@ export async function filePlays(bytes: Uint8Array, mime: string) {
   const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   if (mime === "application/octet-stream") return bytes.length > 0;
   const blob = new Blob([body], { type: mime });
+  if (mime.startsWith("video/")) {
+    if (typeof document === "undefined") return true;
+    const url = URL.createObjectURL(blob);
+    try {
+      const video = document.createElement("video");
+      return await new Promise<boolean>((resolve) => {
+        let settled = false;
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          resolve(ok);
+        };
+        const timer = setTimeout(() => finish(false), 4000);
+        video.onloadedmetadata = () => {
+          clearTimeout(timer);
+          finish(video.videoWidth > 0 && video.videoHeight > 0);
+        };
+        video.onerror = () => {
+          clearTimeout(timer);
+          finish(false);
+        };
+        video.preload = "metadata";
+        video.muted = true;
+        video.src = url;
+      });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
   if (mime === "audio/wav") {
     const url = URL.createObjectURL(blob);
     try {

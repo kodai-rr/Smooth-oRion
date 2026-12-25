@@ -42,7 +42,7 @@ function failAll(message: string) {
 function speechWorker() {
   if (broken) throw new Error("The speech model did not load.");
   if (worker) return worker;
-  const thread = new Worker(new URL("speech-worker.js", window.location.href), { type: "module" });
+  const thread = new Worker("/speech-worker.js", { type: "module" });
   thread.onmessage = (event: MessageEvent<Reply>) => {
     const reply = event.data;
     const job = pending.get(reply?.id);

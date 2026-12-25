@@ -50,7 +50,7 @@ function readError(payload: unknown, status: number, label: string) {
     if (record.error?.message) return record.error.message;
     if (record.message) return record.message;
   }
-  if (status === 401 || status === 403) return `${label} refused the API key. Check it in Account.`;
+  if (status === 401 || status === 403) return `${label} refused the API key. Check it in Preferences.`;
   return `${label} could not complete that request.`;
 }
 

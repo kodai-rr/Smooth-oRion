@@ -1,9 +1,17 @@
 import { isStationRef } from "./broadcast";
 import { isKeptName, normalizeName } from "./name-chain";
+import { verifyNoteSig } from "./pqc-id";
+import { signNote } from "./pqc-identity";
+import { allowedReact } from "./reaction";
 import { rememberSeal } from "./replay";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+function allowedReactSignal(text: string) {
+  const match = text.match(/^react:[0-9a-f-]{8,80}:(.+)$/);
+  return Boolean(match && allowedReact(match[1]));
+}
 
 export type SealedMessage = {
   v: 2;
@@ -25,6 +33,10 @@ export type RoomNote = {
   show?: string;
   photo?: string;
   topic?: string;
+  device?: string;
+  kem?: string;
+  dsa?: string;
+  sig?: string;
 };
 
 export type RoomChannel = {
@@ -99,8 +111,9 @@ export async function openFriendDirect(shared: ArrayBuffer): Promise<RoomChannel
 }
 
 export async function sealNote(payload: RoomNote, key: CryptoKey): Promise<SealedMessage> {
+  const signed = await signNote({ ...payload });
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoder.encode(JSON.stringify(payload)));
+  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoder.encode(JSON.stringify(signed)));
   return { v: 2, iv: bytesToB64(iv), ct: bytesToB64(new Uint8Array(cipher)) };
 }
 
@@ -124,7 +137,7 @@ export async function openNote(data: unknown, key: CryptoKey): Promise<RoomNote 
     if (kind === "chat" && !text) return null;
     if (kind === "station" && !isStationRef(text)) return null;
     if (kind === "close" && text !== "end") return null;
-    if (kind === "signal" && text !== "typing" && text !== "call:ask" && text !== "call:ask:audio" && text !== "call:ask:video" && text !== "call:accept" && text !== "call:end" && text !== "kick" && text !== "leave" && text !== "unfriend" && text !== "block" && !/^kick:\S.{0,40}$/.test(text) && !/^call:(mic|cam|screen):(on|off)$/.test(text) && !/^seen:[0-9a-f-]{8,80}$/i.test(text) && !/^react:[0-9a-f-]{8,80}:(👍|❤️|😂|😮|😢|🙏)$/.test(text)) return null;
+    if (kind === "signal" && text !== "typing" && text !== "call:ask" && text !== "call:ask:audio" && text !== "call:ask:video" && text !== "call:accept" && text !== "call:end" && text !== "kick" && text !== "leave" && text !== "unfriend" && text !== "block" && !/^kick:\S.{0,40}$/.test(text) && !/^call:(mic|cam|screen):(on|off)$/.test(text) && !/^seen:[0-9a-f-]{8,80}$/i.test(text) && !allowedReactSignal(text)) return null;
     const reply = typeof parsed.reply === "string" && /^[0-9a-f-]{8,80}$/i.test(parsed.reply) ? parsed.reply : "";
     const replyText = typeof parsed.replyText === "string" ? parsed.replyText.replace(/\s+/g, " ").trim().slice(0, 140) : "";
     const name = typeof parsed.name === "string" && isKeptName(normalizeName(parsed.name)) ? normalizeName(parsed.name) : "smon";
@@ -132,6 +145,9 @@ export async function openNote(data: unknown, key: CryptoKey): Promise<RoomNote 
     const id = typeof parsed.id === "string" && /^[0-9a-f-]{8,80}$/i.test(parsed.id) ? parsed.id : "";
     const shown = typeof parsed.show === "string" ? parsed.show.replace(/\s+/g, " ").trim().slice(0, 24) : "";
     const show = shown && /^[\p{L}\p{N}][\p{L}\p{N} .'-]*$/u.test(shown) ? shown : "";
+    const device = verifyNoteSig(parsed as Record<string, unknown>);
+    if (!device) return null;
+    const kem = typeof parsed.kem === "string" ? parsed.kem.trim().toLowerCase() : "";
     const room = typeof parsed.room === "string" ? parsed.room.trim().slice(0, 40) : "";
     const pass = typeof parsed.pass === "string" ? parsed.pass.slice(0, 160) : "";
     const photo = typeof parsed.photo === "string" && parsed.photo.startsWith("data:image/jpeg;base64,") && parsed.photo.length <= 90000 ? parsed.photo : "";
@@ -139,7 +155,7 @@ export async function openNote(data: unknown, key: CryptoKey): Promise<RoomNote 
     const topic = /^(general|technology|gaming|science|development|entertainment|help|community)$/.test(topicRaw) ? topicRaw : "";
     if (kind === "invite" && (!room || pass.length < 8)) return null;
     if (!await rememberSeal(seal)) return null;
-    return { name, text, at, kind, on: parsed.on !== false, room, pass, reply, replyText, id, show, photo, ...(topic ? { topic } : {}) };
+    return { name, text, at, kind, on: parsed.on !== false, room, pass, reply, replyText, id, show, photo, device, kem, ...(topic ? { topic } : {}) };
   } catch {
     return null;
   }

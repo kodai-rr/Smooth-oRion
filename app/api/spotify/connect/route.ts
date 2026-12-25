@@ -10,7 +10,7 @@ export async function GET(request: Request) {
     const creds = credentials(session.data);
 
     if (!creds.spotifyClientId || !creds.spotifyClientSecret) {
-      return NextResponse.redirect(`${origin}/?view=account&error=spotify_client`);
+      return NextResponse.redirect(`${origin}/?view=linking&error=spotify_client`);
     }
 
     const state = spotifyState();
