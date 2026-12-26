@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { createPortal } from "react-dom";
 import { Ban, Bell, BellOff, Camera, Check, CheckSquare, ChevronRight, Copy, Eye, EyeOff, Forward, Languages, Link2, LogOut, MapPin, Mic, MicOff, MonitorUp, PanelRight, Paperclip, Phone, PhoneOff, Pin, Plus, Reply, RotateCcw, Search, Send, Shield, Smile, Sparkles, Square, Star, Trash2, Unlink, UserMinus, UserPlus, Users, Video, VideoOff, X } from "lucide-react";
 import { isStationRef, stationById } from "@/lib/broadcast";
+import GrokSend from "./grok-send";
 import { stationPostText, stationPostTitle } from "@/lib/station-post";
 import type { Headline } from "@/lib/news";
 import { translateRoomText } from "@/lib/live-translation/engines";
@@ -5290,6 +5291,13 @@ function RoomLive({
             onTrustPeer={clearKeyWarning}
           />
         ) : null}
+        <GrokSend
+          ready
+          kind="task"
+          title="Inbox"
+          text="Please review my Smooth Orion inbox and tell me what needs a reply."
+          onNeedLink={() => window.dispatchEvent(new CustomEvent("orion-open", { detail: "linking" }))}
+        />
         <button
           type="button"
           className="chat-join"

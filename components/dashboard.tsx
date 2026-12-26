@@ -13,6 +13,7 @@ import { TOPIC_LABEL, loadDiscussions, loadFollowed, loadGone, loadHidden, loadP
 import { loadFollowedPeople } from "@/lib/follow-people";
 import { measureLiveNetwork, probeNat, type LiveRoom, type QualityRank } from "@/lib/net-measure";
 import OrionMark from "./orion-mark";
+import GrokSend from "./grok-send";
 
 type View = "dashboard" | "desk" | "room" | "global" | "stations" | "eye" | "account" | "linking" | "preferences" | "updates";
 type RecentTrack = { title: string; artists: string; art?: string; url: string; playedAt: string };
@@ -82,6 +83,7 @@ export default function Dashboard({
   nowPlaying,
   modelReady,
   xConnected,
+  grokReady,
   onWatch,
   onOpen,
   onFriend,
@@ -96,6 +98,7 @@ export default function Dashboard({
   nowPlaying: string;
   modelReady: boolean;
   xConnected: boolean;
+  grokReady: boolean;
   onWatch: (id: string) => void;
   onOpen: (view: View) => void;
   onFriend: (room: string) => void;
@@ -550,6 +553,7 @@ export default function Dashboard({
             <button type="button" onClick={() => onDash("group")}><Users size={18} /> Create group</button>
             <button type="button" onClick={() => onOpen("stations")}><Plus size={18} /> Browse live streams</button>
             <button type="button" onClick={() => onOpen("desk")}><PenLine size={18} /> Write in Studio</button>
+            <GrokSend ready={grokReady} kind="summary" title="Dashboard" text={`Smooth Orion dashboard for ${name}. Model ${modelReady ? "ready" : "not linked"}. X ${xConnected ? "connected" : "not connected"}.`} onNeedLink={() => onOpen("linking")} />
             <button type="button" onClick={() => onOpen("preferences")}><Settings size={18} /> App settings</button>
           </div>
         </article>

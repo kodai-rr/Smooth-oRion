@@ -11,7 +11,7 @@ Smooth Orion 3.0 is a studio you run on your own computer. The packaged release 
 - **Live Streams.** Free public television, radio, and cameras. Live subtitles stay with the stream, including a translated line when you pick a language other than English. A stream can carry chat, and a station can be shared as a post.
 - **Sola Skimer.** The live solar system and public signals from Earth.
 - **Profile.** A permanent username tied to this device, a profile picture, and a recovery key that stays on this machine until you reveal it.
-- **Account linking.** A model key, X, and Spotify. Keys stay encrypted on this machine.
+- **Account linking.** A model key, X, Spotify, and Grok Bot. Connect X is one sign-in with PKCE. A Grok Bot webhook and an opt-in MCP bridge can be turned on here. Keys stay encrypted on this machine.
 - **Preferences.** Chat sound, receipts, online status, friend requests, a verified display name for public spaces, and the Global Chat privacy filter.
 - **Relays.** This computer can run a local relay for this machine and this network. A join key is required. You can also use a personal relay or public relays. A relay can see who is signaling. It cannot read sealed messages.
 - **About.** Check the desktop app for a newer Windows release, and read the open source licences.
@@ -39,7 +39,7 @@ npm test
 npm run dev -- --hostname 127.0.0.1 --port 3001
 ```
 
-Open http://127.0.0.1:3001. Use the same host in the X developer portal. `127.0.0.1` and `localhost` are different callback addresses.
+Open http://127.0.0.1:3001. Connect X uses the publisher Client ID and a loopback callback on this host. `127.0.0.1` and `localhost` are different callback addresses. Preview and share on X work without an X API key.
 
 `.env.local` and the database in `data/` stay on this machine. They are not in this repository. `.env.example` lists the names with empty values.
 

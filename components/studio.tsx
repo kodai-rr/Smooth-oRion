@@ -115,6 +115,9 @@ type Status = {
   savedKeys: Record<string, boolean>;
   callbackUrl: string;
   spotifyCallbackUrl: string;
+  grokBotConfigured?: boolean;
+  mcpEnabled?: boolean;
+  mcpUrl?: string;
 };
 
 const NAV: { id: View; label: string; short: string; icon: LucideIcon }[] = [
@@ -131,7 +134,7 @@ const NAV: { id: View; label: string; short: string; icon: LucideIcon }[] = [
 ];
 
 const ERRORS: Record<string, string> = {
-  x_client: "Add an X client ID before connecting.",
+  x_client: "This copy of Smooth Orion does not have an X app yet. You can still preview and share posts.",
   x_denied: "X authorization was cancelled.",
   x_state: "That login could not be verified. Connect again.",
   x_token: "X did not finish signing you in.",
@@ -198,6 +201,10 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [providerKey, setProviderKey] = useState("");
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
+  const [grokUrl, setGrokUrl] = useState("");
+  const [grokToken, setGrokToken] = useState("");
+  const [grokNote, setGrokNote] = useState("");
+  const [mcpToken, setMcpToken] = useState("");
   const [model, setModel] = useState("grok-4.7");
   const [showSecret, setShowSecret] = useState(false);
   const [showKey, setShowKey] = useState(false);
@@ -456,7 +463,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   useEffect(() => {
     if (!status || credsReady.current) return;
     credsReady.current = true;
-    setShowXCreds(!status.xConfigured);
+    setShowXCreds(false);
     setShowSpotifyCreds(!status.spotifyConfigured);
   }, [status]);
 
@@ -569,6 +576,36 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     if (response.ok) {
       setStatus(await response.json());
       setNotice({ tone: "good", text: "Disconnected from X." });
+    }
+  }
+
+  async function grokAction(action: "save" | "clear" | "test" | "mcp-on" | "mcp-off") {
+    setGrokNote("");
+    const response = await fetch("/api/grok-bot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(action === "save" ? { action, url: grokUrl, token: grokToken || undefined } : { action }),
+    });
+    const payload = await response.json().catch(() => null) as (Status & { mcpToken?: string; error?: string; ok?: boolean }) | null;
+    if (!response.ok) {
+      setGrokNote(payload?.error || "That Grok Bot request failed.");
+      return;
+    }
+    if (payload && "xConfigured" in payload) setStatus(payload);
+    if (action === "save") {
+      setGrokUrl("");
+      setGrokToken("");
+      setGrokNote("Grok Bot webhook saved on this device.");
+    } else if (action === "test") {
+      setGrokNote("Grok Bot accepted the test. Check the Bot chat for the run.");
+    } else if (action === "mcp-on" && payload?.mcpToken) {
+      setMcpToken(payload.mcpToken);
+      setGrokNote("MCP bridge is on. Copy the token now. It is not shown again.");
+    } else if (action === "mcp-off") {
+      setMcpToken("");
+      setGrokNote("MCP bridge is off.");
+    } else if (action === "clear") {
+      setGrokNote("Grok Bot webhook removed.");
     }
   }
 
@@ -787,7 +824,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     linking: {
       kicker: "Account",
       title: "Account linking",
-      lede: "Connect the model, X, and Spotify to this studio.",
+      lede: "Connect the model, X, Spotify, and Grok Bot to this studio.",
     },
     preferences: {
       kicker: "Preferences",
@@ -1257,6 +1294,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             nowPlaying={now ? `${now.title} · ${now.artists}` : ""}
             modelReady={Boolean(status?.llm)}
             xConnected={Boolean(status?.xConnected)}
+            grokReady={Boolean(status?.grokBotConfigured)}
             onWatch={(id) => void openWatched(id)}
             onOpen={(next) => go(next)}
             onFriend={(room) => {
@@ -1462,7 +1500,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               <button className="link-tile" type="button" data-on={status?.xConnected ? "1" : status?.xConfigured ? "wait" : "0"} onClick={() => document.getElementById("x-setup")?.scrollIntoView({ block: "start" })}>
                 <AtSign size={18} strokeWidth={1.75} />
                 <strong>X</strong>
-                <em>{status?.xConnected ? "Connected" : status?.xConfigured ? "Ready to sign in" : "Add the app"}</em>
+                <em>{status?.xConnected ? "Connected" : status?.xConfigured ? "Ready to sign in" : "Share without signing in"}</em>
               </button>
               <button className="link-tile" type="button" data-on={status?.spotifyConnected ? "1" : status?.spotifyConfigured ? "wait" : "0"} onClick={() => document.getElementById("spotify-setup")?.scrollIntoView({ block: "start" })}>
                 <Music2 size={18} strokeWidth={1.75} />
@@ -1602,10 +1640,10 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                   X
                 </h2>
                 <span className="link-state" data-on={status?.xConnected ? "1" : status?.xConfigured ? "wait" : "0"}>
-                  {status?.xConnected ? "Connected" : status?.xConfigured ? "Ready to sign in" : "Add the app"}
+                  {status?.xConnected ? "Connected" : status?.xConfigured ? "Ready to sign in" : "Share without signing in"}
                 </span>
               </div>
-              <p className="setup-lead">Sign in to post from the studio. The app credentials stay on this device.</p>
+              <p className="setup-lead">Connect X with one sign-in. You do not create a developer account. Preview and share work even before you connect.</p>
               {status?.xConnected && status.user ? (
                 <>
                   <div className="profile">
@@ -1628,27 +1666,19 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               {status?.xConfigured ? (
                 <div className="pill">{status.xSource === "environment" ? "Client from environment" : "Client saved"}</div>
               ) : null}
-              {status?.callbackUrl ? (
-                <div className="field-block">
-                  <p className="uri-label">Callback address</p>
-                  <p className="field-hint">Paste this into the X app under User authentication settings.</p>
-                  <div className="code">
-                    <code>{status.callbackUrl}</code>
-                    <button className="ghost" type="button" onClick={() => copyUri("x", status.callbackUrl!)}>
-                      {copied === "x" ? <Check size={16} strokeWidth={1.75} /> : <Copy size={16} strokeWidth={1.75} />}
-                      {copied === "x" ? "Copied" : "Copy"}
-                    </button>
-                  </div>
-                </div>
+              <p className="field-hint">Sign-in uses X OAuth 2.0 with PKCE. The app asks for ongoing access and keeps the tokens encrypted on this device. No client secret is stored in the app.</p>
+              {!status?.xConfigured ? (
+                <p className="field-hint">This build can preview and share posts now. Connect X turns on after the publisher Client ID is included.</p>
               ) : null}
               <button className="fold-toggle" type="button" aria-expanded={showXCreds} onClick={() => setShowXCreds((value) => !value)}>
-                App credentials
+                Publisher Client ID
                 <span>{showXCreds ? "Hide" : "Show"}</span>
               </button>
               {showXCreds ? (
                 <div className="fold-body reveal">
                   <div className="field-block">
                     <label htmlFor="client">Client ID</label>
+                    <p className="field-hint">Only the publisher fills this in. Leave it blank to keep the current ID.</p>
                     <input
                       id="client"
                       className="field"
@@ -1656,41 +1686,19 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}
-                      placeholder={status?.xConfigured ? "Leave blank to keep the current ID" : "From the X developer portal"}
+                      placeholder={status?.xConfigured ? "Leave blank to keep the current ID" : "Publisher Client ID"}
                       value={clientId}
                       onChange={(event) => setClientId(event.target.value)}
                     />
-                  </div>
-                  <div className="field-block">
-                    <label htmlFor="secret">Client secret</label>
-                    <p className="field-hint">Required for a confidential web app.</p>
-                    <div className="secret-wrap">
-                      <input
-                        id="secret"
-                        className="field"
-                        type={showSecret ? "text" : "password"}
-                        autoComplete="off"
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        placeholder="Required for confidential web apps"
-                        value={clientSecret}
-                        onChange={(event) => setClientSecret(event.target.value)}
-                      />
-                      <button className="ghost" type="button" onClick={() => setShowSecret((value) => !value)} aria-pressed={showSecret}>
-                        {showSecret ? <EyeOff size={16} strokeWidth={1.75} /> : <Eye size={16} strokeWidth={1.75} />}
-                        {showSecret ? "Hide" : "Show"}
-                      </button>
-                    </div>
                   </div>
                 </div>
               ) : null}
               <div className="row setup-actions">
                 <button className="secondary" type="button" onClick={() => void saveSettings()}>
                   <Check size={16} strokeWidth={1.75} />
-                  Save X app
+                  Save Client ID
                 </button>
-                <button className="primary" type="button" onClick={() => void connectX()}>
+                <button className="primary" type="button" onClick={() => void connectX()} disabled={!status?.xConfigured && !clientId}>
                   <Link2 size={16} strokeWidth={1.75} />
                   Connect X
                 </button>
@@ -1700,6 +1708,71 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                   Remove saved client
                 </button>
               ) : null}
+            </div>
+
+            <div className="card setup-card" id="grok-setup">
+              <div className="setup-head">
+                <h2>Grok Bot</h2>
+                <span className="link-state" data-on={status?.grokBotConfigured ? "1" : "0"}>
+                  {status?.grokBotConfigured ? "Webhook saved" : "Not linked"}
+                </span>
+              </div>
+              <p className="setup-lead">Send a draft, summary, or task to a Grok Bot webhook routine. Paste the routine URL and bearer token. Both stay encrypted on this device.</p>
+              <div className="field-block">
+                <label htmlFor="grok-url">Webhook URL</label>
+                <input
+                  id="grok-url"
+                  className="field"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder={status?.grokBotConfigured ? "Leave blank to keep the saved URL" : "https:// webhook URL from the routine"}
+                  value={grokUrl}
+                  onChange={(event) => setGrokUrl(event.target.value)}
+                />
+              </div>
+              <div className="field-block">
+                <label htmlFor="grok-token">Bearer token</label>
+                <input
+                  id="grok-token"
+                  className="field"
+                  type="password"
+                  autoComplete="off"
+                  placeholder={status?.grokBotConfigured ? "Leave blank to keep the saved token" : "Routine bearer token"}
+                  value={grokToken}
+                  onChange={(event) => setGrokToken(event.target.value)}
+                />
+              </div>
+              <div className="row setup-actions">
+                <button className="secondary" type="button" onClick={() => void grokAction("save")}>Save Grok Bot</button>
+                <button className="primary" type="button" onClick={() => void grokAction("test")} disabled={!status?.grokBotConfigured}>Test connection</button>
+              </div>
+              {status?.grokBotConfigured ? (
+                <button className="texty" type="button" onClick={() => void grokAction("clear")}>Remove webhook</button>
+              ) : null}
+              <h3>Let Grok Bot read this studio</h3>
+              <p className="field-hint">Turn on the MCP bridge only if you want your Bot to read studio status, preview public posts, and save a note. Every call needs the scoped token. The bridge stays off until you turn it on.</p>
+              <div className="row setup-actions">
+                <button className="secondary" type="button" onClick={() => void grokAction(status?.mcpEnabled ? "mcp-off" : "mcp-on")}>
+                  {status?.mcpEnabled ? "Turn off MCP bridge" : "Turn on MCP bridge"}
+                </button>
+              </div>
+              {status?.mcpEnabled && status.mcpUrl ? (
+                <div className="field-block">
+                  <p className="uri-label">MCP address</p>
+                  <div className="code"><code>{status.mcpUrl}</code></div>
+                  <p className="field-hint">Ask your Grok Bot to add this MCP server with header Authorization: Bearer and the token below. A Bot in the cloud can reach this address only when this computer is available at that HTTPS host. The local helper is scripts/orion-mcp.mjs with ORION_MCP_URL and ORION_MCP_TOKEN.</p>
+                  {mcpToken ? (
+                    <>
+                      <p className="uri-label">Scoped token</p>
+                      <div className="code"><code>{mcpToken}</code></div>
+                    </>
+                  ) : (
+                    <p className="field-hint">The token was shown when the bridge was turned on. Turn the bridge off and on to make a new token.</p>
+                  )}
+                </div>
+              ) : null}
+              {grokNote ? <p className="grok-card-note" role="status">{grokNote}</p> : null}
             </div>
 
             <div className="card setup-card" id="spotify-setup">
@@ -1815,6 +1888,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             modelLabel={status?.modelLabel || voice}
             xConnected={Boolean(status?.xConnected)}
             xHandle={status?.user?.username || ""}
+            grokReady={Boolean(status?.grokBotConfigured)}
             posts={status?.posts || []}
             onNeedLink={() => go("linking")}
           />

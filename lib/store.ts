@@ -1,6 +1,7 @@
 import {
   createCipheriv,
   createDecipheriv,
+  createHash,
   randomBytes,
   scryptSync,
 } from "crypto";
@@ -24,6 +25,8 @@ const SECRET_NAMES = [
   "spotify.accessToken",
   "spotify.refreshToken",
   "providerKeys",
+  "grokWebhookToken",
+  "mcpToken",
 ] as const;
 
 type SecretName = (typeof SECRET_NAMES)[number];
@@ -107,12 +110,16 @@ function detach(data: SessionData) {
   keep("xaiApiKey", payload.xaiApiKey);
   keep("xClientSecret", payload.xClientSecret);
   keep("spotifyClientSecret", payload.spotifyClientSecret);
+  keep("grokWebhookToken", payload.grokWebhookToken);
+  keep("mcpToken", payload.mcpToken);
   if (payload.providerKeys && Object.keys(payload.providerKeys).length) {
     keep("providerKeys", JSON.stringify(payload.providerKeys));
   }
   delete payload.xaiApiKey;
   delete payload.xClientSecret;
   delete payload.spotifyClientSecret;
+  delete payload.grokWebhookToken;
+  delete payload.mcpToken;
   delete payload.providerKeys;
 
   if (payload.oauth) {
@@ -148,6 +155,10 @@ function attach(payload: SessionData, secrets: Map<string, string>): SessionData
   if (xaiApiKey) data.xaiApiKey = xaiApiKey;
   if (xClientSecret) data.xClientSecret = xClientSecret;
   if (spotifyClientSecret) data.spotifyClientSecret = spotifyClientSecret;
+  const grokWebhookToken = take("grokWebhookToken");
+  const mcpToken = take("mcpToken");
+  if (grokWebhookToken) data.grokWebhookToken = grokWebhookToken;
+  if (mcpToken) data.mcpToken = mcpToken;
   const providerKeys = take("providerKeys");
   if (providerKeys) {
     try {
@@ -196,6 +207,10 @@ function schema(db: DatabaseSync) {
       expires_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS sessions_expires ON sessions (expires_at);
+    CREATE TABLE IF NOT EXISTS mcp_tokens (
+      token_hash TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS secrets (
       session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
       name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
@@ -224,6 +239,10 @@ function writeUnlocked(db: DatabaseSync, id: string, data: SessionData) {
          expires_at = excluded.expires_at`,
     ).run(id, sealServerText(encoded), existing?.created_at ?? now, now, expires);
     db.prepare("DELETE FROM secrets WHERE session_id = ?").run(id);
+    db.prepare("DELETE FROM mcp_tokens WHERE session_id = ?").run(id);
+    if (data.mcpEnabled && data.mcpToken) {
+      db.prepare("INSERT INTO mcp_tokens (token_hash, session_id) VALUES (?, ?)").run(hashToken(data.mcpToken), id);
+    }
     const insert = db.prepare(
       "INSERT INTO secrets (session_id, name, cipher, updated_at) VALUES (?, ?, ?, ?)",
     );
@@ -314,4 +333,17 @@ export async function writeSession(id: string, data: SessionData) {
 export async function removeSession(id: string) {
   await readyStore();
   db().prepare("DELETE FROM sessions WHERE id = ?").run(id);
+}
+
+export function hashToken(token: string) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export async function sessionIdForMcpToken(token: string) {
+  if (!token || token.length < 16) return null;
+  await readyStore();
+  const row = db().prepare("SELECT session_id FROM mcp_tokens WHERE token_hash = ?").get(hashToken(token)) as
+    | { session_id: string }
+    | undefined;
+  return row?.session_id || null;
 }

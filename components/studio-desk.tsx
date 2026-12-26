@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AtSign, LoaderCircle, Send, Sparkles } from "lucide-react";
 import { loadDeskChat, readChatStream, saveDeskChat, type ChatTurn } from "@/lib/studio-stream";
+import GrokSend from "./grok-send";
+import XPreview from "./x-preview";
 
 type Posted = { id: string; text: string; url: string; createdAt: string };
 
@@ -19,6 +21,7 @@ export default function StudioDesk({
   modelLabel,
   xConnected,
   xHandle,
+  grokReady,
   posts,
   onNeedLink,
 }: {
@@ -26,6 +29,7 @@ export default function StudioDesk({
   modelLabel: string;
   xConnected: boolean;
   xHandle: string;
+  grokReady: boolean;
   posts: Posted[];
   onNeedLink: () => void;
 }) {
@@ -207,10 +211,12 @@ export default function StudioDesk({
           <button className="secondary" type="button" disabled={postBusy || !modelReady} onClick={() => void writeDraft(false)}>
             {postBusy ? "Working" : post.trim() ? "Rewrite draft" : "Draft with the model"}
           </button>
-          <button className="primary" type="button" disabled={postBusy || !post.trim()} onClick={() => void writeDraft(true)}>
+          <button className="primary" type="button" disabled={postBusy || !post.trim() || !xConnected} onClick={() => void writeDraft(true)}>
             Publish to X
           </button>
         </div>
+        <GrokSend ready={grokReady} kind="draft" title="Studio draft" text={post || idea} onNeedLink={onNeedLink} />
+        <XPreview draft={post || idea} />
         {postNote ? <p className="desk-fault" role="status">{postNote}</p> : null}
         <div className="desk-posts">
           <h3>Recent posts from this studio</h3>

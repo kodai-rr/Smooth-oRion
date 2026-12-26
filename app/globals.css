@@ -23,6 +23,7 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
+html { color-scheme: dark; }
 body {
   min-height: 100dvh;
   color: var(--text);
@@ -46,8 +47,44 @@ body::before {
   background-size: 56px 56px;
   mask-image: linear-gradient(to bottom, #000 0%, transparent 85%);
 }
-button, input, textarea { font: inherit; color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
+input, textarea, select {
+  color: var(--text);
+  caret-color: var(--accent);
+  background-color: #071820;
+  color-scheme: dark;
+}
+input::placeholder, textarea::placeholder {
+  color: #9eb6c6;
+  opacity: 1;
+}
+input:focus, textarea:focus, select:focus {
+  border-color: var(--accent);
+}
+input:disabled, textarea:disabled, select:disabled, button:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+}
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  -webkit-text-fill-color: #f4fbff;
+  caret-color: #5ce1ff;
+  box-shadow: 0 0 0 1000px #071820 inset;
+  transition: background-color 9999s ease-out;
+}
+select option, select optgroup {
+  color: #f4fbff;
+  background: #071820;
+}
+button {
+  color: var(--text);
+  background-color: #102838;
+  border: 1px solid rgba(126, 214, 255, 0.22);
+}
 ::selection { background: rgba(92, 225, 255, 0.35); }
 :focus-visible {
   outline: 2px solid var(--accent);
@@ -268,7 +305,9 @@ button { cursor: pointer; }
   align-items: flex-end;
   gap: 16px;
   position: relative;
-  padding: 28px 40px 0;
+  z-index: 4;
+  padding: 28px 40px 12px;
+  background: linear-gradient(180deg, #07131c 70%, rgba(7, 19, 28, 0.92));
 }
 .eyebrow {
   margin: 0 0 6px;
@@ -690,8 +729,8 @@ label { display: block; margin: 14px 0 6px; font-size: 0.86rem; }
   outline: none;
 }
 .field:focus, .secret:focus { border-color: var(--gold); }
-select.field { color: var(--text); }
-select.field option { color: #071018; }
+select.field { color: var(--text); background-color: #071820; }
+select.field option, select.field optgroup { color: #f4fbff; background: #071820; }
 .secret-wrap { display: flex; gap: 8px; }
 .secret-wrap .field { flex: 1; }
 .tones { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -758,6 +797,8 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   flex: 1;
   min-height: 0;
   overflow: auto;
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -890,7 +931,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .link-state[data-on="wait"] { background: rgba(240, 194, 122, 0.16); color: #f0c27a; }
 .field-block { display: grid; gap: 8px; margin-top: 18px; }
 .field-block > label, .field-label { margin: 0; font-size: 0.86rem; }
-.field-hint, .card .field-hint { margin: 0; color: var(--muted); font-size: 0.82rem; line-height: 1.4; }
+.field-hint, .card .field-hint { margin: 0; color: #c5d8e4; font-size: 0.82rem; line-height: 1.4; }
 .field[data-state="open"], .field[data-state="yours"] { border-color: rgba(200, 245, 220, 0.7); }
 .field[data-state="taken"], .field[data-state="invalid"] { border-color: rgba(255, 107, 90, 0.85); }
 .reveal { animation: fold-in 180ms ease; }
@@ -911,7 +952,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   font-weight: 600;
   padding: 12px 0 0;
 }
-.fold-toggle span { color: var(--muted); font-weight: 500; font-size: 0.82rem; }
+.fold-toggle span { color: #d5e7f2; font-weight: 650; font-size: 0.82rem; }
 .fold-body { padding-bottom: 4px; }
 @keyframes fold-in {
   from { opacity: 0; transform: translateY(-4px); }
@@ -6378,6 +6419,48 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 }
 .trust-card .trust-warn { color: #ffd7a8; border-color: rgba(240, 194, 122, 0.45); background: rgba(240, 194, 122, 0.1); }
 .trust-card .trust-stop { color: #ffc7be; border-color: rgba(255, 107, 90, 0.55); background: rgba(120, 42, 42, 0.32); }
+.trust-card > button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(126, 214, 255, 0.32);
+  background: #102838;
+  color: #f4fbff;
+  text-align: left;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.trust-card > button:hover { border-color: #5ce1ff; }
+.trust-card > button[data-active="true"],
+.trust-card > button[aria-pressed="true"] {
+  background: #18445c;
+  border-color: #5ce1ff;
+  color: #ffffff;
+  box-shadow: inset 3px 0 0 #5ce1ff;
+}
+.trust-card > button:focus-visible { outline: 2px solid #5ce1ff; outline-offset: 2px; }
+.grok-send { display: grid; gap: 8px; }
+.grok-send textarea, .x-preview input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(126, 214, 255, 0.28);
+  background: #071820;
+  color: #f4fbff;
+}
+.x-preview, .grok-card-note { color: #d5e7f2; }
+.x-preview-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(126, 214, 255, 0.22);
+  background: #0c2433;
+  color: #f4fbff;
+}
+.x-preview-card a { color: #7af4ff; }
 .chat-list[data-search="open"] .chat-search { display: flex; }
 .app.shell-android .chat-faces {
   display: flex;

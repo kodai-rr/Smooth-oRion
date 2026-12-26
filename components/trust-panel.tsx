@@ -148,9 +148,9 @@ export default function TrustPanel({
             ["id", "Only someone you already approved"],
             ["off", "Incoming requests off"],
           ] as const).map(([id, label]) => (
-            <button key={id} type="button" data-active={book.privacy.discover === id ? "true" : "false"} onClick={() => onPrivacy(id, book.privacy.silentDecline)}>{label}</button>
+            <button key={id} className="trust-choice" type="button" data-active={book.privacy.discover === id ? "true" : "false"} onClick={() => onPrivacy(id, book.privacy.silentDecline)}>{label}</button>
           ))}
-          <button type="button" aria-pressed={book.privacy.silentDecline} onClick={() => onPrivacy(book.privacy.discover, !book.privacy.silentDecline)}>
+          <button className="trust-choice" type="button" aria-pressed={book.privacy.silentDecline} onClick={() => onPrivacy(book.privacy.discover, !book.privacy.silentDecline)}>
             Silent decline {book.privacy.silentDecline ? "on" : "off"}
           </button>
           <h3>Security activity</h3>
