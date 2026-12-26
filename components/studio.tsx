@@ -24,6 +24,8 @@ import { guessMainLang, loadMainLang, saveMainLang } from "@/lib/app-lang";
 import { DM_COUNT_EVENT, POST_COUNT_EVENT, postCounts } from "@/lib/post-counts";
 import { TRANSLATE_LANGS } from "@/lib/live-translation/languages";
 import Dashboard from "./dashboard";
+import StudioDesk from "./studio-desk";
+import { readWatched, type WatchedStation } from "@/lib/watched";
 import {
   AlertCircle,
   AtSign,
@@ -53,6 +55,7 @@ import {
   Settings,
   Smile,
   Sparkles,
+  PenLine,
   Unlink,
   Unplug,
   Users,
@@ -72,7 +75,8 @@ const TOPIC_ICON: Record<Topic, LucideIcon> = {
   community: Users,
 };
 
-type View = "dashboard" | "room" | "global" | "stations" | "eye" | "account" | "linking" | "preferences" | "updates";
+type View = "dashboard" | "desk" | "room" | "global" | "stations" | "eye" | "account" | "linking" | "preferences" | "updates";
+const VIEWS: View[] = ["dashboard", "desk", "room", "global", "stations", "eye", "account", "linking", "preferences", "updates"];
 type XUser = { id: string; name: string; username: string; profileImageUrl?: string };
 type Post = { id: string; text: string; url: string; createdAt: string };
 type DayCount = { replies: number; drafts: number; posts: number };
@@ -88,7 +92,6 @@ type Track = {
   isPlaying: boolean;
 };
 type RecentTrack = { title: string; artists: string; art?: string; url: string; playedAt: string };
-type WatchedStation = { id: string; title: string; group: string; kind: string };
 type Status = {
   grok: boolean;
   grokSource: "saved" | "environment" | null;
@@ -116,13 +119,15 @@ type Status = {
 
 const NAV: { id: View; label: string; short: string; icon: LucideIcon }[] = [
   { id: "dashboard", label: "Dashboard", short: "Home", icon: LayoutDashboard },
+  { id: "desk", label: "Studio", short: "Studio", icon: PenLine },
   { id: "room", label: "Inbox", short: "Inbox", icon: MessageCircle },
   { id: "global", label: "Global chat", short: "Global", icon: Globe },
   { id: "stations", label: "Live Streams", short: "Live", icon: Radio },
   { id: "eye", label: "Sola Skimer", short: "Sky", icon: Orbit },
   { id: "account", label: "Profile", short: "You", icon: User },
+  { id: "preferences", label: "Preferences", short: "Prefs", icon: Settings },
   { id: "linking", label: "Account linking", short: "Links", icon: Unplug },
-  { id: "updates", label: "Updates", short: "Updates", icon: RefreshCw },
+  { id: "updates", label: "About", short: "About", icon: RefreshCw },
 ];
 
 const ERRORS: Record<string, string> = {
@@ -142,7 +147,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [view, setView] = useState<View>("dashboard");
   const [tvOn, setTvOn] = useState(false);
   const [floatTv, setFloatTv] = useState(false);
-  const [roomOpen, setRoomOpen] = useState(true);
+  const [roomOpen, setRoomOpen] = useState(false);
   const [onlineFriends, setOnlineFriends] = useState<string[]>([]);
   const [portrait, setPortrait] = useState("");
   const [syncNames, setSyncNames] = useState(false);
@@ -193,7 +198,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [providerKey, setProviderKey] = useState("");
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
-  const [model, setModel] = useState("");
+  const [model, setModel] = useState("grok-4.7");
   const [showSecret, setShowSecret] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [showSpotify, setShowSpotify] = useState(false);
@@ -231,9 +236,9 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const nextView = params.get("view");
-    if (nextView === "dashboard" || nextView === "room" || nextView === "stations" || nextView === "eye" || nextView === "account" || nextView === "linking" || nextView === "preferences" || nextView === "updates") {
-      setView(nextView);
-      if (nextView === "room") setRoomOpen(true);
+    if (nextView && VIEWS.includes(nextView as View)) {
+      setView(nextView as View);
+      if (nextView === "room" || nextView === "global") setRoomOpen(true);
       if (nextView === "eye") setEyeOpen(true);
     }
     const code = params.get("error");
@@ -241,7 +246,9 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     if (code) setNotice({ tone: "bad", text: detail || ERRORS[code] || "Something went wrong." });
     if (params.get("connected") === "1") setNotice({ tone: "good", text: "X is connected." });
     if (params.get("spotify") === "1") setNotice({ tone: "good", text: "Spotify is with you. The studio will follow the song." });
-    if (params.toString()) window.history.replaceState({}, "", "/");
+    const keep = new URLSearchParams();
+    if (nextView && VIEWS.includes(nextView as View) && nextView !== "dashboard") keep.set("view", nextView);
+    window.history.replaceState({}, "", keep.size ? `/?${keep}` : "/");
 
     const interrupted = window.sessionStorage.getItem("smooth-orion-install");
     if (interrupted) {
@@ -363,9 +370,17 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     };
   }, []);
 
+  const statusFault = useRef(false);
   async function loadStatus() {
     const response = await fetch("/api/session", { cache: "no-store" });
-    if (!response.ok) return;
+    if (!response.ok) {
+      if (!statusFault.current) {
+        statusFault.current = true;
+        setNotice({ tone: "bad", text: "Could not load account state on this device." });
+      }
+      return;
+    }
+    statusFault.current = false;
     const next = (await response.json()) as Status;
     setStatus(next);
     const incoming = next.model || "grok-4.7";
@@ -393,12 +408,14 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
       if (document.visibilityState === "hidden") return;
       void loadStatus();
     };
-    const timer = window.setInterval(pull, 3000);
+    const timer = window.setInterval(pull, 12000);
     window.addEventListener("focus", pull);
+    window.addEventListener("orion-session-refresh", pull);
     document.addEventListener("visibilitychange", pull);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("focus", pull);
+      window.removeEventListener("orion-session-refresh", pull);
       document.removeEventListener("visibilitychange", pull);
     };
   }, []);
@@ -510,7 +527,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
 
   async function openWatched(id: string) {
     const station = stationById(id);
-    if (station?.stream?.startsWith("https://") && (station.kind === "tv" || station.kind === "radio")) {
+    if (station && (station.kind === "camera" || (station.stream?.startsWith("https://") && (station.kind === "tv" || station.kind === "radio")))) {
       setLivePlay(null);
       setLiveStation(station.id);
       setPlayToken((value) => value + 1);
@@ -737,6 +754,11 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
       title: "Dashboard",
       lede: "",
     },
+    desk: {
+      kicker: "Studio",
+      title: "Studio",
+      lede: "Think with the linked model, then draft and publish to X.",
+    },
     room: {
       kicker: "Community",
       title: "Inbox",
@@ -750,7 +772,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     stations: {
       kicker: "Public",
       title: "Live Streams",
-      lede: "Free public television and radio.",
+      lede: "Free public television, radio, and cameras.",
     },
     eye: {
       kicker: "System",
@@ -775,7 +797,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     updates: {
       kicker: "Settings",
       title: "About",
-      lede: "",
+      lede: "Version, releases, and licences.",
     },
   };
   const heading = titles[view];
@@ -818,12 +840,15 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     setView(next);
     if (next === "room" || next === "global") setRoomOpen(true);
     if (next === "eye") setEyeOpen(true);
+    const keep = new URLSearchParams();
+    if (next !== "dashboard") keep.set("view", next);
+    window.history.replaceState({}, "", keep.size ? `/?${keep}` : "/");
   }
 
   useEffect(() => {
     const onOpen = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
-      if (id === "dashboard" || id === "account" || id === "linking" || id === "preferences" || id === "stations" || id === "eye" || id === "updates" || id === "room" || id === "global") go(id);
+      if (id && VIEWS.includes(id as View)) go(id as View);
     };
     window.addEventListener("orion-open", onOpen);
     return () => window.removeEventListener("orion-open", onOpen);
@@ -966,6 +991,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               key={item.id}
               type="button"
               data-active={view === item.id}
+              aria-current={view === item.id ? "page" : undefined}
               aria-label={
                 item.id === "room" && dmUnread > 0
                   ? `${item.label}, ${dmUnread} unread`
@@ -996,7 +1022,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             {portrait ? <img className="rail-portrait" src={portrait} alt="" /> : <Smile size={16} strokeWidth={1.75} className="status-icon on" />}
             <span>
               <strong>{smon ? smonHandle(smon) : "guest"}</strong>
-              <small>{shareRooms.public || shareRooms.private ? "Online" : "Offline"}</small>
+              <small>{shareRooms.public || shareRooms.private ? "Online" : "Ready"}</small>
             </span>
             <button className="rail-gear" type="button" aria-label="Preferences" title="Preferences" onClick={() => go("preferences")}>
               <Settings size={16} strokeWidth={1.75} />
@@ -1066,6 +1092,13 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
       </aside>
 
       <main className={view === "stations" ? "stage stage-scroll" : "stage"}>
+        <div className="stage-status" aria-label="Studio status">
+          <span>{status?.llm ? `${voice} on` : "Model off"}</span>
+          <span>{shareRooms.public ? `Global ${network.peers}` : "Global off"}</span>
+          <span>{network.privateNet ? "Private on" : "Private off"}</span>
+          {now ? <span>{now.title}</span> : null}
+          <button type="button" onClick={() => go("preferences")}>Preferences</button>
+        </div>
         <header className="stage-bar">
           <div>
             <p className="greet">{hello}</p>
@@ -1111,7 +1144,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 setNotice({ tone: "bad", text: "Add a caption before posting this stream." });
                 return;
               }
-              window.dispatchEvent(new CustomEvent("orion-share-station", { detail: { id: sharePost.id, where: "public", caption, topic: "broadcast" } }));
+              window.dispatchEvent(new CustomEvent("orion-share-station", { detail: { id: sharePost.id, where: "public", caption, topic: sharePost.topic } }));
               setSharePost(null);
               setRoomOpen(true);
               go("global");
@@ -1119,7 +1152,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             }}
           >
             <strong>Post this stream to Global Chat</strong>
-            <p>Add a caption. The stream posts to Broadcast, and people in Global Chat can play it without accepting.</p>
+            <p>Add a caption and pick a topic. People in Global Chat can play the stream without accepting.</p>
             <label>
               Caption
               <input value={sharePost.caption} maxLength={120} aria-label="Stream caption" onChange={(event) => setSharePost({ ...sharePost, caption: event.target.value })} />
@@ -1148,6 +1181,14 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 void (async () => {
                   const station = stationById(next);
                   let play: { stream: string; title: string; kind: "tv" | "radio"; group: string } | null = null;
+                  if (station?.kind === "camera") {
+                    setLivePlay(null);
+                    setLiveStation(next);
+                    setPlayToken((value) => value + 1);
+                    go("stations");
+                    setStationOffer(null);
+                    return;
+                  }
                   if (station?.stream?.startsWith("https://") && (station.kind === "tv" || station.kind === "radio")) {
                     play = { stream: station.stream, title: station.title, kind: station.kind, group: station.credit };
                   } else {
@@ -1208,8 +1249,15 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
         {view === "dashboard" ? (
           <Dashboard
             name={smon ? smonHandle(smon) : "guest"}
+            named={Boolean(keptHandle())}
             network={network}
             updateInfo={updateInfo}
+            watched={watched}
+            recentTracks={recentTracks}
+            nowPlaying={now ? `${now.title} · ${now.artists}` : ""}
+            modelReady={Boolean(status?.llm)}
+            xConnected={Boolean(status?.xConnected)}
+            onWatch={(id) => void openWatched(id)}
             onOpen={(next) => go(next)}
             onFriend={(room) => {
               setRoomOpen(true);
@@ -1235,7 +1283,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
           />
         ) : null}
 
-        {roomOpen || view === "stations" || view === "global" ? (
+        {policy === "yes" && !needLang && (roomOpen || view === "stations" || view === "global") ? (
           <div className="room-slot" hidden={view !== "room" && view !== "global"}>
             <Room
               autoPeer
@@ -1258,7 +1306,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
         {view === "stations" || floatTv ? (
           <section className="stations" data-float={floatTv ? (view === "stations" ? "dock" : "away") : "off"}>
             <Broadcast
-              kinds={["tv", "radio"]}
+              kinds={["tv", "radio", "camera"]}
               liveId={liveStation}
               playToken={playToken}
               livePlay={livePlay}
@@ -1557,7 +1605,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                   {status?.xConnected ? "Connected" : status?.xConfigured ? "Ready to sign in" : "Add the app"}
                 </span>
               </div>
-              <p className="setup-lead">Sign in to post from the studio. The app credentials stay on this phone.</p>
+              <p className="setup-lead">Sign in to post from the studio. The app credentials stay on this device.</p>
               {status?.xConnected && status.user ? (
                 <>
                   <div className="profile">
@@ -1761,6 +1809,17 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
           </section>
         ) : null}
 
+        {view === "desk" ? (
+          <StudioDesk
+            modelReady={Boolean(status?.llm)}
+            modelLabel={status?.modelLabel || voice}
+            xConnected={Boolean(status?.xConnected)}
+            xHandle={status?.user?.username || ""}
+            posts={status?.posts || []}
+            onNeedLink={() => go("linking")}
+          />
+        ) : null}
+
         {view === "account" ? (
           <section className="account" aria-label="Profile">
             <Identity
@@ -1824,20 +1883,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   );
 }
 
-
-function readWatched(): WatchedStation[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem("smooth-orion-recent") || "[]");
-    if (!Array.isArray(parsed)) return [];
-    return parsed.flatMap((item) => {
-      if (!item || typeof item.id !== "string" || typeof item.title !== "string") return [];
-      return [{ id: item.id, title: item.title, group: typeof item.group === "string" ? item.group : "", kind: typeof item.kind === "string" ? item.kind : "" }];
-    }).slice(0, 6);
-  } catch {
-    return [];
-  }
-}
 
 function greetingFor(date: Date) {
   const hour = date.getHours();

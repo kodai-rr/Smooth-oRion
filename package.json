@@ -15,6 +15,7 @@
     "package:desktop": "next build && node scripts/stage-desktop.mjs && electron-builder --mac dmg zip --win zip --publish never",
     "package:android": "node scripts/build-android-web.mjs",
     "package:apps": "node scripts/package-apps.mjs",
+    "test": "node --experimental-strip-types --test lib/activity-log.test.ts lib/app-storage.test.ts lib/danger-flag.test.ts lib/dm-translate.test.ts lib/feed-punch.test.ts lib/follow-people.test.ts lib/invite-gate.test.ts lib/link-end.test.ts lib/media-clean.test.ts lib/mentions.test.ts lib/net-measure.test.ts lib/peer-guard.test.ts lib/pqc-id.test.ts lib/public-media.test.ts lib/relay-access.test.ts lib/relay-join.test.ts lib/relay-share.test.ts lib/room-media.test.ts lib/room-seal.test.ts lib/safe-link.test.ts lib/station-post.test.ts lib/studio-stream.test.ts lib/visible-play.test.ts",
     "test:translation": "node --experimental-strip-types --test lib/live-translation/audio.test.ts",
     "licenses": "node scripts/license-audit.mjs"
   },

@@ -330,6 +330,7 @@ async function updateStatus() {
 async function installUpdate(init?: RequestInit) {
   const body = await readJson(init);
   const action = body.action === "restart" ? "restart" : "download";
+  const tag = typeof body.tag === "string" ? body.tag : "";
   const host = bridge();
   if (surface === "windows") {
     const platform = host && typeof host.platform === "function" ? host.platform() : "";
@@ -355,7 +356,6 @@ async function installUpdate(init?: RequestInit) {
     }
     return json({ error: "This install cannot apply updates itself." }, 400);
   }
-  const tag = typeof body.tag === "string" ? body.tag : "";
   const version = tag.replace(/^v/, "");
   const file = /^v\d+\.\d+\.\d+$/.test(tag) ? releaseAsset(platform, version) : "";
   const url = file ? `${UPDATE_REPO}/releases/download/${tag}/${file}` : "";

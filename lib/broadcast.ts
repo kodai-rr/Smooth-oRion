@@ -80,7 +80,7 @@ export const BROADCASTS: Broadcast[] = [
 export const LIVE_STATIONS = BROADCASTS.filter((item) => item.kind === "tv" || item.kind === "radio");
 
 export function stationById(id: string) {
-  return LIVE_STATIONS.find((item) => item.id === id) ?? null;
+  return BROADCASTS.find((item) => item.id === id) ?? null;
 }
 
 export function isStationRef(value: string) {

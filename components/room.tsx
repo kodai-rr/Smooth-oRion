@@ -30,6 +30,9 @@ import { fingerprintOf, loadTrust, putBond, saveTrust, type Bond, type TrustBook
 import { acceptBlock, activeHolder, classifyBlock, connectedPeerHas, isKeptName, keptHandle, loadChain, relinquishLostName, setLiveNames, type NameBlock } from "@/lib/name-chain";
 import { judgePeer } from "@/lib/peer-guard";
 import { adultContent, chosenTopic, goneToken, loadBlocks, loadBoard, loadGone, loadPrivacy, markGone, mergeBoard, packBoard, quoteParts, readNsfw, rejectPublicBurst, rememberTopic, topicOf, unpackBoard, type BoardPost, type Topic } from "@/lib/global-chat";
+import { followsPerson } from "@/lib/follow-people";
+import { allowFriendInvite } from "@/lib/invite-gate";
+import { linkEndReason } from "@/lib/link-end";
 import GlobalChat, { RelayGuide } from "@/components/global-chat";
 import { VisibleVideo, useNeedWhenVisible } from "@/components/on-screen";
 import PeerDial from "@/components/peer-dial";
@@ -718,7 +721,7 @@ function RoomLive({
       if (!detail || typeof detail.resolve !== "function") return;
       const ref = detail.id ?? "";
       const station = stationById(ref);
-      const allowed = isStationRef(ref) && (Boolean(station?.stream?.startsWith("https://")) || ref.includes(":"));
+      const allowed = isStationRef(ref) && (Boolean(station?.stream?.startsWith("https://")) || station?.kind === "camera" || ref.includes(":"));
       if (!allowed) {
         detail.resolve(false);
         return;
@@ -1103,7 +1106,7 @@ function RoomLive({
         ignorePeerDrop(names.send(block));
       };
       shareChain();
-      const hello = await sealNote({ name: nameRef.current || ensureSmon(), text: "", at: Date.now(), kind: "hello", device: deviceId(), ...(publicDisplay() ? { show: publicDisplay() } : {}), ...(prefsRef.current.photo ? { photo: prefsRef.current.photo } : {}) }, channel.key);
+      const hello = await sealNote({ name: nameRef.current || ensureSmon(), text: prefsRef.current.online && loadPrivacy().presence ? "" : "quiet", at: Date.now(), kind: "hello", device: deviceId(), ...(publicDisplay() ? { show: publicDisplay() } : {}), ...(prefsRef.current.photo ? { photo: prefsRef.current.photo } : {}) }, channel.key);
       if (!cancelled) await ignorePeerDrop(chat.send(hello));
       chat.onMessage = (data, context) => {
         const key = publicKey.current?.key;
@@ -1142,7 +1145,14 @@ function RoomLive({
                 }
                 return;
               }
-              if (trustRef.current.privacy.discover === "off" || !prefsRef.current.requests || blockedFriendsRef.current.some((item) => item.name === handle) || trustRef.current.bonds.some((item) => item.state === "blocked" && item.name === handle)) return;
+              if (!allowFriendInvite({
+                strangers: loadPrivacy().strangers,
+                requests: prefsRef.current.requests,
+                discover: trustRef.current.privacy.discover,
+                isFriend: friendsRef.current.some((item) => item.name === handle || item.display === handle),
+                isFollowed: followsPerson(handle) || followsPerson(message.show || ""),
+                blocked: Boolean(blockedRef.current[context.peerId]) || blockedFriendsRef.current.some((item) => item.name === handle) || trustRef.current.bonds.some((item) => item.state === "blocked" && item.name === handle),
+              })) return;
               setIncoming({ peerId: context.peerId, from: handle, show: message.show || "", room: message.room, pass: message.pass, via: "public" });
               const mark = await fingerprintOf(message.pass.slice(2));
               const nextBook = putBond(trustRef.current, { name: handle, display: message.show || handle, room: message.room, peer: message.pass.slice(2), fingerprint: mark.fingerprint, state: "incoming", at: Date.now(), delivery: "sent", messages: true, presence: true, via: context.peerId }, `Friend request from ${message.show || handle}`);
@@ -1294,7 +1304,8 @@ function RoomLive({
             return;
           }
           setPublicReady(false);
-          setPublicFault("That relay did not connect. This room stayed open.");
+          const ended = linkEndReason({ online: navigator.onLine, mode: publicSignal, relayOpen: false });
+          setPublicFault(`${ended.happened} ${ended.recommend}`);
           noteActivity({ kind: "connection", dir: "local", text: "Relay did not connect", detail: "This room stayed open" });
         });
       }
@@ -1592,7 +1603,14 @@ function RoomLive({
               }
               return;
             }
-            if (trustRef.current.privacy.discover === "off" || !prefsRef.current.requests || blockedFriendsRef.current.some((item) => item.name === handle) || trustRef.current.bonds.some((item) => item.state === "blocked" && item.name === handle)) return;
+            if (!allowFriendInvite({
+              strangers: loadPrivacy().strangers,
+              requests: prefsRef.current.requests,
+              discover: trustRef.current.privacy.discover,
+              isFriend: friendsRef.current.some((item) => item.name === handle || item.display === handle),
+              isFollowed: followsPerson(handle) || followsPerson(message.show || ""),
+              blocked: blockedFriendsRef.current.some((item) => item.name === handle) || trustRef.current.bonds.some((item) => item.state === "blocked" && item.name === handle),
+            })) return;
             setIncoming({ peerId: context.peerId, from: handle, show: message.show || "", room: invitedRoom, pass: invitedPass, via: "room" });
             void fingerprintOf(invitedPass.slice(2)).then((mark) => {
               const nextBook = putBond(trustRef.current, { name: handle, display: message.show || handle, room: invitedRoom, peer: invitedPass.slice(2), fingerprint: mark.fingerprint, state: "incoming", at: Date.now(), delivery: "sent", messages: true, presence: true, via: context.peerId }, `Friend request from ${message.show || handle}`);
@@ -1915,7 +1933,8 @@ function RoomLive({
     const clean = text.replace(/\s+/g, " ").trim().slice(0, 500);
     if (!clean) return false;
     if (which === "private" && !privateNetRef.current) {
-      setFault("The private network is off.");
+      connectPrivate();
+      setFault("Private chats are connecting. Send again in a moment.");
       return false;
     }
     if (which === "public" && !publicOn) {
@@ -2124,7 +2143,7 @@ function RoomLive({
       if (!stopped) setLinkHealth(next);
     };
     void tick();
-    const timer = window.setInterval(() => void tick(), 1500);
+    const timer = window.setInterval(() => void tick(), document.hidden ? 6000 : 3000);
     return () => {
       stopped = true;
       window.clearInterval(timer);
@@ -3090,7 +3109,8 @@ function RoomLive({
 
   function toggleStandIn() {
     if (!standInRef.current && !modelReady) {
-      setFault("Link a model in Preferences before auto reply.");
+      setFault("Link a model in Account linking before auto reply.");
+      window.dispatchEvent(new CustomEvent("orion-open", { detail: "linking" }));
       return;
     }
     const next = !standInRef.current;
@@ -3219,7 +3239,7 @@ function RoomLive({
     if (!isStationRef(id)) return;
     if (where === "public") {
       const title = stationPostTitle(caption, id);
-      const picked = "broadcast" as const;
+      const picked = chosenTopic(topic || "broadcast") || "broadcast";
       const text = stationPostText(title, id);
       void deliver("public", text, { id: crypto.randomUUID(), name: "Discussion", text: title }, picked).then((sent) => {
         if (!sent) return;
@@ -3764,8 +3784,6 @@ function RoomLive({
       setSmon("");
     }
     setPeople([]);
-    publicLinesRef.current = [];
-    setPublicLines([]);
     setBlocked({});
     setMenu(null);
     setIncoming(null);
@@ -3991,7 +4009,7 @@ function RoomLive({
       return;
     }
     if (!friend.peer) {
-      setFault(`${friend.display || friend.name} has no key on this phone yet. A name is not enough to invite them.`);
+      setFault(`${friend.display || friend.name} has no key on this device yet. A name is not enough to invite them.`);
       return;
     }
     await ensureFriendLink(friend);
@@ -5220,8 +5238,9 @@ function RoomLive({
             <button className="chat-search-toggle" type="button" title="Search" aria-label="Search" aria-pressed={searchOpen} onClick={() => setSearchOpen((open) => !open)}>
               <Search size={20} strokeWidth={1.75} />
             </button>
-            <button type="button" title="Friends" aria-label="Friends" aria-pressed={network} data-active={network} onClick={() => setNetwork((open) => !open)}>
+            <button type="button" title="Friends" aria-label={trustBook.bonds.some((bond) => bond.state === "incoming") ? "Friends, incoming request" : "Friends"} aria-pressed={network} data-active={network} onClick={() => setNetwork((open) => !open)}>
               <Users size={20} strokeWidth={1.75} />
+              {trustBook.bonds.some((bond) => bond.state === "incoming") ? <i className="chat-request-dot" /> : null}
             </button>
             <button type="button" title="New group chat" aria-label="New group chat" onClick={startGroup}>
               <Plus size={20} strokeWidth={1.75} />
@@ -5454,6 +5473,11 @@ function RoomLive({
           <div className="chat-idle">
             <h2>No chat open</h2>
             <p>Choose a direct message or a group. A room stays closed until you open it.</p>
+            <div className="chat-idle-actions">
+              <button type="button" onClick={() => setNetwork(true)}>Find people</button>
+              <button type="button" onClick={startGroup}>Create a group</button>
+              <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("orion-open", { detail: "global" }))}>Open Global Chat</button>
+            </div>
           </div>
         )}
         <header className="chat-head">

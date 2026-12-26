@@ -18,9 +18,10 @@ const RECOVERY_PREFIX = "orionname1.";
 const DSA_PK = ml_dsa65.lengths.publicKey;
 const DSA_SK = ml_dsa65.lengths.secretKey;
 const DSA_SIG = ml_dsa65.lengths.signature;
-const KEM_SK = ml_kem768.lengths.secretKey;
-const KEM_CT = ml_kem768.lengths.cipherText;
-const VAULT_LEN = 1 + KEM_CT + 12 + DSA_SK + 16;
+const KEM_SK = ml_kem768.lengths.secretKey ?? 2400;
+const KEM_CT = ml_kem768.lengths.cipherText ?? 1088;
+const DSA_SK_LEN = DSA_SK ?? 4032;
+const VAULT_LEN = 1 + KEM_CT + 12 + DSA_SK_LEN + 16;
 
 export type NameBlock = {
   v: 1;

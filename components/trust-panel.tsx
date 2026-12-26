@@ -188,7 +188,7 @@ export default function TrustPanel({
       ) : null}
       {confirm === "remove" && target ? (
         <div className="chat-banner" role="dialog" aria-label="Remove friend">
-          <span>Remove {target.display}? Friend access ends on this phone now. Messages stay until you delete them. A removal notice is sent when they are reachable.</span>
+          <span>Remove {target.display}? Friend access ends on this device now. Messages stay until you delete them. A removal notice is sent when they are reachable.</span>
           <button type="button" onClick={() => { onRemove(target); setConfirm(""); }}>Remove friend</button>
           <button type="button" className="quiet" onClick={() => setConfirm("")}>Cancel</button>
         </div>
