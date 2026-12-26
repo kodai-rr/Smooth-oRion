@@ -77,7 +77,7 @@ export default function ChatSettings() {
           Chat
         </h2>
       </div>
-      <p className="setup-lead">Friend chats stay on this device and have no room key to copy. Messages are sealed between the two phones. A display name replaces your username in public spaces only after it is verified.</p>
+      <p className="setup-lead">Friend chats stay on this device and have no room key to copy. Messages are sealed between the two devices. A display name replaces your username in public spaces only after it is verified. Online status here is for friends. Global Chat has its own online-status switch below.</p>
       <div className="field-block">
         <label htmlFor="display-name">Display name</label>
         <input
@@ -94,7 +94,7 @@ export default function ChatSettings() {
         </p>
         <div className="row">
           <button className="secondary" type="button" onClick={askVerify}>Save display name</button>
-          <button className="primary" type="button" onClick={confirmDisplay} disabled={!pending && !draft.trim()}>Verify display name</button>
+          <button className="primary" type="button" onClick={confirmDisplay} disabled={!pending && !draft.trim()}>Verify and use this name</button>
         </div>
         {note ? <p className="field-hint" role="status">{note}</p> : null}
       </div>

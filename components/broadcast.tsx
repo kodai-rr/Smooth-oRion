@@ -229,7 +229,7 @@ function LiveChat({
       </header>
       <div className="air-chat-log" ref={log}>
         {chat.lines.length === 0 ? (
-          <p>{chat.held ? "Verify your name in Chat before chatting." : chat.ready ? "Say something, or send a reaction." : "Connect to talk with people watching this live stream."}</p>
+          <p>{chat.held ? <>Verify your display name in <button type="button" className="air-pref-link" onClick={() => window.dispatchEvent(new CustomEvent("orion-open", { detail: "preferences" }))}>Preferences</button> before chatting.</> : chat.ready ? "Say something, or send a reaction." : "Connect to talk with people watching this live stream."}</p>
         ) : (
           chat.lines.map((line) => {
             const visual = reactionGif(line.text);
@@ -622,6 +622,12 @@ export default function Broadcast({
   }, [theatre]);
 
   useEffect(() => {
+    if (kind === "camera") {
+      setSections([]);
+      setGroups([]);
+      setCatalogNote("");
+      return;
+    }
     if (!onTogether || (kind !== "tv" && kind !== "radio")) return;
     const src = kind === "radio" ? "radio" : catalogSource;
     let cancelled = false;
@@ -734,8 +740,8 @@ export default function Broadcast({
       if (Hls.isSupported()) {
         const onPhone = shellPhone();
         const next = new Hls(onPhone
-          ? { enableWorker: false, capLevelToPlayerSize: true, maxBufferLength: 20, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3, subtitleDisplay: false, renderTextTracksNatively: false, enableWebVTT: false, enableIMSC1: false, enableCEA708Captions: false }
-          : { enableWorker: true, manifestLoadingMaxRetry: 0, levelLoadingMaxRetry: 0, subtitleDisplay: false, renderTextTracksNatively: false, enableWebVTT: false, enableIMSC1: false, enableCEA708Captions: false });
+          ? { enableWorker: false, capLevelToPlayerSize: true, maxBufferLength: 20, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3, renderTextTracksNatively: false, enableWebVTT: false, enableIMSC1: false, enableCEA708Captions: false }
+          : { enableWorker: true, manifestLoadingMaxRetry: 0, levelLoadingMaxRetry: 0, renderTextTracksNatively: false, enableWebVTT: false, enableIMSC1: false, enableCEA708Captions: false });
         next.loadSource(stream);
         next.attachMedia(node);
         next.on(Hls.Events.MANIFEST_PARSED, start);
@@ -1146,7 +1152,7 @@ export default function Broadcast({
   useEffect(() => {
     setSideWidth(readPane("smooth-orion-station-side", 240, 480, 320));
   }, []);
-  const canShare = cinematic && (feed.kind === "tv" || feed.kind === "radio");
+  const canShare = cinematic && (feed.kind === "tv" || feed.kind === "radio" || feed.kind === "camera");
   const playing = phase === "live";
   const shownCards = sections.flatMap((section) => section.channels);
   const activeSection = group ? sections.find((section) => section.name === group) ?? null : null;
@@ -1536,7 +1542,7 @@ export default function Broadcast({
               <button type="button" className="ghost" data-active={catalogSource === "commons"} onClick={() => { setCatalogSource("commons"); setLane("all"); setGroup(""); setOffset(0); }}>Commons</button>
             </>
           ) : null}
-          <label className="air-filter">
+          {kind === "camera" ? null : <label className="air-filter">
             {catalogSource === "archive" || catalogSource === "commons" ? "Category" : "Country"}
             <select
               aria-label={catalogSource === "archive" || catalogSource === "commons" ? "Filter by category" : "Filter by country"}
@@ -1548,7 +1554,7 @@ export default function Broadcast({
                 <option key={name} value={name}>{name}</option>
               ))}
             </select>
-          </label>
+          </label>}
           {group || query.trim() ? (
             <button type="button" className="ghost" onClick={() => { setGroup(""); setQuery(""); setOffset(0); }}>Clear</button>
           ) : null}

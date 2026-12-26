@@ -183,11 +183,14 @@ function webmClean(bytes: Uint8Array) {
   return parts.length ? concat(parts) : bytes;
 }
 
-export function stripMediaMetadata(bytes: Uint8Array, mime: string) {
-  if (mime === "image/jpeg") return jpegClean(bytes);
-  if (mime === "image/png") return pngClean(bytes);
-  if (mime === "image/gif") return gifClean(bytes);
-  if (mime === "video/mp4") return mp4Clean(bytes);
-  if (mime === "video/webm") return webmClean(bytes);
-  return bytes;
+export function stripMediaMetadata(bytes: Uint8Array, mime: string): Uint8Array<ArrayBuffer> {
+  const cleaned = mime === "image/jpeg" ? jpegClean(bytes)
+    : mime === "image/png" ? pngClean(bytes)
+    : mime === "image/gif" ? gifClean(bytes)
+    : mime === "video/mp4" ? mp4Clean(bytes)
+    : mime === "video/webm" ? webmClean(bytes)
+    : bytes;
+  const copy = new Uint8Array(cleaned.byteLength);
+  copy.set(cleaned);
+  return copy;
 }

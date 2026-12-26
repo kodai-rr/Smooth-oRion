@@ -1,39 +1,38 @@
-import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const root = process.cwd();
 const restricted = /^(AGPL|GPL|LGPL|SSPL|BUSL|CC-BY-NC|EUPL)/i;
 
-const tree = JSON.parse(execFileSync("npm", ["ls", "--omit=dev", "--all", "--json"], { encoding: "utf8", maxBuffer: 20_000_000 }));
-const names = new Set();
-(function walk(node) {
-  if (!node?.dependencies) return;
-  for (const [name, child] of Object.entries(node.dependencies)) {
-    names.add(name);
-    walk(child);
-  }
-})(tree);
+function packageName(lockPath) {
+  const parts = lockPath.split("node_modules/").filter(Boolean);
+  return parts[parts.length - 1] || "";
+}
+
+function licenseOf(fallback) {
+  return typeof fallback === "string" ? fallback : "";
+}
+
+const lock = JSON.parse(readFileSync(path.join(root, "package-lock.json"), "utf8"));
+const chosen = new Map();
+for (const [lockPath, meta] of Object.entries(lock.packages || {})) {
+  if (!lockPath.startsWith("node_modules/") || meta.dev) continue;
+  const name = packageName(lockPath);
+  if (!name) continue;
+  const topLevel = lockPath === `node_modules/${name}`;
+  if (!chosen.has(name) || topLevel) chosen.set(name, { name, meta, topLevel });
+}
 
 const rows = [];
-const absent = [];
-for (const name of [...names].sort()) {
-  let pkg;
-  try {
-    pkg = JSON.parse(readFileSync(path.join(root, "node_modules", name, "package.json"), "utf8"));
-  } catch {
-    absent.push(name);
-    continue;
-  }
-  const license = typeof pkg.license === "string" ? pkg.license : pkg.license?.type || (Array.isArray(pkg.licenses) ? pkg.licenses.map((item) => item.type || item).join(" OR ") : "");
-  const repository = typeof pkg.repository === "string" ? pkg.repository : pkg.repository?.url || "";
-  const author = typeof pkg.author === "string" ? pkg.author : pkg.author?.name || "";
+for (const name of [...chosen.keys()].sort()) {
+  const { meta } = chosen.get(name);
+  const license = licenseOf(meta.license);
   rows.push({
     name,
-    version: pkg.version || "",
+    version: meta.version || "",
     license,
-    repository: repository.replace(/^git\+/, "").replace(/\.git$/, ""),
-    author,
+    repository: "",
+    author: "",
     missing: !license,
   });
 }
@@ -52,13 +51,13 @@ const lines = [
   "",
   "Smooth Orion is licensed under the Apache License, Version 2.0. That licence applies to Smooth Orion's own code. It does not apply to the components below, and it does not apply to AI model weights.",
   "",
-  "The inventory is generated from the production npm tree. A scanner result is not an approval. Unknown and restricted licences are listed for the project owner to review.",
+  "The inventory is generated from the production npm lockfile, so the same notices are produced on every machine. A scanner result is not an approval. Unknown and restricted licences are listed for the project owner to review.",
   "",
   "## npm packages",
   "",
-  "| Package | Version | Licence | Copyright | Source |",
-  "| --- | --- | --- | --- | --- |",
-  ...rows.map((row) => `| ${row.name} | ${row.version} | ${row.license || "UNKNOWN"} | ${row.author || ""} | ${row.repository} |`),
+  "| Package | Version | Licence |",
+  "| --- | --- | --- |",
+  ...rows.map((row) => `| ${row.name} | ${row.version} | ${row.license || "UNKNOWN"} |`),
   "",
   "## Android libraries",
   "",
@@ -100,12 +99,9 @@ if (flagged.length) {
   lines.push("## Restricted licences requiring review", "", ...flagged.map((row) => `- ${row.name}@${row.version}: ${row.license}. Review status: ${(review[row.name] && review[row.name].status) || "not recorded"}.`), "");
 }
 
-if (absent.length) {
-  lines.push("## Optional packages not installed on this machine", "", "These names appeared in the production tree but had no installed package.json here, so no licence was read.", "", ...absent.map((name) => `- ${name}`), "");
-}
 const unseen = [...unknown, ...flagged].filter((row) => !review[row.name]);
 lines.push("## Review file", "", "Packages with an unknown or restricted licence must be named in `license-review.json`. An entry records that a person looked at it. It is not an approval unless its status is `approved`.", "");
 writeFileSync(path.join(root, "THIRD_PARTY_NOTICES.md"), lines.join("\n"));
-writeFileSync(path.join(root, "public", "oss-inventory.json"), JSON.stringify({ generatedFrom: "npm ls --omit=dev", packages: rows, flagged, unknown, absent }, null, 2));
-console.log(JSON.stringify({ packages: rows.length, unknown: unknown.map((row) => row.name), flagged: flagged.map((row) => `${row.name} ${row.license}`), absent: absent.length, unseen: unseen.map((row) => row.name) }, null, 2));
+writeFileSync(path.join(root, "public", "oss-inventory.json"), JSON.stringify({ generatedFrom: "package-lock.json --omit=dev", packages: rows, flagged, unknown }, null, 2));
+console.log(JSON.stringify({ packages: rows.length, unknown: unknown.map((row) => row.name), flagged: flagged.map((row) => `${row.name} ${row.license}`), unseen: unseen.map((row) => row.name) }, null, 2));
 if (unseen.length) process.exit(1);

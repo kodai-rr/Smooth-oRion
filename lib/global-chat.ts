@@ -43,10 +43,10 @@ export type GlobalPrivacy = {
 };
 
 export const DEFAULT_PRIVACY: GlobalPrivacy = {
-  presence: false,
+  presence: true,
   strangers: "none",
-  requests: false,
-  discover: false,
+  requests: true,
+  discover: true,
   filter: true,
 };
 
@@ -364,10 +364,10 @@ export function loadPrivacy(): GlobalPrivacy {
   const parsed = read<Partial<GlobalPrivacy>>(PRIVACY, {});
   const strangers = parsed.strangers;
   return {
-    presence: parsed.presence === true,
-    strangers: strangers === "everyone" || strangers === "followed" || strangers === "none" || strangers === "friends" ? strangers : "friends",
-    requests: parsed.requests === true,
-    discover: parsed.discover === true,
+    presence: parsed.presence !== false,
+    strangers: strangers === "everyone" || strangers === "followed" || strangers === "none" || strangers === "friends" ? strangers : "none",
+    requests: parsed.requests !== false,
+    discover: parsed.discover !== false,
     filter: parsed.filter !== false,
   };
 }
@@ -450,7 +450,7 @@ export function addDiscussion(input: { id?: string; topic: Topic; title: string;
   const nsfw = input.nsfw === true || adultContent(`${title} ${input.body}`);
   const author = authorOf(input.author);
   const italic = input.italic === true;
-  const font = input.font === "serif" || input.font === "mono" ? input.font : "sans";
+  const font: Discussion["font"] = input.font === "serif" || input.font === "mono" ? input.font : "sans";
   const found = input.id ? current.find((item) => item.id === input.id) : current.find((item) => item.title === title);
   if (found) {
     const incoming = chosenTopic(input.topic);
@@ -461,11 +461,11 @@ export function addDiscussion(input: { id?: string; topic: Topic; title: string;
     const nextItalic = input.italic === undefined ? found.italic : input.italic === true;
     const nextFont = input.font === "serif" || input.font === "mono" || input.font === "sans" ? input.font : found.font;
     if (topic === found.topic && marked === found.nsfw && found.title === title && found.body === body && nextAuthor === found.author && nextItalic === found.italic && nextFont === found.font) return current;
-    const next = current.map((item) => item.id === found.id ? { ...item, topic, nsfw: marked, title, body, author: nextAuthor, italic: nextItalic, font: nextFont } : item);
+    const next: Discussion[] = current.map((item) => item.id === found.id ? { ...item, topic, nsfw: marked, title, body, author: nextAuthor, italic: nextItalic, font: nextFont } : item);
     write(DISCUSS, next);
     return next;
   }
-  const next = [{ id: input.id || crypto.randomUUID(), topic: topicOf(input.topic), title, body: input.body.slice(0, 500), at: input.at || Date.now(), pinned: false, nsfw, author, italic, font }, ...current].slice(0, 80);
+  const next: Discussion[] = [{ id: input.id || crypto.randomUUID(), topic: topicOf(input.topic), title, body: input.body.slice(0, 500), at: input.at || Date.now(), pinned: false, nsfw, author, italic, font }, ...current].slice(0, 80);
   write(DISCUSS, next);
   return next;
 }

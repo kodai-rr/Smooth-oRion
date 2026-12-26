@@ -110,6 +110,10 @@ export function present(data: SessionData, origin: string): PublicSession {
     stats: data.stats ?? emptyStats(),
     callbackUrl: `${origin}/api/x/callback`,
     spotifyCallbackUrl: `${origin}/api/spotify/callback`,
+    grokBotConfigured: Boolean(data.grokWebhookUrl && data.grokWebhookToken),
+    mcpEnabled: Boolean(data.mcpEnabled && data.mcpToken),
+    mcpUrl: `${origin}/api/mcp`,
+    notes: data.notes ?? [],
   };
 }
 

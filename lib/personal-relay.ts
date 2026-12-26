@@ -293,7 +293,7 @@ function attachSocket(socket: net.Socket) {
         "HTTP/1.1 101 Switching Protocols\r\n" +
           "Upgrade: websocket\r\n" +
           "Connection: Upgrade\r\n" +
-          `Sec-WebSocket-Accept: ${acceptKey(key)}\r\n\r\n`,
+          `Sec-WebSocket-Accept: ${acceptKey(key || "")}\r\n\r\n`,
       );
       opened = true;
       client = {

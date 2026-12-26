@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Bell, Cpu, Flame, FlaskConical, Gamepad2, Globe, HardDrive, MessageCircle, MessageSquare, Plus, Radio, Rocket, Settings, Shield, Trash2, Users, Zap, type LucideIcon } from "lucide-react";
+import { Activity, Bell, Cpu, Flame, FlaskConical, Gamepad2, Globe, HardDrive, MessageCircle, MessageSquare, Newspaper, PenLine, Plus, Radio, Rocket, Settings, Shield, Trash2, Users, Zap, type LucideIcon } from "lucide-react";
+import type { Headline } from "@/lib/news";
+import type { WatchedStation } from "@/lib/watched";
 import { binOverLimit, clearTempAndCache, formatStore, measureAppStorage, STORAGE_EVENT, type StorageSlice } from "@/lib/app-storage";
 import { loadFriends, loadGroups, loadPortraits, readChat, type KeptFriend, type KeptGroup } from "@/lib/chat-keep";
 import { smonHandle } from "@/lib/smon";
@@ -11,8 +13,10 @@ import { TOPIC_LABEL, loadDiscussions, loadFollowed, loadGone, loadHidden, loadP
 import { loadFollowedPeople } from "@/lib/follow-people";
 import { measureLiveNetwork, probeNat, type LiveRoom, type QualityRank } from "@/lib/net-measure";
 import OrionMark from "./orion-mark";
+import GrokSend from "./grok-send";
 
-type View = "dashboard" | "room" | "global" | "stations" | "eye" | "account" | "linking" | "preferences" | "updates";
+type View = "dashboard" | "desk" | "room" | "global" | "stations" | "eye" | "account" | "linking" | "preferences" | "updates";
+type RecentTrack = { title: string; artists: string; art?: string; url: string; playedAt: string };
 
 type Release = { tag: string; name: string; notes: string; url: string; publishedAt?: string };
 
@@ -71,15 +75,31 @@ function PeerChart({ samples }: { samples: PeerSample[] }) {
 
 export default function Dashboard({
   name,
+  named,
   network,
   updateInfo,
+  watched,
+  recentTracks,
+  nowPlaying,
+  modelReady,
+  xConnected,
+  grokReady,
+  onWatch,
   onOpen,
   onFriend,
   onDash,
 }: {
   name: string;
+  named: boolean;
   network: { on: boolean; peers: number; since: number | null; privateNet: boolean; people: { id: string; name: string }[] };
   updateInfo: { current: string; updateAvailable: boolean; error?: string; latest: Release | null; releases?: Release[] } | null;
+  watched: WatchedStation[];
+  recentTracks: RecentTrack[];
+  nowPlaying: string;
+  modelReady: boolean;
+  xConnected: boolean;
+  grokReady: boolean;
+  onWatch: (id: string) => void;
   onOpen: (view: View) => void;
   onFriend: (room: string) => void;
   onDash: (action: "dm" | "group" | "open-group" | "discussion" | "connect", id?: string) => void;
@@ -103,6 +123,7 @@ export default function Dashboard({
   const [quality, setQuality] = useState("Measuring…");
   const [qualityTone, setQualityTone] = useState<QualityRank>("measuring");
   const [nat, setNat] = useState("Measuring…");
+  const [headlines, setHeadlines] = useState<Headline[]>([]);
 
   useEffect(() => {
     let gone = false;
@@ -154,7 +175,7 @@ export default function Dashboard({
       }
     };
     void tick();
-    const timer = window.setInterval(() => void tick(), 2000);
+    const timer = window.setInterval(() => void tick(), 5000);
     return () => {
       gone = true;
       window.clearInterval(timer);
@@ -253,7 +274,27 @@ export default function Dashboard({
     return rows.sort((a, b) => b.at - a.at).slice(0, 5);
   }, [friends, groups, portraits, previews]);
 
+  useEffect(() => {
+    let gone = false;
+    void fetch("/api/news", { cache: "no-store" }).then(async (response) => {
+      const body = response.ok ? await response.json().catch(() => null) as { headlines?: Headline[] } | null : null;
+      if (!gone) setHeadlines(Array.isArray(body?.headlines) ? body.headlines.slice(0, 6) : []);
+    }).catch(() => {
+      if (!gone) setHeadlines([]);
+    });
+    return () => {
+      gone = true;
+    };
+  }, []);
+
   const highlights = talks.slice(0, 4);
+  const setup = [
+    { id: "name", done: named, label: "Claim a permanent name", view: "account" as const },
+    { id: "global", done: network.on, label: "Connect Global Chat", action: "connect" as const },
+    { id: "studio", done: modelReady, label: "Link a model for Studio", view: "linking" as const },
+    { id: "x", done: xConnected, label: "Connect X to publish", view: "linking" as const },
+  ];
+  const setupLeft = setup.filter((item) => !item.done);
   const latestSample = samples.length ? samples[samples.length - 1] : undefined;
   const directCount = friends.length;
   const groupCount = groups.length;
@@ -270,12 +311,32 @@ export default function Dashboard({
             <p>{connected ? "Connected on this device." : "Not connected from this device."} Figures here are local, not the whole network.</p>
             <div className="ops-actions">
               <button type="button" className="ops-primary" onClick={() => onDash("dm")}><MessageCircle size={16} /> Start a New Chat</button>
+              <button type="button" onClick={() => onOpen("desk")}><PenLine size={16} /> Open Studio</button>
               <button type="button" onClick={() => onOpen("global")}><Globe size={16} /> Explore Global Chat</button>
               <button type="button" onClick={() => onOpen("stations")}><Radio size={16} /> Open Live Streams</button>
             </div>
           </div>
           <OrionMark className="ops-logo" />
         </article>
+
+        {setupLeft.length ? (
+          <article className="ops-card ops-setup">
+            <header>
+              <h2>Finish setting up this studio</h2>
+              <span>{setup.length - setupLeft.length} of {setup.length} done</span>
+            </header>
+            <ol>
+              {setup.map((item) => (
+                <li key={item.id} data-done={item.done ? "yes" : "no"}>
+                  <span>{item.label}</span>
+                  {item.done ? <em>Done</em> : (
+                    <button type="button" onClick={() => { if ("action" in item && item.action) onDash(item.action); else if ("view" in item) onOpen(item.view); }}>Open</button>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </article>
+        ) : null}
 
         <div className="ops-stats">
           <article>
@@ -331,7 +392,12 @@ export default function Dashboard({
                   </li>
                 ))}
               </ul>
-            ) : <p className="ops-note">No saved conversations on this device.</p>}
+            ) : (
+              <div className="ops-empty">
+                <p className="ops-note">No saved conversations on this device.</p>
+                <button type="button" onClick={() => onDash("dm")}>Start a chat</button>
+              </div>
+            )}
           </article>
           <article className="ops-card">
             <header>
@@ -356,9 +422,75 @@ export default function Dashboard({
                   );
                 })}
               </ul>
-            ) : <p className="ops-note">No discussions stored on this device. This is not the whole network.</p>}
+            ) : (
+              <div className="ops-empty">
+                <p className="ops-note">No discussions stored on this device. This is not the whole network.</p>
+                <button type="button" onClick={() => onOpen("global")}>Open Global Chat</button>
+              </div>
+            )}
           </article>
         </div>
+
+        <div className="ops-split">
+          <article className="ops-card">
+            <header>
+              <h2><Radio size={16} /> Continue watching</h2>
+              <button type="button" onClick={() => onOpen("stations")}>Browse</button>
+            </header>
+            {watched.length ? (
+              <ul>
+                {watched.map((item) => (
+                  <li key={item.id}>
+                    <button type="button" onClick={() => onWatch(item.id)}>
+                      <span className="ops-row-copy">
+                        <strong>{item.title}</strong>
+                        <em>{item.group || item.kind || "Live stream"}</em>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="ops-note">Play a stream and it will show up here.</p>}
+          </article>
+          <article className="ops-card">
+            <header>
+              <h2><Newspaper size={16} /> World headlines</h2>
+            </header>
+            {headlines.length ? (
+              <ul>
+                {headlines.map((item) => (
+                  <li key={item.id}>
+                    <a className="ops-headline" href={item.url} target="_blank" rel="noreferrer">
+                      <span className="ops-row-copy">
+                        <strong>{item.title}</strong>
+                        <em>{item.source}</em>
+                      </span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="ops-note">Headlines appear here when the news feed can be reached.</p>}
+          </article>
+        </div>
+
+        {nowPlaying || recentTracks.length ? (
+          <article className="ops-card">
+            <header>
+              <h2>Listening</h2>
+              <button type="button" onClick={() => onOpen("linking")}>Spotify</button>
+            </header>
+            {nowPlaying ? <p>{nowPlaying}</p> : null}
+            {recentTracks.length ? (
+              <ul className="ops-tracks">
+                {recentTracks.slice(0, 5).map((item) => (
+                  <li key={`${item.url}-${item.playedAt}`}>
+                    <a href={item.url} target="_blank" rel="noreferrer">{item.title} · {item.artists}</a>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </article>
+        ) : null}
 
         <article className="ops-card ops-log">
           <header>
@@ -419,7 +551,9 @@ export default function Dashboard({
           <div className="ops-quick">
             <button type="button" onClick={() => onDash("dm")}><MessageCircle size={18} /> New direct message</button>
             <button type="button" onClick={() => onDash("group")}><Users size={18} /> Create group</button>
-            <button type="button" onClick={() => onOpen("stations")}><Plus size={18} /> New live stream</button>
+            <button type="button" onClick={() => onOpen("stations")}><Plus size={18} /> Browse live streams</button>
+            <button type="button" onClick={() => onOpen("desk")}><PenLine size={18} /> Write in Studio</button>
+            <GrokSend ready={grokReady} kind="summary" title="Dashboard" text={`Smooth Orion dashboard for ${name}. Model ${modelReady ? "ready" : "not linked"}. X ${xConnected ? "connected" : "not connected"}.`} onNeedLink={() => onOpen("linking")} />
             <button type="button" onClick={() => onOpen("preferences")}><Settings size={18} /> App settings</button>
           </div>
         </article>
@@ -442,7 +576,7 @@ export default function Dashboard({
           <header><h2><Activity size={16} /> Recent activity</h2></header>
           {log.length ? (
             <ul className="ops-activity">
-              {log.slice().reverse().slice(0, 6).map((item) => (
+              {log.slice().reverse().filter((item) => !item.text.startsWith("Clicked ")).slice(0, 6).map((item) => (
                 <li key={item.id}><span>{item.text}</span><time>{stamp(item.at)}</time></li>
               ))}
             </ul>
@@ -458,9 +592,9 @@ export default function Dashboard({
           <header><h2><Rocket size={16} /> Updates and announcements</h2></header>
           {updateInfo?.latest ? (
             <p><strong>{updateInfo.latest.name || updateInfo.latest.tag}</strong> {updateInfo.updateAvailable ? "is available." : "is the current release."}</p>
-          ) : <p className="ops-note">{updateInfo?.error || "No release metadata yet."}</p>}
+          ) : <p className="ops-note">{updateInfo?.error || (updateInfo ? `This device is on ${updateInfo.current}.` : "Checking this release.")}</p>}
           {updateInfo?.latest?.notes ? <p className="ops-note">{updateInfo.latest.notes.slice(0, 280)}</p> : null}
-          <button type="button" onClick={() => onOpen("updates")}>Open updates</button>
+          <button type="button" onClick={() => onOpen("updates")}>Open About</button>
         </article>
       </aside>
       {clearAsk ? (

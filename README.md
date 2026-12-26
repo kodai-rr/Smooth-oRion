@@ -4,22 +4,23 @@ Smooth Orion 3.0 is a studio you run on your own computer. The packaged release 
 
 ## What is in 3.0
 
-- **Dashboard.** Local peers, saved chats, followed topics, updates, recent conversations, and highlights from Global Chat. Network quality is ranked from the peer link this device can measure. The activity log records what this device can see, hides secret fields, autosaves when the window closes, and can be downloaded.
+- **Dashboard.** A setup checklist, local peers, saved chats, followed topics, recent streams, world headlines, updates, recent conversations, and highlights from Global Chat. Network quality is ranked from the peer link this device can measure. The activity log records what this device can see, hides secret fields, autosaves when the window closes, and can be downloaded.
+- **Studio.** Ask the linked model, draft a post, and publish to X when that account is connected.
 - **Inbox.** Direct messages and groups saved on this device. Messages are sealed between peers. A chat can translate incoming text. A dropped peer is named with the reason, and that notice can be closed.
 - **Global Chat.** A public room with topics, discussions, Following, Trending, Saved, and My Activity. You can follow a person without sending a friend request. Messages there can be copied by anyone in the room. If a public peer is dropped, the notice gives the reason and stays until you close it.
 - **Live Streams.** Free public television, radio, and cameras. Live subtitles stay with the stream, including a translated line when you pick a language other than English. A stream can carry chat, and a station can be shared as a post.
 - **Sola Skimer.** The live solar system and public signals from Earth.
 - **Profile.** A permanent username tied to this device, a profile picture, and a recovery key that stays on this machine until you reveal it.
-- **Account linking.** A model key, X, and Spotify. Keys stay encrypted on this machine.
+- **Account linking.** A model key, X, Spotify, and Grok Bot. Connect X is one sign-in with PKCE. A Grok Bot webhook and an opt-in MCP bridge can be turned on here. Keys stay encrypted on this machine.
 - **Preferences.** Chat sound, receipts, online status, friend requests, a verified display name for public spaces, and the Global Chat privacy filter.
 - **Relays.** This computer can run a local relay for this machine and this network. A join key is required. You can also use a personal relay or public relays. A relay can see who is signaling. It cannot read sealed messages.
-- **Updates.** Check the desktop app for a newer Windows release.
+- **About.** Check the desktop app for a newer Windows release, and read the open source licences.
 
 Chat still works if the model, X, Spotify, captions, or the map cannot be reached.
 
 ## What 3.0 adds
 
-3.0 keeps the 2.0 studio and adds the current Dashboard log and network ranks, people you follow in Global Chat, Live Streams chat and station posts, Profile and Account linking as separate screens, Preferences, personal relays, device identity, and the disconnect notices that name why a peer left.
+3.0 keeps the 2.0 studio and adds the current Dashboard log and network ranks, people you follow in Global Chat, Live Streams chat and station posts, Profile and Account linking as separate screens, Preferences, personal relays, device identity, and the disconnect notices that name why a peer left. The Studio screen uses the linked model and X from Account linking.
 
 ## Why version 1 was taken down
 
@@ -34,10 +35,11 @@ On Mac, Linux, and Windows, start it in a terminal and open the page on this com
 ```bash
 cp .env.example .env.local
 npm install
+npm test
 npm run dev -- --hostname 127.0.0.1 --port 3001
 ```
 
-Open http://127.0.0.1:3001. Use the same host in the X developer portal. `127.0.0.1` and `localhost` are different callback addresses.
+Open http://127.0.0.1:3001. Connect X uses the publisher Client ID and a loopback callback on this host. `127.0.0.1` and `localhost` are different callback addresses. Preview and share on X work without an X API key.
 
 `.env.local` and the database in `data/` stay on this machine. They are not in this repository. `.env.example` lists the names with empty values.
 

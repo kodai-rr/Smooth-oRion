@@ -1,13 +1,12 @@
-import { createHash, randomBytes } from "crypto";
 import type { Creds } from "./session";
 import { bump } from "./stats";
 import type { SessionData, XUser } from "./types";
+import { authorizeUrl, pkcePair, SCOPES } from "./x-oauth";
 
-const AUTHORIZE = "https://x.com/i/oauth2/authorize";
+export { authorizeUrl, pkcePair, SCOPES };
+
 const TOKEN = "https://api.x.com/2/oauth2/token";
 const API = "https://api.x.com/2";
-
-export const SCOPES = "tweet.read tweet.write users.read offline.access";
 
 export class XError extends Error {
   status: number;
@@ -24,37 +23,11 @@ type TokenResponse = {
   scope?: string;
 };
 
-export function pkcePair() {
-  const verifier = randomBytes(32).toString("base64url");
-  const challenge = createHash("sha256").update(verifier).digest("base64url");
-  const state = randomBytes(16).toString("hex");
-  return { verifier, challenge, state };
-}
-
-export function authorizeUrl(clientId: string, redirectUri: string, challenge: string, state: string) {
-  const query = [
-    `response_type=code`,
-    `client_id=${encodeURIComponent(clientId)}`,
-    `redirect_uri=${encodeURIComponent(redirectUri)}`,
-    `scope=${encodeURIComponent(SCOPES)}`,
-    `state=${encodeURIComponent(state)}`,
-    `code_challenge=${encodeURIComponent(challenge)}`,
-    `code_challenge_method=S256`,
-  ].join("&");
-  return `${AUTHORIZE}?${query}`;
-}
-
-function basic(creds: Creds) {
-  if (!creds.xClientSecret) return null;
-  return `Basic ${Buffer.from(`${creds.xClientId}:${creds.xClientSecret}`).toString("base64")}`;
-}
-
 async function tokenRequest(creds: Creds, body: URLSearchParams): Promise<TokenResponse> {
   const headers: Record<string, string> = {
     "Content-Type": "application/x-www-form-urlencoded",
   };
-  const authorization = basic(creds);
-  if (authorization) headers.Authorization = authorization;
+  // Public client: PKCE proves the exchange. The desktop app never sends a client secret.
   body.set("client_id", creds.xClientId);
 
   const response = await fetch(TOKEN, { method: "POST", headers, body });

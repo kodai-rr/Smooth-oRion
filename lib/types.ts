@@ -61,6 +61,11 @@ export type SessionData = {
   };
   posts?: Posted[];
   stats?: Stats;
+  grokWebhookUrl?: string;
+  grokWebhookToken?: string;
+  mcpEnabled?: boolean;
+  mcpToken?: string;
+  notes?: { id: string; text: string; at: string }[];
 };
 
 export type PublicSession = {
@@ -86,4 +91,8 @@ export type PublicSession = {
   savedKeys: Record<string, boolean>;
   callbackUrl: string;
   spotifyCallbackUrl: string;
+  grokBotConfigured: boolean;
+  mcpEnabled: boolean;
+  mcpUrl: string;
+  notes: { id: string; text: string; at: string }[];
 };

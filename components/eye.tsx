@@ -216,6 +216,10 @@ export default function Eye({
 
   return (
     <section className="talk eye tracker-screen">
+      <header className="tracker-heading">
+        <p className="eyebrow">{scope === "ground" ? "Ground" : "System"}</p>
+        <h1>Sola Skimer</h1>
+      </header>
       <div className={`eye-stage tracker${panels ? "" : " bare"}`}>
         {scope === "system" ? (
           world === "Sun" ? (
@@ -474,7 +478,8 @@ export default function Eye({
                       </li>
                     ))}
                   </ul>
-                  <Broadcast />
+                  <button type="button" className="tracker-go" onClick={() => window.dispatchEvent(new CustomEvent("orion-open", { detail: "stations" }))}>Open Live Streams</button>
+                  <Broadcast kinds={["tv", "radio", "camera"]} />
                 </>
               )
             ) : null}
