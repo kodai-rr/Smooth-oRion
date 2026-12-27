@@ -34,6 +34,16 @@ function studioPage(raw) {
   return url.pathname === "/kodai-rr/Smooth-oRion" || url.pathname.startsWith("/kodai-rr/Smooth-oRion/");
 }
 
+function externalWebLink(raw) {
+  try {
+    const url = new URL(raw);
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) return "";
+    return url.href;
+  } catch {
+    return "";
+  }
+}
+
 function reserved(address) {
   if (address.includes(":")) {
     const lower = address.toLowerCase();
@@ -51,4 +61,4 @@ function reserved(address) {
   return a === 198 && (b === 18 || b === 19);
 }
 
-module.exports = { ALLOWED_POST, officialRelease, studioPage, reserved };
+module.exports = { ALLOWED_POST, officialRelease, studioPage, externalWebLink, reserved };
