@@ -12,7 +12,8 @@ export type ActivityKind =
   | "click"
   | "input"
   | "setting"
-  | "download";
+  | "download"
+  | "network";
 
 export type ActivityEntry = {
   id: string;
@@ -21,6 +22,14 @@ export type ActivityEntry = {
   dir: ActivityDir;
   text: string;
   detail: string;
+  host?: string;
+  ip?: string;
+  method?: string;
+  route?: string;
+  status?: number;
+  ms?: number;
+  category?: string;
+  summary?: string;
 };
 
 export const ACTIVITY_EVENT = "orion-activity-log";
@@ -41,6 +50,7 @@ const KINDS = new Set<ActivityKind>([
   "input",
   "setting",
   "download",
+  "network",
 ]);
 
 let session: ActivityEntry[] = [];
@@ -72,7 +82,22 @@ function readSaved(): ActivityEntry[] {
       if (typeof row.id !== "string" || typeof row.at !== "number" || typeof row.text !== "string") return [];
       if (!isKind(row.kind)) return [];
       if (row.dir !== "in" && row.dir !== "out" && row.dir !== "local") return [];
-      return [{ id: row.id, at: row.at, kind: row.kind, dir: row.dir, text: clean(row.text, 180), detail: clean(typeof row.detail === "string" ? row.detail : "", 180) }];
+      return [{
+        id: row.id,
+        at: row.at,
+        kind: row.kind,
+        dir: row.dir,
+        text: clean(row.text, 180),
+        detail: clean(typeof row.detail === "string" ? row.detail : "", 240),
+        host: typeof row.host === "string" ? clean(row.host, 120) : undefined,
+        ip: typeof row.ip === "string" ? clean(row.ip, 64) : undefined,
+        method: typeof row.method === "string" ? clean(row.method, 12) : undefined,
+        route: typeof row.route === "string" ? clean(row.route, 180) : undefined,
+        status: typeof row.status === "number" ? row.status : undefined,
+        ms: typeof row.ms === "number" ? row.ms : undefined,
+        category: typeof row.category === "string" ? clean(row.category, 24) : undefined,
+        summary: typeof row.summary === "string" ? clean(row.summary, 240) : undefined,
+      }];
     }).slice(-LIMIT);
   } catch {
     return [];
@@ -151,12 +176,12 @@ export function loadSavedActivityLog() {
   return readSaved();
 }
 
-export function noteActivity(input: { kind: ActivityKind; dir: ActivityDir; text: string; detail?: string }) {
+export function noteActivity(input: { kind: ActivityKind; dir: ActivityDir; text: string; detail?: string; host?: string; ip?: string; method?: string; route?: string; status?: number; ms?: number; category?: string; summary?: string }) {
   if (typeof window === "undefined") return loadActivityLog();
   ensureLoaded();
   const text = clean(input.text, 180);
   if (!text) return session.slice();
-  const detail = clean(input.detail || "", 180);
+  const detail = clean(input.detail || "", 240);
   const last = session.at(-1);
   if (last && last.kind === input.kind && last.dir === input.dir && last.text === text && last.detail === detail && Date.now() - last.at < 1500) {
     return session.slice();
@@ -168,6 +193,14 @@ export function noteActivity(input: { kind: ActivityKind; dir: ActivityDir; text
     dir: input.dir,
     text,
     detail,
+    host: input.host ? clean(input.host, 120) : undefined,
+    ip: input.ip ? clean(input.ip, 64) : undefined,
+    method: input.method ? clean(input.method, 12) : undefined,
+    route: input.route ? clean(input.route, 180) : undefined,
+    status: input.status,
+    ms: input.ms,
+    category: input.category ? clean(input.category, 24) : undefined,
+    summary: input.summary ? clean(input.summary, 240) : undefined,
   };
   session = [...session, next].slice(-LIMIT);
   emit();
@@ -190,6 +223,39 @@ export function activityLogDownload() {
     saved: readSaved(),
     session: session.slice(),
   };
+}
+
+export function activityLogCsv() {
+  ensureLoaded();
+  const header = ["time", "direction", "kind", "text", "host", "ip", "method", "route", "status", "ms", "summary"];
+  const rows = session.map((item) => [
+    new Date(item.at).toISOString(),
+    item.dir,
+    item.kind,
+    item.text,
+    item.host || "",
+    item.ip || "",
+    item.method || "",
+    item.route || "",
+    item.status == null ? "" : String(item.status),
+    item.ms == null ? "" : String(item.ms),
+    item.summary || item.detail,
+  ].map((value) => /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value).join(","));
+  return [header.join(","), ...rows].join("\n");
+}
+
+export function downloadActivityCsv() {
+  if (typeof document === "undefined") return false;
+  const blob = new Blob([activityLogCsv()], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `smooth-orion-activity-log-${new Date().toISOString().replace(/[:.]/g, "-")}.csv`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  return true;
 }
 
 export function downloadActivityLog() {
@@ -227,6 +293,92 @@ export function bindActivityAutosave() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") save();
   });
+}
+
+let networked = false;
+const seenTraces = new Set<string>();
+
+function placeOf(value: string) {
+  try {
+    const url = new URL(value, window.location.origin);
+    const route = `${url.pathname}${url.search}`.replace(/([?&](?:access_token|refresh_token|client_secret|code|token|key|password|secret)=)[^&]*/gi, "$1[redacted]");
+    return { host: url.hostname, route: route.slice(0, 180) };
+  } catch {
+    return { host: "", route: "" };
+  }
+}
+
+export function bindNetworkCapture() {
+  if (typeof window === "undefined" || networked || typeof window.fetch !== "function") return;
+  networked = true;
+  const original = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const started = Date.now();
+    const href = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method || (typeof input === "object" && "method" in input ? input.method : "GET") || "GET").toUpperCase();
+    const place = placeOf(href);
+    if (place.route.startsWith("/api/net-log") || place.route.startsWith("/api/session") || place.route.startsWith("/_next/")) return original(input, init);
+    try {
+      const response = await original(input, init);
+      noteActivity({
+        kind: "network",
+        dir: "out",
+        text: `${method} ${place.host || "this app"}${place.route}`,
+        detail: `${response.status} · ${Date.now() - started} ms`,
+        host: place.host,
+        method,
+        route: place.route,
+        status: response.status,
+        ms: Date.now() - started,
+        category: "http",
+        summary: `${method} ${place.route} returned ${response.status}`,
+      });
+      return response;
+    } catch (error) {
+      noteActivity({
+        kind: "network",
+        dir: "out",
+        text: `${method} ${place.host || "this app"}${place.route}`,
+        detail: "Request failed",
+        host: place.host,
+        method,
+        route: place.route,
+        status: 0,
+        ms: Date.now() - started,
+        category: "http",
+        summary: error instanceof Error ? error.message : "Request failed",
+      });
+      throw error;
+    }
+  };
+}
+
+export async function pullServerTraces() {
+  if (typeof window === "undefined") return;
+  try {
+    const response = await fetch("/api/net-log", { cache: "no-store" });
+    const body = response.ok ? await response.json().catch(() => null) as { traces?: { id: string; at: number; method: string; host: string; ip: string; route: string; status: number; ms: number; summary: string; category: string }[] } | null : null;
+    for (const trace of body?.traces || []) {
+      if (!trace?.id || seenTraces.has(trace.id)) continue;
+      seenTraces.add(trace.id);
+      noteActivity({
+        kind: "network",
+        dir: "out",
+        text: `${trace.method} ${trace.host}${trace.route}`,
+        detail: `${trace.ip || "IP unresolved"} · ${trace.status} · ${trace.ms} ms`,
+        host: trace.host,
+        ip: trace.ip,
+        method: trace.method,
+        route: trace.route,
+        status: trace.status,
+        ms: trace.ms,
+        category: trace.category || "http",
+        summary: trace.summary,
+      });
+    }
+  } catch {
+    // The dashboard keeps the local log when the server trace list is unavailable.
+  }
 }
 
 export function bindActivityCapture() {
@@ -308,5 +460,7 @@ export function resetActivityLogForTests() {
   loaded = false;
   bound = false;
   captured = false;
+  networked = false;
+  seenTraces.clear();
   typed.clear();
 }

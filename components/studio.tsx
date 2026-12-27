@@ -19,7 +19,7 @@ import { shellPlatform } from "@/lib/shell-host";
 import { smonHandle } from "@/lib/smon";
 import { dragPane, keepPane, readPane } from "@/lib/pane-resize";
 import { noteDashEvent, recordPeers } from "@/lib/dash-live";
-import { bindActivityAutosave, bindActivityCapture, noteActivity } from "@/lib/activity-log";
+import { bindActivityAutosave, bindActivityCapture, bindNetworkCapture, noteActivity } from "@/lib/activity-log";
 import { guessMainLang, loadMainLang, saveMainLang } from "@/lib/app-lang";
 import { DM_COUNT_EVENT, POST_COUNT_EVENT, postCounts } from "@/lib/post-counts";
 import { TRANSLATE_LANGS } from "@/lib/live-translation/languages";
@@ -205,6 +205,8 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [grokToken, setGrokToken] = useState("");
   const [grokNote, setGrokNote] = useState("");
   const [mcpToken, setMcpToken] = useState("");
+  const [linkBusy, setLinkBusy] = useState<"" | "x" | "spotify" | "grok" | "model">("");
+  const [modelNote, setModelNote] = useState("");
   const [model, setModel] = useState("grok-4.7");
   const [showSecret, setShowSecret] = useState(false);
   const [showKey, setShowKey] = useState(false);
@@ -279,6 +281,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   useEffect(() => {
     bindActivityAutosave();
     bindActivityCapture();
+    bindNetworkCapture();
     noteActivity({ kind: "session", dir: "local", text: "App opened", detail: "This device started Smooth Orion" });
   }, []);
 
@@ -525,9 +528,21 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   }
 
   async function connectSpotify() {
+    setNotice(null);
+    setLinkBusy("spotify");
+    if (!status?.spotifyConfigured && (!spotifyId.trim() || !spotifySecret.trim())) {
+      setShowSpotifyCreds(true);
+      setNotice({ tone: "bad", text: "Add the Spotify Client ID and secret in this card, then link again." });
+      window.setTimeout(() => document.getElementById("spotify-id")?.focus(), 0);
+      setLinkBusy("");
+      return;
+    }
     if (providerKey || clientId || clientSecret || spotifyId || spotifySecret || (model && model !== status?.model) || (status && provider !== status.provider)) {
       const saved = await saveSettings();
-      if (!saved) return;
+      if (!saved) {
+        setLinkBusy("");
+        return;
+      }
     }
     window.location.href = "/api/spotify/connect";
   }
@@ -564,9 +579,21 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   }
 
   async function connectX() {
+    setNotice(null);
+    setLinkBusy("x");
+    if (!status?.xConfigured && !clientId.trim()) {
+      setShowXCreds(true);
+      setNotice({ tone: "bad", text: "Add the X Client ID in this card, save it, then connect." });
+      window.setTimeout(() => document.getElementById("client")?.focus(), 0);
+      setLinkBusy("");
+      return;
+    }
     if (providerKey || clientId || clientSecret || spotifyId || spotifySecret || (model && model !== status?.model) || (status && provider !== status.provider)) {
       const saved = await saveSettings();
-      if (!saved) return;
+      if (!saved) {
+        setLinkBusy("");
+        return;
+      }
     }
     window.location.href = "/api/x/connect";
   }
@@ -581,6 +608,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
 
   async function grokAction(action: "save" | "clear" | "test" | "mcp-on" | "mcp-off") {
     setGrokNote("");
+    setLinkBusy("grok");
     const response = await fetch("/api/grok-bot", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -589,7 +617,8 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     const payload = await response.json().catch(() => null) as (Status & { mcpToken?: string; error?: string; ok?: boolean }) | null;
     if (!response.ok) {
       setGrokNote(payload?.error || "That Grok Bot request failed.");
-      return;
+      setLinkBusy("");
+      return false;
     }
     if (payload && "xConfigured" in payload) setStatus(payload);
     if (action === "save") {
@@ -607,6 +636,19 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     } else if (action === "clear") {
       setGrokNote("Grok Bot webhook removed.");
     }
+    setLinkBusy("");
+    return true;
+  }
+
+  function testModel() {
+    if (status?.llm) {
+      setModelNote(`${status.modelLabel || "The model"} is linked on this device.`);
+      setNotice({ tone: "good", text: `${status.modelLabel || "The model"} is linked on this device.` });
+      return;
+    }
+    setModelNote("Paste a model key and save it. The key stays encrypted on this device.");
+    setNotice({ tone: "bad", text: "Paste a model key and save it. The key stays encrypted on this device." });
+    document.getElementById("provider-key")?.focus();
   }
 
   function pushLog(text: string, tone: "info" | "good" | "bad" = "info") {
@@ -1625,12 +1667,16 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                   {saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} strokeWidth={1.75} />}
                   {saving ? "Saving" : "Save"}
                 </button>
+                <button className="secondary" type="button" onClick={testModel}>
+                  Test model
+                </button>
                 {status?.savedKeys?.[provider] ? (
                   <button className="texty" type="button" onClick={() => clearKey("provider")}>
                     Remove saved key
                   </button>
                 ) : null}
               </div>
+              {modelNote ? <p className="field-hint" role="status">{modelNote}</p> : null}
             </form>
 
             <div className="card setup-card" id="x-setup">
@@ -1698,9 +1744,9 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                   <Check size={16} strokeWidth={1.75} />
                   Save Client ID
                 </button>
-                <button className="primary" type="button" onClick={() => void connectX()} disabled={!status?.xConfigured && !clientId}>
-                  <Link2 size={16} strokeWidth={1.75} />
-                  Connect X
+                <button className="primary" type="button" onClick={() => void connectX()} disabled={linkBusy === "x"}>
+                  {linkBusy === "x" ? <LoaderCircle size={16} className="spin" /> : <Link2 size={16} strokeWidth={1.75} />}
+                  {linkBusy === "x" ? "Connecting" : "Connect X"}
                 </button>
               </div>
               {status?.xSource === "saved" ? (
@@ -1744,8 +1790,24 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 />
               </div>
               <div className="row setup-actions">
-                <button className="secondary" type="button" onClick={() => void grokAction("save")}>Save Grok Bot</button>
-                <button className="primary" type="button" onClick={() => void grokAction("test")} disabled={!status?.grokBotConfigured}>Test connection</button>
+                <button className="secondary" type="button" onClick={() => void grokAction("save")} disabled={linkBusy === "grok"}>
+                  {linkBusy === "grok" ? "Saving" : "Save Grok Bot"}
+                </button>
+                <button className="primary" type="button" onClick={() => {
+                  setNotice(null);
+                  if (!status?.grokBotConfigured && (!grokUrl.trim() || !grokToken.trim())) {
+                    setGrokNote("Paste the webhook URL and bearer token, then test the connection.");
+                    document.getElementById("grok-url")?.focus();
+                    return;
+                  }
+                  if (!status?.grokBotConfigured) {
+                    void grokAction("save").then((saved) => { if (saved) void grokAction("test"); });
+                    return;
+                  }
+                  void grokAction("test");
+                }} disabled={linkBusy === "grok"}>
+                  {linkBusy === "grok" ? "Testing" : "Test connection"}
+                </button>
               </div>
               {status?.grokBotConfigured ? (
                 <button className="texty" type="button" onClick={() => void grokAction("clear")}>Remove webhook</button>
@@ -1868,9 +1930,9 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                   <Check size={16} strokeWidth={1.75} />
                   Save Spotify app
                 </button>
-                <button className="primary" type="button" onClick={() => void connectSpotify()}>
-                  <Music2 size={16} strokeWidth={1.75} />
-                  Link Spotify
+                <button className="primary" type="button" onClick={() => void connectSpotify()} disabled={linkBusy === "spotify"}>
+                  {linkBusy === "spotify" ? <LoaderCircle size={16} className="spin" /> : <Music2 size={16} strokeWidth={1.75} />}
+                  {linkBusy === "spotify" ? "Connecting" : "Link Spotify"}
                 </button>
               </div>
               {status?.spotifySource === "saved" ? (

@@ -1,5 +1,7 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { installOutboundTrace } = await import("./lib/net-log");
+    installOutboundTrace();
     const { bootRelays } = await import("./lib/relay-access");
     const { startLocalSignal } = await import("./lib/local-signal-server");
     const { startPersonalRelay } = await import("./lib/personal-relay");

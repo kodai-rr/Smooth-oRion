@@ -3,7 +3,7 @@ import { eyePicture } from "@/lib/eye";
 import { isCatalogId, listChannels, resolveChannel, type CatalogSource } from "@/lib/iptv";
 import { completeChat } from "@/lib/llm";
 import { modelLabel, modelTier, PROVIDER_IDS, safeModel, safeProvider, type ProviderId } from "@/lib/models";
-import { headlinesFromRss } from "@/lib/news";
+import { loadHeadlines } from "@/lib/news";
 import { allowedGifUrl, GIF_BYTES } from "@/lib/reaction";
 import { skyFeed } from "@/lib/sky";
 import { bump, emptyStats } from "@/lib/stats";
@@ -237,11 +237,9 @@ async function handleApi(url: URL, init?: RequestInit) {
   }
   if (path === "/api/news") {
     try {
-      const response = await fetch("https://feeds.bbci.co.uk/news/world/rss.xml");
-      const headlines = response.ok ? headlinesFromRss(await response.text()) : [];
-      return json({ headlines });
+      return json(await loadHeadlines());
     } catch {
-      return json({ headlines: [] });
+      return json({ headlines: [], clusters: [], balance: [], sources: [] });
     }
   }
   if (path === "/api/stations") {

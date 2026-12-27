@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Bell, Cpu, Flame, FlaskConical, Gamepad2, Globe, HardDrive, MessageCircle, MessageSquare, Newspaper, PenLine, Plus, Radio, Rocket, Settings, Shield, Trash2, Users, Zap, type LucideIcon } from "lucide-react";
-import type { Headline } from "@/lib/news";
+import { Activity, Bell, Cpu, Flame, FlaskConical, Gamepad2, Globe, HardDrive, MessageCircle, MessageSquare, PenLine, Plus, Radio, Rocket, Settings, Shield, Trash2, Users, Zap, type LucideIcon } from "lucide-react";
+import type { Headline, Leaning, StoryCluster } from "@/lib/news";
+import NewsBoard from "./news-board";
 import type { WatchedStation } from "@/lib/watched";
 import { binOverLimit, clearTempAndCache, formatStore, measureAppStorage, STORAGE_EVENT, type StorageSlice } from "@/lib/app-storage";
 import { loadFriends, loadGroups, loadPortraits, readChat, type KeptFriend, type KeptGroup } from "@/lib/chat-keep";
 import { smonHandle } from "@/lib/smon";
 import { loadDashEvents, loadPeerSamples, noteDashEvent, type DashEvent, type PeerSample } from "@/lib/dash-live";
-import { ACTIVITY_EVENT, activityAutosaveOn, downloadActivityLog, loadActivityLog, setActivityAutosave, type ActivityEntry } from "@/lib/activity-log";
+import { ACTIVITY_EVENT, activityAutosaveOn, downloadActivityCsv, downloadActivityLog, loadActivityLog, pullServerTraces, setActivityAutosave, type ActivityEntry } from "@/lib/activity-log";
 import { TOPIC_LABEL, loadDiscussions, loadFollowed, loadGone, loadHidden, loadPrivacy, type Discussion, type Topic } from "@/lib/global-chat";
 import { loadFollowedPeople } from "@/lib/follow-people";
 import { measureLiveNetwork, probeNat, type LiveRoom, type QualityRank } from "@/lib/net-measure";
@@ -124,6 +125,12 @@ export default function Dashboard({
   const [qualityTone, setQualityTone] = useState<QualityRank>("measuring");
   const [nat, setNat] = useState("Measuring…");
   const [headlines, setHeadlines] = useState<Headline[]>([]);
+  const [clusters, setClusters] = useState<StoryCluster[]>([]);
+  const [balance, setBalance] = useState<{ id: Leaning; label: string; count: number; share: number }[]>([]);
+  const [logQuery, setLogQuery] = useState("");
+  const [logKind, setLogKind] = useState("all");
+  const [logStatus, setLogStatus] = useState("all");
+  const [openLog, setOpenLog] = useState("");
 
   useEffect(() => {
     let gone = false;
@@ -245,7 +252,10 @@ export default function Dashboard({
     window.addEventListener("orion-peer-samples", applySamples);
     window.addEventListener("orion-dash-events", applyEvents);
     window.addEventListener(ACTIVITY_EVENT, applyLog);
+    void pullServerTraces();
+    const timer = window.setInterval(() => void pullServerTraces(), 15000);
     return () => {
+      window.clearInterval(timer);
       window.removeEventListener("orion-peer-samples", applySamples);
       window.removeEventListener("orion-dash-events", applyEvents);
       window.removeEventListener(ACTIVITY_EVENT, applyLog);
@@ -277,10 +287,18 @@ export default function Dashboard({
   useEffect(() => {
     let gone = false;
     void fetch("/api/news", { cache: "no-store" }).then(async (response) => {
-      const body = response.ok ? await response.json().catch(() => null) as { headlines?: Headline[] } | null : null;
-      if (!gone) setHeadlines(Array.isArray(body?.headlines) ? body.headlines.slice(0, 6) : []);
+      const body = response.ok ? await response.json().catch(() => null) as { headlines?: Headline[]; clusters?: StoryCluster[]; balance?: { id: Leaning; label: string; count: number; share: number }[] } | null : null;
+      if (!gone) {
+        setHeadlines(Array.isArray(body?.headlines) ? body.headlines : []);
+        setClusters(Array.isArray(body?.clusters) ? body.clusters : []);
+        setBalance(Array.isArray(body?.balance) ? body.balance : []);
+      }
     }).catch(() => {
-      if (!gone) setHeadlines([]);
+      if (!gone) {
+        setHeadlines([]);
+        setClusters([]);
+        setBalance([]);
+      }
     });
     return () => {
       gone = true;
@@ -452,25 +470,7 @@ export default function Dashboard({
               </ul>
             ) : <p className="ops-note">Play a stream and it will show up here.</p>}
           </article>
-          <article className="ops-card">
-            <header>
-              <h2><Newspaper size={16} /> World headlines</h2>
-            </header>
-            {headlines.length ? (
-              <ul>
-                {headlines.map((item) => (
-                  <li key={item.id}>
-                    <a className="ops-headline" href={item.url} target="_blank" rel="noreferrer">
-                      <span className="ops-row-copy">
-                        <strong>{item.title}</strong>
-                        <em>{item.source}</em>
-                      </span>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            ) : <p className="ops-note">Headlines appear here when the news feed can be reached.</p>}
-          </article>
+          <NewsBoard headlines={headlines} clusters={clusters} balance={balance} />
         </div>
 
         {nowPlaying || recentTracks.length ? (
@@ -505,22 +505,61 @@ export default function Dashboard({
                 {autosave ? "Autosave on close: on" : "Autosave on close: off"}
               </button>
               <button type="button" className="ops-log-save" onClick={() => downloadActivityLog()}>
-                Download saved logs
+                Download JSON
+              </button>
+              <button type="button" className="ops-log-save" onClick={() => downloadActivityCsv()}>
+                Download CSV
               </button>
             </div>
           </header>
-          <p className="ops-note">This device records navigation, clicks, typing, settings, sends, uploads, and traffic it can actually see. Secret fields stay hidden. Byte counts appear only when a file size is known. The log autosaves when this window or app closes.</p>
+          <p className="ops-note">This device records navigation, clicks, and the network calls it can see: host, resolved IP when the server made the call, method, route, status, and duration. Tokens and secret fields stay hidden.</p>
+          <div className="ops-log-tools">
+            <input value={logQuery} placeholder="Search host, route, or text" aria-label="Search activity log" onChange={(event) => setLogQuery(event.target.value)} />
+            <select value={logKind} aria-label="Filter activity category" onChange={(event) => setLogKind(event.target.value)}>
+              <option value="all">All categories</option>
+              <option value="network">Network</option>
+              <option value="peer">Peers</option>
+              <option value="connection">Connections</option>
+              <option value="click">Clicks</option>
+              <option value="navigation">Navigation</option>
+            </select>
+            <select value={logStatus} aria-label="Filter activity status" onChange={(event) => setLogStatus(event.target.value)}>
+              <option value="all">All statuses</option>
+              <option value="ok">Success</option>
+              <option value="bad">Failed</option>
+            </select>
+          </div>
           {log.length ? (
             <ol className="ops-log-list">
-              {log.slice().reverse().map((item) => (
+              {log.slice().reverse().filter((item) => {
+                const hay = `${item.text} ${item.detail} ${item.host || ""} ${item.route || ""} ${item.ip || ""}`.toLowerCase();
+                if (logQuery.trim() && !hay.includes(logQuery.trim().toLowerCase())) return false;
+                if (logKind !== "all" && item.kind !== logKind) return false;
+                if (logStatus === "ok" && !(typeof item.status === "number" && item.status >= 200 && item.status < 400)) return false;
+                if (logStatus === "bad" && !(item.status === 0 || (typeof item.status === "number" && item.status >= 400))) return false;
+                return true;
+              }).map((item) => (
                 <li key={item.id}>
-                  <time>{stamp(item.at)}</time>
-                  <b data-dir={item.dir}>{item.dir === "in" ? "IN" : item.dir === "out" ? "OUT" : "LOCAL"}</b>
-                  <em>{item.kind}</em>
-                  <span>
-                    <strong>{item.text}</strong>
-                    {item.detail ? <small>{item.detail}</small> : null}
-                  </span>
+                  <button type="button" className="ops-log-row" aria-expanded={openLog === item.id} onClick={() => setOpenLog((value) => value === item.id ? "" : item.id)}>
+                    <time>{stamp(item.at)}</time>
+                    <b data-dir={item.dir}>{item.dir === "in" ? "IN" : item.dir === "out" ? "OUT" : "LOCAL"}</b>
+                    <em>{item.kind}</em>
+                    <span>
+                      <strong>{item.text}</strong>
+                      {item.detail ? <small>{item.detail}</small> : null}
+                    </span>
+                  </button>
+                  {openLog === item.id ? (
+                    <dl className="ops-log-detail">
+                      <div><dt>Host</dt><dd>{item.host || "—"}</dd></div>
+                      <div><dt>IP</dt><dd>{item.ip || "Not resolved in the browser"}</dd></div>
+                      <div><dt>Method</dt><dd>{item.method || "—"}</dd></div>
+                      <div><dt>Route</dt><dd>{item.route || "—"}</dd></div>
+                      <div><dt>Status</dt><dd>{item.status == null ? "—" : item.status}</dd></div>
+                      <div><dt>Duration</dt><dd>{item.ms == null ? "—" : `${item.ms} ms`}</dd></div>
+                      <div><dt>Summary</dt><dd>{item.summary || item.detail || "—"}</dd></div>
+                    </dl>
+                  ) : null}
                 </li>
               ))}
             </ol>

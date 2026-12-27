@@ -68,3 +68,28 @@ test("small observed actions stay in the log and the download includes saved row
   assert.equal(file.session.some((item) => item.kind === "click"), true);
   assert.equal(file.saved[2]?.text, "Typed in Search");
 });
+
+test("network rows keep host, status, and duration without a secret", () => {
+  store.clear();
+  resetActivityLogForTests();
+  noteActivity({
+    kind: "network",
+    dir: "out",
+    text: "GET feeds.bbci.co.uk/news/world/rss.xml",
+    detail: "200 · 84 ms",
+    host: "feeds.bbci.co.uk",
+    ip: "151.101.0.81",
+    method: "GET",
+    route: "/news/world/rss.xml",
+    status: 200,
+    ms: 84,
+    category: "http",
+    summary: "GET /news/world/rss.xml returned 200",
+  });
+  const row = loadActivityLog()[0];
+  assert.equal(row?.host, "feeds.bbci.co.uk");
+  assert.equal(row?.ip, "151.101.0.81");
+  assert.equal(row?.status, 200);
+  assert.equal(row?.ms, 84);
+  assert.equal(JSON.stringify(row).includes("Bearer"), false);
+});
