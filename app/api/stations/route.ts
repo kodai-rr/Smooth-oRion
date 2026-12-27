@@ -26,6 +26,8 @@ async function playlistOk(stream: string) {
 }
 
 export async function GET(request: Request) {
+  const { wantsLocalOnly } = await import("@/lib/airgap");
+  if (wantsLocalOnly(request)) return NextResponse.json({ error: "Local-only mode is on.", channels: [], sections: [], groups: [] }, { headers: { "Cache-Control": "no-store" } });
   const url = new URL(request.url);
   const id = (url.searchParams.get("id") || "").trim();
   if (id) {

@@ -36,9 +36,11 @@ const MODES: { id: MapMode; label: string }[] = [
 export default function Eye({
   planet = false,
   onPlanet,
+  jump,
 }: {
   planet?: boolean;
   onPlanet?: (next: boolean) => void;
+  jump?: { box: string; lat: number; lon: number; label: string } | null;
 }) {
   const [box, setBox] = useState(EYE_BOXES[0].id);
   const [picture, setPicture] = useState<EyePicture | null>(null);
@@ -78,6 +80,12 @@ export default function Eye({
   const [wait, setWait] = useState(0);
   const region = EYE_BOXES.find((item) => item.id === box) ?? EYE_BOXES[0];
   const [camera, setCamera] = useState({ lat: (region.lamin + region.lamax) / 2, lon: (region.lomin + region.lomax) / 2 });
+  useEffect(() => {
+    if (!jump) return;
+    setBox(jump.box);
+    setAim({ lat: jump.lat, lon: jump.lon, zoom: 6 });
+    setScope("ground");
+  }, [jump]);
   useEffect(() => {
     const next = EYE_BOXES.find((item) => item.id === box) ?? EYE_BOXES[0];
     setCamera({ lat: (next.lamin + next.lamax) / 2, lon: (next.lomin + next.lomax) / 2 });

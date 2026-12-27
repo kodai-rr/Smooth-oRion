@@ -15,6 +15,7 @@ import { loadFollowedPeople } from "@/lib/follow-people";
 import { measureLiveNetwork, probeNat, type LiveRoom, type QualityRank } from "@/lib/net-measure";
 import OrionMark from "./orion-mark";
 import GrokSend from "./grok-send";
+import GlassBox from "./glass-box";
 
 type View = "dashboard" | "desk" | "room" | "global" | "stations" | "eye" | "account" | "linking" | "preferences" | "updates";
 type RecentTrack = { title: string; artists: string; art?: string; url: string; playedAt: string };
@@ -47,7 +48,7 @@ const TOPIC_TONE: Record<Topic, string> = {
 
 function stamp(at: number) {
   if (!at) return "";
-  return new Date(at).toLocaleString("en-SG", { timeZone: "Asia/Singapore", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 function PeerChart({ samples }: { samples: PeerSample[] }) {
@@ -125,6 +126,7 @@ export default function Dashboard({
   const [qualityTone, setQualityTone] = useState<QualityRank>("measuring");
   const [nat, setNat] = useState("Measuring…");
   const [headlines, setHeadlines] = useState<Headline[]>([]);
+  const [newsPaused, setNewsPaused] = useState(false);
   const [clusters, setClusters] = useState<StoryCluster[]>([]);
   const [balance, setBalance] = useState<{ id: Leaning; label: string; count: number; share: number }[]>([]);
   const [logQuery, setLogQuery] = useState("");
@@ -168,6 +170,7 @@ export default function Dashboard({
     let probedAt = 0;
     const tick = async () => {
       const room = (window as Window & { __orionPeerRoom?: () => LiveRoom | null }).__orionPeerRoom?.() || null;
+      if (document.visibilityState === "hidden") return;
       const live = await measureLiveNetwork(room);
       if (gone) return;
       setQuality(live.quality);
@@ -286,8 +289,19 @@ export default function Dashboard({
 
   useEffect(() => {
     let gone = false;
+    const pullNews = () => {
+    const localOnly = window.localStorage.getItem("smooth-orion-local-only") === "on";
+    if (localOnly) {
+      setNewsPaused(true);
+      setHeadlines([]);
+      setClusters([]);
+      setBalance([]);
+      return;
+    }
+    setNewsPaused(false);
     void fetch("/api/news", { cache: "no-store" }).then(async (response) => {
-      const body = response.ok ? await response.json().catch(() => null) as { headlines?: Headline[]; clusters?: StoryCluster[]; balance?: { id: Leaning; label: string; count: number; share: number }[] } | null : null;
+      const body = response.ok ? await response.json().catch(() => null) as { headlines?: Headline[]; clusters?: StoryCluster[]; balance?: { id: Leaning; label: string; count: number; share: number }[]; paused?: boolean } | null : null;
+      if (!gone && body?.paused) setNewsPaused(true);
       if (!gone) {
         setHeadlines(Array.isArray(body?.headlines) ? body.headlines : []);
         setClusters(Array.isArray(body?.clusters) ? body.clusters : []);
@@ -300,16 +314,20 @@ export default function Dashboard({
         setBalance([]);
       }
     });
+    };
+    pullNews();
+    window.addEventListener("orion-airgap", pullNews);
     return () => {
       gone = true;
+      window.removeEventListener("orion-airgap", pullNews);
     };
   }, []);
 
   const highlights = talks.slice(0, 4);
   const setup = [
-    { id: "name", done: named, label: "Claim a permanent name", view: "account" as const },
-    { id: "global", done: network.on, label: "Connect Global Chat", action: "connect" as const },
-    { id: "studio", done: modelReady, label: "Link a model for Studio", view: "linking" as const },
+    { id: "name", done: named, label: "Choose a permanent name", view: "account" as const },
+    { id: "global", done: network.on, label: "Join Global Chat", action: "connect" as const },
+    { id: "studio", done: modelReady, label: "Add a model for Studio", view: "linking" as const },
     { id: "x", done: xConnected, label: "Connect X to publish", view: "linking" as const },
   ];
   const setupLeft = setup.filter((item) => !item.done);
@@ -322,7 +340,12 @@ export default function Dashboard({
   return (
     <section className="ops" data-drawer={drawer ? "open" : "closed"}>
       <div className="ops-main">
-        <button type="button" className="ops-drawer" onClick={() => setDrawer((open) => !open)}>{drawer ? "Close network panel" : "Network panel"}</button>
+        <div className="ops-tools">
+          <button type="button" className="ops-drawer" onClick={() => setDrawer((open) => !open)}>{drawer ? "Close network panel" : "Network panel"}</button>
+          <GlassBox />
+          <button type="button" onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))}>Search</button>
+          <button type="button" onClick={() => window.dispatchEvent(new Event("orion-open-brief"))}>Brief</button>
+        </div>
         <article className="ops-welcome">
           <div>
             <h2>Welcome back, {name}</h2>
@@ -340,7 +363,7 @@ export default function Dashboard({
         {setupLeft.length ? (
           <article className="ops-card ops-setup">
             <header>
-              <h2>Finish setting up this studio</h2>
+              <h2>Optional setup</h2>
               <span>{setup.length - setupLeft.length} of {setup.length} done</span>
             </header>
             <ol>
@@ -468,7 +491,7 @@ export default function Dashboard({
             </div>
           ) : <p className="ops-note">Play a stream and it will show up here.</p>}
         </article>
-        <NewsBoard headlines={headlines} clusters={clusters} balance={balance} />
+        <NewsBoard headlines={headlines} clusters={clusters} balance={balance} paused={newsPaused} />
 
         {nowPlaying || recentTracks.length ? (
           <article className="ops-card">

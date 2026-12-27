@@ -53,6 +53,8 @@ async function fromNominatim(query: string) {
 }
 
 export async function GET(request: Request) {
+  const { wantsLocalOnly } = await import("@/lib/airgap");
+  if (wantsLocalOnly(request)) return NextResponse.json({ places: [], paused: true });
   if (limited("place", 40, 60_000)) return NextResponse.json({ places: [] }, { status: 429 });
   const query = new URL(request.url).searchParams.get("q")?.trim().slice(0, 80) ?? "";
   if (query.length < 2) return NextResponse.json({ places: [] });

@@ -270,8 +270,8 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
         <div className="identity-who">
           <strong>{shownName}</strong>
           <em>{username ? smonHandle(username) : "Guest on this device"}</em>
-          {device ? <em>Device id {device}</em> : null}
-          <span className="identity-orb-status" data-state={state}>{status}</span>
+          {device ? <em>This device</em> : null}
+          <span className="identity-orb-status" data-state={state}>{owned ? "Permanent name on this device" : "Guest name for now"}</span>
         </div>
         <div className="identity-avatar-pick" role="group" aria-label="Avatar picker">
           <div className="row">
@@ -341,7 +341,7 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
       </div>
       <form onSubmit={(event: FormEvent) => { event.preventDefault(); if (!owned) void create(); }}>
         <h2>{owned ? "Permanent name" : "Create a permanent name"}</h2>
-        <p className="field-hint">{owned ? "This username is tied to this device id." : "Each device gets a unique username tied to its device id. Letters, numbers, underscores, dashes, or emoji. Up to 16."}</p>
+        <p className="field-hint">{owned ? "This name stays on this device. Save the recovery key if you want to bring it to another device." : "No account is required. A permanent name is optional and stays on this device. Letters, numbers, underscores, dashes, or emoji. Up to 16."}</p>
         <div className="field-block">
           <label htmlFor="permanent-name">Username</label>
           <input
@@ -363,7 +363,7 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
             }}
           />
         </div>
-        <p className="identity-status" data-state={state} role="status">{fault || status}</p>
+        <p className="identity-status" data-state={state} role="status">{fault || (state === "empty" ? "Type a name to see if it is free." : status)}</p>
         {owned && block ? (
           <div className="identity-record">
             <span>Linked to {block.prev.slice(0, 12)}</span>
@@ -406,17 +406,21 @@ export default function Identity({ onName, onSync }: { onName: (name: string) =>
           <div className="field-block">
             <label htmlFor="name-recovery">Name recovery key</label>
             <p className="field-hint">Optional. Paste a key from another device to bring that name here.</p>
-            <input
-              id="name-recovery"
-              className="field"
-              value={recoveryDraft}
-              aria-label="Name recovery key"
-              placeholder="orionname1…"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              onChange={(event) => setRecoveryDraft(event.target.value)}
-            />
+            <div className="secret-wrap">
+              <input
+                id="name-recovery"
+                className="field"
+                type={showRecovery ? "text" : "password"}
+                value={recoveryDraft}
+                aria-label="Name recovery key"
+                placeholder="Paste a recovery key"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                onChange={(event) => setRecoveryDraft(event.target.value)}
+              />
+              <button className="ghost" type="button" onClick={() => setShowRecovery((value) => !value)}>{showRecovery ? "Hide" : "Show"}</button>
+            </div>
             <button className="secondary" type="button" disabled={!recoveryDraft.trim()} onClick={restore}>Restore</button>
           </div>
         )}

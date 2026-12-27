@@ -4881,6 +4881,35 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   background: rgba(4, 12, 18, 0.94);
 }
 .policy-card { max-width: 640px; width: min(640px, 100%); }
+.ops-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ops-tools > button { min-height: 32px; padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(126, 214, 255, 0.28); background: #102838; color: #f4fbff; }
+.welcome-card { max-width: 720px; }
+.welcome-lead { margin: 8px 0 16px; color: #d5e7f2; }
+.welcome-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0 0 14px; }
+.welcome-split section { padding: 12px; border-radius: 12px; background: #071820; }
+.welcome-split h3 { margin: 0 0 8px; font-size: 0.92rem; }
+.welcome-split ul { margin: 0; }
+.palette-gate { position: fixed; inset: 0; z-index: 60; display: grid; place-items: start center; padding: 12vh 16px 16px; background: rgba(4, 12, 18, 0.72); }
+.palette-card, .brief-card { width: min(640px, 100%); padding: 14px; border: 1px solid rgba(126, 214, 255, 0.22); border-radius: 16px; background: #0c2433; color: #f4fbff; }
+.palette-card input { width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(126, 214, 255, 0.28); background: #071820; color: #f4fbff; }
+.palette-card ul, .brief-card ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; max-height: 360px; overflow: auto; }
+.palette-card button, .brief-card li { width: 100%; }
+.palette-card li button { display: grid; gap: 2px; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; color: inherit; text-align: left; }
+.palette-card li button[data-active="true"], .palette-card li button:hover { background: #123044; }
+.palette-card em, .brief-card em { color: #c5d8e4; font-style: normal; font-size: 0.78rem; }
+.brief-card header, .brief-card li, .brief-actions, .news-hero-actions { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.brief-card li { padding: 8px; border-radius: 10px; background: #071820; }
+.brief-card li button:first-child { display: grid; gap: 2px; flex: 1; border: 0; background: transparent; color: inherit; text-align: left; }
+.glass-box { position: relative; }
+.glass-pill { min-height: 32px; padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(126, 214, 255, 0.28); background: #102838; color: #f4fbff; }
+.glass-panel { position: absolute; right: 0; top: calc(100% + 8px); z-index: 40; width: min(320px, 80vw); padding: 12px; border-radius: 12px; border: 1px solid rgba(126, 214, 255, 0.22); background: #0c2433; display: grid; gap: 8px; }
+.ops-tools .glass-panel { left: 0; right: auto; }
+.glass-panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.glass-panel li { display: grid; gap: 2px; }
+.glass-panel span, .glass-panel p { color: #c5d8e4; font-size: 0.78rem; }
+.news-hero-actions { margin-top: 8px; justify-content: flex-start; }
+.news-hero-actions button { min-height: 32px; padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(126, 214, 255, 0.28); background: #102838; color: #f4fbff; }
+@media (max-width: 720px) { .welcome-split { grid-template-columns: 1fr; } }
 .policy-card ul { margin: 0 0 16px; padding-left: 18px; color: var(--muted); }
 .policy-card li { margin: 8px 0; }
 .policy-card label { display: grid; gap: 6px; margin: 0 0 16px; color: var(--text); font-size: 0.86rem; }

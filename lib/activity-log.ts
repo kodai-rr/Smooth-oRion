@@ -296,6 +296,7 @@ export function bindActivityAutosave() {
 }
 
 let networked = false;
+if (typeof window !== "undefined") bindNetworkCapture();
 const seenTraces = new Set<string>();
 
 function placeOf(value: string) {
@@ -325,9 +326,30 @@ export function bindNetworkCapture() {
     const href = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const method = (init?.method || (typeof input === "object" && "method" in input ? input.method : "GET") || "GET").toUpperCase();
     const place = placeOf(href);
-    if (place.route.startsWith("/api/net-log") || place.route.startsWith("/api/session") || isFrameworkNoise(place.route, href)) return original(input, init);
+    const localOnly = window.localStorage.getItem("smooth-orion-local-only") === "on";
+    const local = place.host === window.location.hostname || place.host === "localhost" || place.host === "127.0.0.1" || href.startsWith("/");
+    if (localOnly && !local) {
+      noteActivity({
+        kind: "network",
+        dir: "out",
+        text: `${method} ${place.host || "outside host"}${place.route}`,
+        detail: "Paused by local-only mode",
+        host: place.host,
+        method,
+        route: place.route,
+        status: 0,
+        ms: 0,
+        category: "http",
+        summary: "Local-only mode paused this outbound call",
+      });
+      throw new Error("Local-only mode is on. Outside calls are paused.");
+    }
+    const headers = new Headers(init?.headers || (typeof input === "object" && "headers" in input ? input.headers : undefined));
+    if (localOnly && local) headers.set("x-orion-local-only", "1");
+    const nextInit = localOnly && local ? { ...init, headers } : init;
+    if (place.route.startsWith("/api/net-log") || place.route.startsWith("/api/session") || isFrameworkNoise(place.route, href)) return original(input, nextInit);
     try {
-      const response = await original(input, init);
+      const response = await original(input, nextInit);
       noteActivity({
         kind: "network",
         dir: "out",

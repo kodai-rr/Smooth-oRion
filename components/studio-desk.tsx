@@ -38,6 +38,12 @@ export default function StudioDesk({
   const [busy, setBusy] = useState(false);
   const [fault, setFault] = useState("");
   const [idea, setIdea] = useState("");
+  useEffect(() => {
+    const seed = window.sessionStorage.getItem("smooth-orion-studio-idea");
+    if (!seed) return;
+    window.sessionStorage.removeItem("smooth-orion-studio-idea");
+    setIdea(seed.slice(0, 2000));
+  }, []);
   const [tone, setTone] = useState<(typeof TONES)[number]["id"]>("plain");
   const [post, setPost] = useState("");
   const [postBusy, setPostBusy] = useState(false);

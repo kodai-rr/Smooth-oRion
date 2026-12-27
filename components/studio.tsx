@@ -21,6 +21,11 @@ import { dragPane, keepPane, readPane } from "@/lib/pane-resize";
 import { noteDashEvent, recordPeers } from "@/lib/dash-live";
 import { bindActivityAutosave, bindActivityCapture, bindNetworkCapture, noteActivity } from "@/lib/activity-log";
 import { markAutoUpdateCheck, shouldSkipAutoUpdateCheck } from "@/lib/update-check";
+import CommandPalette from "./command-palette";
+import SituationBrief from "./situation-brief";
+import GlassBox from "./glass-box";
+import type { Headline } from "@/lib/news";
+import type { BriefPin } from "@/lib/mission-brief";
 
 type UpdateSnapshot = {
   current: string;
@@ -212,6 +217,10 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [updateProgress, setUpdateProgress] = useState(0);
   const [updateLogs, setUpdateLogs] = useState<{ id: number; text: string; tone: "info" | "good" | "bad"; at: number }[]>([]);
   const [eyeOpen, setEyeOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(false);
+  const [paletteHeadlines, setPaletteHeadlines] = useState<Headline[]>([]);
+  const [skyJump, setSkyJump] = useState<{ box: string; lat: number; lon: number; label: string } | null>(null);
   const [aside, setAside] = useState(false);
   const [railWidth, setRailWidth] = useState(300);
   const [postsUnread, setPostsUnread] = useState(0);
@@ -307,7 +316,34 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     bindActivityAutosave();
     bindActivityCapture();
     bindNetworkCapture();
+    const onPalette = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onPalette);
+    const onBrief = () => setBriefOpen(true);
+    window.addEventListener("orion-open-brief", onBrief);
+    const onSky = (event: Event) => {
+      const place = (event as CustomEvent<{ box: string; lat: number; lon: number; label: string }>).detail;
+      if (!place?.box) return;
+      setSkyJump(place);
+      setEyeOpen(true);
+      go("eye");
+    };
+    window.addEventListener("orion-sky-jump", onSky);
+    const localOnly = window.localStorage.getItem("smooth-orion-local-only") === "on";
+    void fetch("/api/news", { cache: "no-store", headers: localOnly ? { "x-orion-local-only": "1" } : undefined }).then(async (response) => {
+      const body = response.ok ? await response.json().catch(() => null) as { headlines?: Headline[] } | null : null;
+      if (Array.isArray(body?.headlines)) setPaletteHeadlines(body.headlines);
+    }).catch(() => undefined);
     noteActivity({ kind: "session", dir: "local", text: "App opened", detail: "This device started Smooth Orion" });
+    return () => {
+      window.removeEventListener("keydown", onPalette);
+      window.removeEventListener("orion-sky-jump", onSky);
+      window.removeEventListener("orion-open-brief", onBrief);
+    };
   }, []);
 
   useEffect(() => {
@@ -894,7 +930,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     linking: {
       kicker: "Account",
       title: "Account linking",
-      lede: "Connect the model, X, Spotify, and Grok Bot to this studio.",
+      lede: "Optional connections for writing, posting, music, and Grok Bot. The rest of the app works without them.",
     },
     preferences: {
       kicker: "Preferences",
@@ -1218,11 +1254,10 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
           </div>
           <div className="stage-actions">
             <div className="update-check" data-auto={autoOn ? "on" : "off"}>
+              <GlassBox />
+              <button className="ghost" type="button" onClick={() => setPaletteOpen(true)}>Search</button>
+              <button className="ghost" type="button" onClick={() => setBriefOpen(true)}>Brief</button>
               <span>Version <strong>{version}</strong></span>
-              <button className="ghost" type="button" aria-label="Open updates" data-fresh={fresh ? "true" : "false"} disabled={checking} onClick={() => { go("updates"); void checkForUpdates(true); }}>
-                <RefreshCw size={16} strokeWidth={1.75} className={checking ? "spin" : ""} />
-                {checkLabel}
-              </button>
             </div>
           </div>
         </header>
@@ -1448,7 +1483,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
 
         {eyeOpen ? (
           <div className="room-slot" hidden={view !== "eye"}>
-            <EyeView planet={planet} onPlanet={watchPlanet} />
+            <EyeView planet={planet} onPlanet={watchPlanet} jump={skyJump} />
           </div>
         ) : null}
 
@@ -1718,7 +1753,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                   {status?.xConnected ? "Connected" : status?.xConfigured ? "Ready to sign in" : "Share without signing in"}
                 </span>
               </div>
-              <p className="setup-lead">Connect X with one sign-in. You do not create a developer account. Preview and share work even before you connect.</p>
+              <p className="setup-lead">Connect X only if you want to publish from Studio. You can preview and share a draft without connecting.</p>
               {status?.xConnected && status.user ? (
                 <>
                   <div className="profile">
@@ -2000,26 +2035,63 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
           <span>{year ? `© ${year} Smooth Orion` : "© Smooth Orion"}</span>
         </footer>
       </main>
+      <CommandPalette
+        open={paletteOpen}
+        headlines={paletteHeadlines}
+        views={NAV.map((item) => ({ id: item.id, label: item.label }))}
+        onClose={() => setPaletteOpen(false)}
+        onOpenView={(id) => go(id as View)}
+        onBrief={() => setBriefOpen(true)}
+        onMap={(box, lat, lon, label) => {
+          setSkyJump({ box, lat, lon, label });
+          setEyeOpen(true);
+          go("eye");
+        }}
+      />
+      <SituationBrief
+        open={briefOpen}
+        grokReady={Boolean(status?.grokBotConfigured)}
+        onClose={() => setBriefOpen(false)}
+        onNeedLink={() => go("linking")}
+        onStudio={(text) => {
+          window.sessionStorage.setItem("smooth-orion-studio-idea", text);
+          setBriefOpen(false);
+          go("desk");
+        }}
+        onOpen={(pin: BriefPin) => {
+          setBriefOpen(false);
+          if (pin.kind === "sky") {
+            setEyeOpen(true);
+            go("eye");
+          } else if (pin.kind === "stream") go("stations");
+          else if (pin.href) window.open(pin.href, "_blank", "noreferrer");
+        }}
+      />
       {policy === "no" || (policy === "yes" && needLang) ? (
         <div className="policy-gate">
-          <article className="card policy-card">
-            {policy === "no" ? (
-              <>
-                <p className="eyebrow">Before you continue</p>
-                <h2>How this studio may be used</h2>
+          <article className="card policy-card welcome-card">
+            <p className="eyebrow">Welcome</p>
+            <h2>Your studio stays on this device</h2>
+            <p className="welcome-lead">Smooth Orion works immediately with no account. Chats, notes, and the activity log stay here. Signing in is not required.</p>
+            <div className="welcome-split">
+              <section>
+                <h3>Works now</h3>
                 <ul>
-                  <li>Smooth Orion is intended for good use.</li>
-                  <li>Misuse is a violation of this policy.</li>
-                  <li>You are liable for the consequences of how you use the app.</li>
-                  <li>The developers are not responsible for how the app is used, and they are not responsible in any way for misuse or what follows from it.</li>
+                  <li>Dashboard, world headlines, and live streams</li>
+                  <li>Sola Skimer sky picture</li>
+                  <li>A guest name created on this device</li>
                 </ul>
-              </>
-            ) : (
-              <>
-                <p className="eyebrow">Language</p>
-                <h2>Choose your main language</h2>
-              </>
-            )}
+              </section>
+              <section>
+                <h3>Optional later</h3>
+                <ul>
+                  <li>A permanent name on Profile</li>
+                  <li>Global Chat and private Inbox</li>
+                  <li>A model, X, or Spotify connection</li>
+                </ul>
+              </section>
+            </div>
+            <p className="field-hint">Use the app for good. You are responsible for what you send. The developers are not responsible for misuse.</p>
             <label>
               Main language
               <select aria-label="Main language" value={mainLang} onChange={(event) => setMainLang(event.target.value)}>
@@ -2039,7 +2111,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               }}
             >
               <Check size={16} strokeWidth={1.75} />
-              {policy === "no" ? "I understand and accept" : "Use this language"}
+              Enter Smooth Orion
             </button>
           </article>
         </div>

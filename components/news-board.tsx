@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 import { Newspaper } from "lucide-react";
 import { LEANINGS, type Headline, type Leaning, type StoryCluster } from "@/lib/news";
+import { placeForHeadline } from "@/lib/headline-place";
+import { pinBrief } from "@/lib/mission-brief";
 
 type Balance = { id: Leaning; label: string; count: number; share: number };
 
@@ -36,10 +38,12 @@ export default function NewsBoard({
   headlines,
   clusters,
   balance,
+  paused = false,
 }: {
   headlines: Headline[];
   clusters: StoryCluster[];
   balance: Balance[];
+  paused?: boolean;
 }) {
   const [leaning, setLeaning] = useState<Leaning | "all">("all");
   const [open, setOpen] = useState("");
@@ -111,6 +115,16 @@ export default function NewsBoard({
               <em><b data-lean={lead.leaning}>{leanLabel(lead.leaning)}</b> {lead.source}</em>
               <strong>{lead.title}</strong>
               {lead.summary ? <span>{lead.summary}</span> : null}
+              <span className="news-hero-actions">
+                <button type="button" onClick={(event) => { event.preventDefault(); pinBrief({ kind: "headline", id: lead.id, title: lead.title, detail: lead.source, href: lead.url }); event.currentTarget.textContent = "Pinned"; }}>Pin to brief</button>
+                {placeForHeadline(lead.title) ? (
+                  <button type="button" onClick={(event) => {
+                    event.preventDefault();
+                    const place = placeForHeadline(lead.title);
+                    if (place) window.dispatchEvent(new CustomEvent("orion-sky-jump", { detail: place }));
+                  }}>See live map</button>
+                ) : null}
+              </span>
             </span>
           </a>
           {rest.length ? (
@@ -129,7 +143,7 @@ export default function NewsBoard({
             </div>
           ) : null}
         </>
-      ) : <p className="ops-note">Headlines appear here when the news feeds can be reached.</p>}
+      ) : <p className="ops-note">{paused ? "Local-only mode is on. Headlines stay paused until you turn it off in Glass Box." : "Headlines appear here when the news feeds can be reached."}</p>}
     </article>
   );
 }

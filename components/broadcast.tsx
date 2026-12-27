@@ -1551,7 +1551,7 @@ export default function Broadcast({
             >
               <option value="">{catalogSource === "archive" || catalogSource === "commons" ? "All categories" : "All countries"}</option>
               {groups.map((name) => (
-                <option key={name} value={name}>{name}</option>
+                <option key={name} value={name}>{name.replace(/;/g, " · ")}</option>
               ))}
             </select>
           </label>}
