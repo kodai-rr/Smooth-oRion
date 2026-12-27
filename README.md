@@ -34,7 +34,7 @@ On Mac, Linux, and Windows, start it in a terminal and open the page on this com
 
 ```bash
 cp .env.example .env.local
-npm install
+npm ci
 npm test
 npm run dev -- --hostname 127.0.0.1 --port 3001
 ```
