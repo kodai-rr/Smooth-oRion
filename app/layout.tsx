@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Sans, Orbitron, Source_Serif_4 } from "next/font/google";
+import { IBM_Plex_Mono, IBM_Plex_Sans, Orbitron, Source_Serif_4 } from "next/font/google";
 import "./globals.css";
 
 const plex = IBM_Plex_Sans({
@@ -18,6 +18,12 @@ const brand = Orbitron({
   subsets: ["latin"],
   variable: "--font-brand",
   weight: ["700"],
+});
+
+const mono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  variable: "--font-mono",
+  weight: ["400", "500", "600"],
 });
 
 export const metadata: Metadata = {
@@ -55,7 +61,7 @@ const relayGuard = `(() => {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${plex.variable} ${serif.variable} ${brand.variable}`}>
+    <html lang="en" className={`${plex.variable} ${serif.variable} ${brand.variable} ${mono.variable}`}>
       <head>
         <script dangerouslySetInnerHTML={{ __html: relayGuard }} />
       </head>

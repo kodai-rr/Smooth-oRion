@@ -3,13 +3,17 @@ import test from "node:test";
 import {
   activityAutosaveOn,
   activityLogDownload,
+  activityMatrixOn,
+  activityStatusTone,
   isDiagnosticEntry,
   isFrameworkNoise,
+  isIntegrationEntry,
   loadActivityLog,
   noteActivity,
   resetActivityLogForTests,
   saveActivityLog,
   setActivityAutosave,
+  setActivityMatrix,
 } from "./activity-log.ts";
 
 const store = new Map<string, string>();
@@ -97,6 +101,34 @@ test("network rows keep host, status, and duration without a secret", () => {
   assert.equal(row?.status, 200);
   assert.equal(row?.ms, 84);
   assert.equal(JSON.stringify(row).includes("Bearer"), false);
+});
+
+test("matrix mode stays in local preferences and status tones stay readable", () => {
+  store.clear();
+  resetActivityLogForTests();
+  assert.equal(activityMatrixOn(), false);
+  assert.equal(setActivityMatrix(true), true);
+  assert.equal(activityMatrixOn(), true);
+  assert.equal(store.get("smooth-orion-activity-matrix"), "on");
+  assert.equal(setActivityMatrix(false), false);
+  assert.equal(activityMatrixOn(), false);
+  assert.equal(activityStatusTone(200), "ok");
+  assert.equal(activityStatusTone(304), "warn");
+  assert.equal(activityStatusTone(404), "warn");
+  assert.equal(activityStatusTone(503), "bad");
+  assert.equal(activityStatusTone(0), "bad");
+  assert.equal(isIntegrationEntry({ host: "localhost", route: "/api/grok-bot", text: "POST localhost/api/grok-bot" }), true);
+  assert.equal(isIntegrationEntry({ host: "feeds.bbci.co.uk", route: "/news/world/rss.xml", text: "GET feeds.bbci.co.uk/news/world/rss.xml" }), false);
+});
+
+test("errors stay in the activity log and clicks still do not", () => {
+  store.clear();
+  resetActivityLogForTests();
+  noteActivity({ kind: "error", dir: "local", text: "App error", detail: "Example failure", status: 0 });
+  noteActivity({ kind: "click", dir: "local", text: "Clicked About" });
+  assert.equal(loadActivityLog().length, 1);
+  assert.equal(loadActivityLog()[0]?.kind, "error");
+  assert.equal(isDiagnosticEntry({ kind: "error", text: "App error", status: 0 }), true);
 });
 
 test("framework static and RSC fetches stay out of the activity log", () => {

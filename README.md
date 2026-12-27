@@ -4,7 +4,7 @@ Smooth Orion 3.0 is a studio you run on your own computer. The packaged release 
 
 ## What is in 3.0
 
-- **Dashboard.** A setup checklist, local peers, saved chats, followed topics, recent streams, world headlines, updates, recent conversations, and highlights from Global Chat. Network quality is ranked from the peer link this device can measure. The activity log records what this device can see, hides secret fields, autosaves when the window closes, and can be downloaded.
+- **Dashboard.** A setup checklist, local peers, saved chats, followed topics, recent streams, world headlines, updates, recent conversations, and highlights from Global Chat. Network quality is ranked from the peer link this device can measure. The activity log records outbound network calls, integrations, errors, and key session or update events. It hides secret fields, skips clicks and typing, autosaves when the window closes, and can be downloaded. An optional Matrix mode keeps the same log in a terminal-style view.
 - **Studio.** Ask the linked model, draft a post, and publish to X when that account is connected.
 - **Inbox.** Direct messages and groups saved on this device. Messages are sealed between peers. A chat can translate incoming text. A dropped peer is named with the reason, and that notice can be closed.
 - **Global Chat.** A public room with topics, discussions, Following, Trending, Saved, and My Activity. You can follow a person without sending a friend request. Messages there can be copied by anyone in the room. If a public peer is dropped, the notice gives the reason and stays until you close it.
@@ -14,7 +14,7 @@ Smooth Orion 3.0 is a studio you run on your own computer. The packaged release 
 - **Account linking.** A model key, X, Spotify, and Grok Bot. Connect X is one sign-in with PKCE. A Grok Bot webhook and an opt-in MCP bridge can be turned on here. Keys stay encrypted on this machine.
 - **Preferences.** Chat sound, receipts, online status, friend requests, a verified display name for public spaces, and the Global Chat privacy filter.
 - **Relays.** This computer can run a local relay for this machine and this network. A join key is required. You can also use a personal relay or public relays. A relay can see who is signaling. It cannot read sealed messages.
-- **About.** Check the desktop app for a newer Windows release, and read the open source licences.
+- **About.** Check the desktop app for a newer Windows release, read the local-first policy, and open the Apache-2.0 licence and third-party notices.
 
 Chat still works if the model, X, Spotify, captions, or the map cannot be reached.
 

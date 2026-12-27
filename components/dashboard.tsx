@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Bell, Cpu, Flame, FlaskConical, Gamepad2, Globe, HardDrive, MessageCircle, MessageSquare, PenLine, Plus, Radio, Rocket, Settings, Shield, Trash2, Users, Zap, type LucideIcon } from "lucide-react";
 import type { Headline, Leaning, StoryCluster } from "@/lib/news";
 import NewsBoard from "./news-board";
@@ -9,7 +9,7 @@ import { binOverLimit, clearTempAndCache, formatStore, measureAppStorage, STORAG
 import { loadFriends, loadGroups, loadPortraits, readChat, type KeptFriend, type KeptGroup } from "@/lib/chat-keep";
 import { smonHandle } from "@/lib/smon";
 import { loadDashEvents, loadPeerSamples, noteDashEvent, type DashEvent, type PeerSample } from "@/lib/dash-live";
-import { ACTIVITY_EVENT, activityAutosaveOn, downloadActivityCsv, downloadActivityLog, isDiagnosticEntry, isFrameworkNoise, loadActivityLog, pullServerTraces, setActivityAutosave, type ActivityEntry } from "@/lib/activity-log";
+import { ACTIVITY_EVENT, activityAutosaveOn, activityMatrixOn, activityStatusTone, downloadActivityCsv, downloadActivityLog, isDiagnosticEntry, isFrameworkNoise, isIntegrationEntry, loadActivityLog, pullServerTraces, setActivityAutosave, setActivityMatrix, type ActivityEntry } from "@/lib/activity-log";
 import { TOPIC_LABEL, loadDiscussions, loadFollowed, loadGone, loadHidden, loadPrivacy, type Discussion, type Topic } from "@/lib/global-chat";
 import { loadFollowedPeople } from "@/lib/follow-people";
 import { measureLiveNetwork, probeNat, type LiveRoom, type QualityRank } from "@/lib/net-measure";
@@ -133,6 +133,10 @@ export default function Dashboard({
   const [logKind, setLogKind] = useState("all");
   const [logStatus, setLogStatus] = useState("all");
   const [openLog, setOpenLog] = useState("");
+  const [matrix, setMatrix] = useState(false);
+  const [freshIds, setFreshIds] = useState<string[]>([]);
+  const knownLogIds = useRef<Set<string>>(new Set());
+  const logReady = useRef(false);
 
   useEffect(() => {
     let gone = false;
@@ -246,8 +250,14 @@ export default function Dashboard({
     const applySamples = () => setSamples(loadPeerSamples());
     const applyEvents = () => setEvents(loadDashEvents());
     const applyLog = () => {
-      setLog(loadActivityLog());
+      const next = loadActivityLog();
+      if (!logReady.current) {
+        knownLogIds.current = new Set(next.map((item) => item.id));
+        logReady.current = true;
+      }
+      setLog(next);
       setAutosave(activityAutosaveOn());
+      setMatrix(activityMatrixOn());
     };
     applySamples();
     applyEvents();
@@ -264,6 +274,21 @@ export default function Dashboard({
       window.removeEventListener(ACTIVITY_EVENT, applyLog);
     };
   }, []);
+
+  useEffect(() => {
+    const ids = log.map((item) => item.id);
+    if (!logReady.current) {
+      knownLogIds.current = new Set(ids);
+      logReady.current = true;
+      return;
+    }
+    const fresh = ids.filter((id) => !knownLogIds.current.has(id));
+    knownLogIds.current = new Set(ids);
+    if (!fresh.length) return;
+    setFreshIds(fresh);
+    const timer = window.setTimeout(() => setFreshIds([]), 720);
+    return () => window.clearTimeout(timer);
+  }, [log]);
 
   const conversations = useMemo(() => {
     const rows = [
@@ -512,7 +537,7 @@ export default function Dashboard({
           </article>
         ) : null}
 
-        <article className="ops-card ops-log">
+        <article className="ops-card ops-log" data-matrix={matrix ? "on" : "off"}>
           <header>
             <h2><Activity size={16} /> Activity log</h2>
             <div className="ops-log-actions">
@@ -523,6 +548,14 @@ export default function Dashboard({
                 onClick={() => setAutosave(setActivityAutosave(!autosave))}
               >
                 {autosave ? "Autosave on close: on" : "Autosave on close: off"}
+              </button>
+              <button
+                type="button"
+                className="ops-log-save"
+                aria-pressed={matrix}
+                onClick={() => setMatrix(setActivityMatrix(!matrix))}
+              >
+                {matrix ? "Matrix mode: on" : "Matrix mode: off"}
               </button>
               <button type="button" className="ops-log-save" onClick={() => downloadActivityLog()}>
                 Download JSON
@@ -538,6 +571,8 @@ export default function Dashboard({
             <select value={logKind} aria-label="Filter activity category" onChange={(event) => setLogKind(event.target.value)}>
               <option value="all">All categories</option>
               <option value="network">Network</option>
+              <option value="integration">Integrations</option>
+              <option value="error">Errors</option>
               <option value="session">Session</option>
               <option value="update">Updates</option>
               <option value="connection">Connections</option>
@@ -556,16 +591,19 @@ export default function Dashboard({
                 if (isFrameworkNoise(item.route || "", `${item.text} ${item.detail}`)) return false;
                 const hay = `${item.text} ${item.detail} ${item.host || ""} ${item.route || ""} ${item.ip || ""}`.toLowerCase();
                 if (logQuery.trim() && !hay.includes(logQuery.trim().toLowerCase())) return false;
-                if (logKind !== "all" && item.kind !== logKind) return false;
+                if (logKind === "integration" && !isIntegrationEntry(item)) return false;
+                if (logKind === "error" && item.kind !== "error" && item.status !== 0 && !(typeof item.status === "number" && item.status >= 400)) return false;
+                if (logKind !== "all" && logKind !== "integration" && logKind !== "error" && item.kind !== logKind) return false;
                 if (logStatus === "ok" && !(typeof item.status === "number" && item.status >= 200 && item.status < 400)) return false;
                 if (logStatus === "bad" && !(item.status === 0 || (typeof item.status === "number" && item.status >= 400))) return false;
                 return true;
               }).map((item) => (
-                <li key={item.id}>
+                <li key={item.id} data-fresh={freshIds.includes(item.id) ? "1" : "0"} data-tone={activityStatusTone(item.status)}>
                   <button type="button" className="ops-log-row" aria-expanded={openLog === item.id} onClick={() => setOpenLog((value) => value === item.id ? "" : item.id)}>
                     <time>{stamp(item.at)}</time>
                     <b data-dir={item.dir}>{item.dir === "in" ? "IN" : item.dir === "out" ? "OUT" : "LOCAL"}</b>
                     <em>{item.kind}</em>
+                    <i className="ops-log-status" data-tone={activityStatusTone(item.status)}>{item.status == null ? "—" : item.status}</i>
                     <span>
                       <strong>{item.text}</strong>
                       {item.detail ? <small>{item.detail}</small> : null}

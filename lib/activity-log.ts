@@ -13,7 +13,8 @@ export type ActivityKind =
   | "input"
   | "setting"
   | "download"
-  | "network";
+  | "network"
+  | "error";
 
 export type ActivityEntry = {
   id: string;
@@ -35,6 +36,7 @@ export type ActivityEntry = {
 export const ACTIVITY_EVENT = "orion-activity-log";
 export const ACTIVITY_LOG_KEY = "smooth-orion-activity-log";
 export const ACTIVITY_AUTOSAVE_KEY = "smooth-orion-activity-autosave";
+export const ACTIVITY_MATRIX_KEY = "smooth-orion-activity-matrix";
 
 const LIMIT = 2000;
 const KINDS = new Set<ActivityKind>([
@@ -51,13 +53,15 @@ const KINDS = new Set<ActivityKind>([
   "setting",
   "download",
   "network",
+  "error",
 ]);
 
 let session: ActivityEntry[] = [];
 let loaded = false;
 let bound = false;
+let errorsBound = false;
 
-const DIAGNOSTIC_KINDS = new Set<ActivityKind>(["network", "session", "update", "connection", "peer"]);
+const DIAGNOSTIC_KINDS = new Set<ActivityKind>(["network", "session", "update", "connection", "peer", "error"]);
 
 export function isDiagnosticEntry(item: Pick<ActivityEntry, "kind" | "text" | "status">) {
   if (item.kind === "click" || item.kind === "input" || item.kind === "setting" || item.kind === "navigation") return false;
@@ -136,6 +140,30 @@ export function setActivityAutosave(on: boolean) {
   window.localStorage.setItem(ACTIVITY_AUTOSAVE_KEY, on ? "on" : "off");
   emit();
   return on;
+}
+
+export function activityMatrixOn() {
+  if (!canStore()) return false;
+  return window.localStorage.getItem(ACTIVITY_MATRIX_KEY) === "on";
+}
+
+export function setActivityMatrix(on: boolean) {
+  if (!canStore()) return on;
+  window.localStorage.setItem(ACTIVITY_MATRIX_KEY, on ? "on" : "off");
+  emit();
+  return on;
+}
+
+export function activityStatusTone(status?: number) {
+  if (status == null) return "none";
+  if (status >= 200 && status < 300) return "ok";
+  if (status >= 300 && status < 500) return "warn";
+  return "bad";
+}
+
+export function isIntegrationEntry(item: Pick<ActivityEntry, "host" | "route" | "text" | "category">) {
+  const hay = `${item.host || ""} ${item.route || ""} ${item.text} ${item.category || ""}`.toLowerCase();
+  return /grok-bot|\/api\/grok|\/api\/x\/|\/api\/spotify|\/api\/mcp|webhook|spotify|api\.x\.com|twitter/.test(hay);
 }
 
 export function loadActivityLog() {
@@ -267,6 +295,42 @@ export function bindActivityAutosave() {
   });
 }
 
+function skipNoisyError(text: string) {
+  return text.includes("failed to parse JSON") || text.includes("relay failure") || text.includes("WebSocket") || text.includes("peer disconnected") || text.includes("data channel stopped draining");
+}
+
+export function bindErrorCapture() {
+  if (typeof window === "undefined" || errorsBound) return;
+  errorsBound = true;
+  window.addEventListener("error", (event) => {
+    const text = `${event.message || ""} ${event.error instanceof Error ? event.error.message : ""}`.trim();
+    if (!text || skipNoisyError(text)) return;
+    noteActivity({
+      kind: "error",
+      dir: "local",
+      text: "App error",
+      detail: text,
+      status: 0,
+      category: "error",
+      summary: text,
+    });
+  });
+  window.addEventListener("unhandledrejection", (event) => {
+    const reason = event.reason;
+    const text = reason instanceof Error ? reason.message : String(reason || "");
+    if (!text || skipNoisyError(text)) return;
+    noteActivity({
+      kind: "error",
+      dir: "local",
+      text: "Unhandled error",
+      detail: text,
+      status: 0,
+      category: "error",
+      summary: text,
+    });
+  });
+}
+
 let networked = false;
 if (typeof window !== "undefined") bindNetworkCapture();
 const seenTraces = new Set<string>();
@@ -388,6 +452,7 @@ export function resetActivityLogForTests() {
   session = [];
   loaded = false;
   bound = false;
+  errorsBound = false;
   networked = false;
   seenTraces.clear();
 }

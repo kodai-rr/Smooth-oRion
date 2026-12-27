@@ -9,6 +9,8 @@ import Room from "./room";
 import EyeView from "./eye";
 import Broadcast from "./broadcast";
 import OssLicences from "./oss-licences";
+import AboutPolicy from "./about-policy";
+import Fold from "./fold";
 import { stationById } from "@/lib/broadcast";
 import { TOPIC_LABEL, TOPICS, type Topic } from "@/lib/global-chat";
 import { loadFriends, loadPortraits, loadPrefs, type KeptFriend } from "@/lib/chat-keep";
@@ -19,7 +21,7 @@ import { shellPlatform } from "@/lib/shell-host";
 import { smonHandle } from "@/lib/smon";
 import { dragPane, keepPane, readPane } from "@/lib/pane-resize";
 import { noteDashEvent, recordPeers } from "@/lib/dash-live";
-import { bindActivityAutosave, bindNetworkCapture, noteActivity } from "@/lib/activity-log";
+import { bindActivityAutosave, bindErrorCapture, bindNetworkCapture, noteActivity } from "@/lib/activity-log";
 import { markAutoUpdateCheck, shouldSkipAutoUpdateCheck } from "@/lib/update-check";
 import CommandPalette from "./command-palette";
 import SituationBrief from "./situation-brief";
@@ -205,6 +207,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [playToken, setPlayToken] = useState(0);
   const [livePlay, setLivePlay] = useState<{ stream: string; title: string; kind: "tv" | "radio"; group: string } | null>(null);
   const [policy, setPolicy] = useState<"unknown" | "yes" | "no">("unknown");
+  const [aboutTab, setAboutTab] = useState<"overview" | "policy" | "licences">("overview");
   const [mainLang, setMainLang] = useState("en");
   const [needLang, setNeedLang] = useState(false);
   const [smon, setSmon] = useState("");
@@ -315,6 +318,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     applyAppearance(readAppearance());
     bindActivityAutosave();
     bindNetworkCapture();
+    bindErrorCapture();
     const onPalette = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -939,7 +943,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     updates: {
       kicker: "Settings",
       title: "About",
-      lede: "Version, releases, and licences.",
+      lede: "Version, releases, policy, and licences.",
     },
   };
   const heading = titles[view];
@@ -1487,6 +1491,47 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
 
         {view === "updates" ? (
           <section className="update-screen" aria-label="About">
+            <div className="about-tabs" role="tablist" aria-label="About sections">
+              {([
+                ["overview", "Overview"],
+                ["policy", "Policy"],
+                ["licences", "Licences"],
+              ] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  id={`about-tab-${id}`}
+                  aria-selected={aboutTab === id}
+                  aria-controls={`about-panel-${id}`}
+                  tabIndex={aboutTab === id ? 0 : -1}
+                  onClick={() => setAboutTab(id)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+                    event.preventDefault();
+                    const order = ["overview", "policy", "licences"] as const;
+                    const index = order.indexOf(aboutTab);
+                    const next = event.key === "ArrowRight" ? order[(index + 1) % order.length] : order[(index + order.length - 1) % order.length];
+                    setAboutTab(next);
+                    window.setTimeout(() => document.getElementById(`about-tab-${next}`)?.focus(), 0);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {aboutTab === "policy" ? (
+              <div id="about-panel-policy" role="tabpanel" aria-labelledby="about-tab-policy">
+                <AboutPolicy />
+              </div>
+            ) : null}
+            {aboutTab === "licences" ? (
+              <div id="about-panel-licences" role="tabpanel" aria-labelledby="about-tab-licences">
+                <OssLicences />
+              </div>
+            ) : null}
+            {aboutTab === "overview" ? (
+            <div id="about-panel-overview" role="tabpanel" aria-labelledby="about-tab-overview">
             <article className="card update-status" data-phase={installPhase}>
               <h2>
                 <RefreshCw size={22} strokeWidth={1.75} className={checking || installPhase === "installing" ? "spin" : ""} />
@@ -1507,10 +1552,9 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               {(androidInstall || windowsInstall) && (callOn || liveStation) && (installPhase === "ready" || (androidInstall && installPhase === "confirm")) ? <p className="update-now" data-tone="bad">A call or a live stream is open. {androidInstall ? "Installing" : "Restarting"} will disconnect it.</p> : null}
               {updateLogs.length ? <p className="update-now" data-tone={updateLogs[updateLogs.length - 1].tone}>{updateLogs[updateLogs.length - 1].text}</p> : null}
               {(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes ? (
-                <details className="release-notes">
-                  <summary>Release notes</summary>
+                <Fold title="Release notes" summary="What changed in the latest published release.">
                   <p>{(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes}</p>
-                </details>
+                </Fold>
               ) : null}
               <div className="row">
                 <button className="secondary" type="button" aria-label="Check now" data-fresh={fresh ? "true" : "false"} disabled={checking || applying} onClick={() => void checkForUpdates(true)}>
@@ -1549,23 +1593,15 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             {(updateInfo?.releases || []).length ? (
               <article className="card">
                 <h2>Releases</h2>
-                <ul className="release-list">
+                <div className="fold-stack">
                   {(updateInfo?.releases || []).map((item) => (
-                    <li key={item.tag}>
-                      <strong>{item.name || item.tag}</strong>
-                      <span>{item.tag}{releaseWhen(item.publishedAt) ? ` · ${releaseWhen(item.publishedAt)}` : ""}</span>
-                      {item.notes ? (
-                        <details className="release-notes">
-                          <summary>Release notes</summary>
-                          <p>{item.notes}</p>
-                        </details>
-                      ) : null}
-                    </li>
+                    <Fold key={item.tag} title={item.name || item.tag} summary={`${item.tag}${releaseWhen(item.publishedAt) ? ` · ${releaseWhen(item.publishedAt)}` : ""}`}>
+                      {item.notes ? <p>{item.notes}</p> : <p>No notes were published for this release.</p>}
+                    </Fold>
                   ))}
-                </ul>
+                </div>
               </article>
             ) : null}
-            <OssLicences />
             <article className="card">
               <h2>Log</h2>
               <ol className="update-log" ref={updateLogRef}>
@@ -1578,6 +1614,8 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 )) : <li data-tone="info">No update activity yet.</li>}
               </ol>
             </article>
+            </div>
+            ) : null}
           </section>
         ) : null}
 
