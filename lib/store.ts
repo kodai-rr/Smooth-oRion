@@ -24,6 +24,9 @@ const SECRET_NAMES = [
   "x.refreshToken",
   "spotify.accessToken",
   "spotify.refreshToken",
+  "googleOauth.verifier",
+  "googleOauth.nonce",
+  "google.accessToken",
   "providerKeys",
   "grokWebhookToken",
   "mcpToken",
@@ -136,6 +139,15 @@ function detach(data: SessionData) {
     keep("spotify.refreshToken", payload.spotify.refreshToken);
     payload.spotify = { ...payload.spotify, accessToken: "", refreshToken: undefined };
   }
+  if (payload.googleOauth) {
+    keep("googleOauth.verifier", payload.googleOauth.verifier);
+    keep("googleOauth.nonce", payload.googleOauth.nonce);
+    payload.googleOauth = { state: payload.googleOauth.state, verifier: "", nonce: "" };
+  }
+  if (payload.google) {
+    keep("google.accessToken", payload.google.accessToken);
+    payload.google = { ...payload.google, accessToken: undefined };
+  }
 
   const encoded = JSON.stringify(payload);
   for (const value of secrets.values()) {
@@ -181,6 +193,19 @@ function attach(payload: SessionData, secrets: Map<string, string>): SessionData
       ...data.spotify,
       accessToken: take("spotify.accessToken") || "",
       refreshToken: take("spotify.refreshToken"),
+    };
+  }
+  if (data.googleOauth) {
+    data.googleOauth = {
+      ...data.googleOauth,
+      verifier: take("googleOauth.verifier") || "",
+      nonce: take("googleOauth.nonce") || "",
+    };
+  }
+  if (data.google) {
+    data.google = {
+      ...data.google,
+      accessToken: take("google.accessToken"),
     };
   }
   return data;

@@ -228,11 +228,22 @@ function present() {
     spotifySource: session.spotifyClientId?.trim() ? "saved" : null,
     spotifyConnected: Boolean(session.spotify?.accessToken && session.spotify.user),
     spotifyUser: session.spotify?.user ?? null,
+    googleConnected: Boolean(session.google?.sub && session.google.email),
+    googleUser: session.google
+      ? {
+          sub: session.google.sub,
+          email: session.google.email,
+          name: session.google.name,
+          picture: session.google.picture,
+          linkedAt: session.google.linkedAt,
+        }
+      : null,
     user: session.x?.user ?? null,
     posts: session.posts ?? [],
     stats: session.stats ?? emptyStats(),
     callbackUrl: `${location.origin}/api/x/callback`,
     spotifyCallbackUrl: `${location.origin}/api/spotify/callback`,
+    googleCallbackUrl: `${location.origin}/api/google/callback`,
     grokBotConfigured: Boolean(session.grokWebhookUrl && session.grokWebhookToken),
     mcpEnabled: Boolean(session.mcpEnabled && session.mcpToken),
     mcpUrl: `${location.origin}/api/mcp`,
@@ -324,6 +335,7 @@ async function onVault(msg: VaultMsg) {
     const body = JSON.parse(msg.body || "{}") as Record<string, unknown>;
     if (body.logout === "x") delete session.x;
     else if (body.logout === "spotify") delete session.spotify;
+    else if (body.logout === "google") delete session.google;
     else applySettings(body);
     await saveSession();
     return JSON.stringify(present());

@@ -83,6 +83,7 @@ import {
   Gamepad2,
   MessageCircle,
   MessageSquare,
+  Mail,
   Music2,
   Orbit,
   Radio,
@@ -140,6 +141,8 @@ type Status = {
   spotifySource: "saved" | "environment" | null;
   spotifyConnected: boolean;
   spotifyUser: { id: string; name: string; image?: string } | null;
+  googleConnected: boolean;
+  googleUser: { sub: string; email: string; name: string; picture?: string; linkedAt: string } | null;
   user: XUser | null;
   posts: Post[];
   stats: Stats;
@@ -153,6 +156,7 @@ type Status = {
   savedKeys: Record<string, boolean>;
   callbackUrl: string;
   spotifyCallbackUrl: string;
+  googleCallbackUrl: string;
   grokBotConfigured?: boolean;
   mcpEnabled?: boolean;
   mcpUrl?: string;
@@ -180,6 +184,10 @@ const ERRORS: Record<string, string> = {
   spotify_denied: "Spotify authorization was cancelled.",
   spotify_state: "That Spotify login could not be verified. Connect again.",
   spotify_token: "Spotify did not finish signing you in.",
+  google_client: "This copy of Smooth Orion does not have a Google client ID yet.",
+  google_denied: "Google authorization was cancelled.",
+  google_state: "That Google login could not be verified. Link again.",
+  google_token: "Google did not finish signing you in.",
 };
 
 export default function Studio({ shell = "web" }: { shell?: "web" | "android" | "desktop" }) {
@@ -241,7 +249,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [grokToken, setGrokToken] = useState("");
   const [grokNote, setGrokNote] = useState("");
   const [mcpToken, setMcpToken] = useState("");
-  const [linkBusy, setLinkBusy] = useState<"" | "x" | "spotify" | "grok" | "model">("");
+  const [linkBusy, setLinkBusy] = useState<"" | "x" | "spotify" | "google" | "grok" | "model">("");
   const [modelNote, setModelNote] = useState("");
   const [model, setModel] = useState("grok-4.7");
   const [showSecret, setShowSecret] = useState(false);
@@ -291,6 +299,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     if (code) setNotice({ tone: "bad", text: detail || ERRORS[code] || "Something went wrong." });
     if (params.get("connected") === "1") setNotice({ tone: "good", text: "X is connected." });
     if (params.get("spotify") === "1") setNotice({ tone: "good", text: "Spotify is with you. The studio will follow the song." });
+    if (params.get("google") === "1") setNotice({ tone: "good", text: "Google account linked on this device." });
     const keep = new URLSearchParams();
     if (nextView && VIEWS.includes(nextView as View) && nextView !== "dashboard") keep.set("view", nextView);
     window.history.replaceState({}, "", keep.size ? `/?${keep}` : "/");
@@ -670,6 +679,20 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     }
   }
 
+  async function connectGoogle() {
+    setNotice(null);
+    setLinkBusy("google");
+    window.location.href = "/api/google/connect";
+  }
+
+  async function disconnectGoogle() {
+    const response = await fetch("/api/google/logout", { method: "POST" });
+    if (response.ok) {
+      setStatus(await response.json());
+      setNotice({ tone: "good", text: "Google account unlinked." });
+    }
+  }
+
   async function grokAction(action: "save" | "clear" | "test" | "mcp-on" | "mcp-off") {
     setGrokNote("");
     setLinkBusy("grok");
@@ -933,7 +956,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     linking: {
       kicker: "Account",
       title: "Account linking",
-      lede: "Optional connections for writing, posting, music, and Grok Bot. The rest of the app works without them.",
+      lede: "Optional connections for writing, posting, Google, music, and Grok Bot. The rest of the app works without them.",
     },
     preferences: {
       kicker: "Preferences",
@@ -1648,6 +1671,11 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 <strong>X</strong>
                 <em>{status?.xConnected ? "Connected" : status?.xConfigured ? "Ready to sign in" : "Share without signing in"}</em>
               </button>
+              <button className="link-tile" type="button" data-on={status?.googleConnected ? "1" : "wait"} onClick={() => document.getElementById("google-setup")?.scrollIntoView({ block: "start" })}>
+                <Mail size={18} strokeWidth={1.75} />
+                <strong>Google</strong>
+                <em>{status?.googleConnected ? "Connected" : "Ready to link"}</em>
+              </button>
               <button className="link-tile" type="button" data-on={status?.spotifyConnected ? "1" : status?.spotifyConfigured ? "wait" : "0"} onClick={() => document.getElementById("spotify-setup")?.scrollIntoView({ block: "start" })}>
                 <Music2 size={18} strokeWidth={1.75} />
                 <strong>Spotify</strong>
@@ -1857,6 +1885,49 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 <button className="texty" type="button" onClick={() => clearKey("xClientId")}>
                   Remove saved client
                 </button>
+              ) : null}
+            </div>
+
+            <div className="card setup-card" id="google-setup">
+              <div className="setup-head">
+                <h2>
+                  <Mail size={22} strokeWidth={1.75} />
+                  Google
+                </h2>
+                <span className="link-state" data-on={status?.googleConnected ? "1" : "wait"}>
+                  {status?.googleConnected ? "Connected" : "Ready to link"}
+                </span>
+              </div>
+              <p className="setup-lead">Link a Google account for this studio. Sign-in stays on this device.</p>
+              {status?.googleConnected && status.googleUser ? (
+                <>
+                  <div className="profile">
+                    {status.googleUser.picture ? (
+                      <img src={status.googleUser.picture} alt="" />
+                    ) : (
+                      <span className="avatar-fallback">{status.googleUser.name.slice(0, 1)}</span>
+                    )}
+                    <div>
+                      <strong>{status.googleUser.name}</strong>
+                      <span>{status.googleUser.email}</span>
+                    </div>
+                  </div>
+                  <button className="ghost account-danger" type="button" onClick={() => void disconnectGoogle()}>
+                    <Unlink size={16} strokeWidth={1.75} />
+                    Disconnect
+                  </button>
+                </>
+              ) : (
+                <div className="row setup-actions">
+                  <button className="primary" type="button" onClick={() => void connectGoogle()} disabled={linkBusy === "google"}>
+                    {linkBusy === "google" ? <LoaderCircle size={16} className="spin" /> : <Link2 size={16} strokeWidth={1.75} />}
+                    {linkBusy === "google" ? "Connecting" : "Link Google account"}
+                  </button>
+                </div>
+              )}
+              <p className="field-hint">Direct OAuth 2.0 + PKCE · no Google SDKs or telemetry</p>
+              {status?.googleCallbackUrl ? (
+                <p className="field-hint">Loopback callback: {status.googleCallbackUrl}</p>
               ) : null}
             </div>
 

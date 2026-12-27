@@ -109,11 +109,22 @@ function present(data: SessionData) {
     spotifySource: data.spotifyClientId?.trim() ? "saved" : null,
     spotifyConnected: Boolean(data.spotify?.accessToken && data.spotify.user),
     spotifyUser: data.spotify?.user ?? null,
+    googleConnected: Boolean(data.google?.sub && data.google.email),
+    googleUser: data.google
+      ? {
+          sub: data.google.sub,
+          email: data.google.email,
+          name: data.google.name,
+          picture: data.google.picture,
+          linkedAt: data.google.linkedAt,
+        }
+      : null,
     user: data.x?.user ?? null,
     posts: data.posts ?? [],
     stats: data.stats ?? emptyStats(),
     callbackUrl: `${location.origin}/api/x/callback`,
     spotifyCallbackUrl: `${location.origin}/api/spotify/callback`,
+    googleCallbackUrl: `${location.origin}/api/google/callback`,
     grokBotConfigured: Boolean(data.grokWebhookUrl && data.grokWebhookToken),
     mcpEnabled: Boolean(data.mcpEnabled && data.mcpToken),
     mcpUrl: `${location.origin}/api/mcp`,
@@ -222,9 +233,11 @@ async function handleApi(url: URL, init?: RequestInit) {
     }
     return json({ connected: Boolean(data.spotify?.accessToken), playing: null, recent: [] });
   }
-  if (path === "/api/x/logout" || path === "/api/spotify/logout") {
-    if (phone) return json(await phonePatch(JSON.stringify({ logout: path.startsWith("/api/x") ? "x" : "spotify" })));
-    if (path.startsWith("/api/x")) delete data.x;
+  if (path === "/api/x/logout" || path === "/api/spotify/logout" || path === "/api/google/logout") {
+    const which = path.startsWith("/api/x") ? "x" : path.startsWith("/api/google") ? "google" : "spotify";
+    if (phone) return json(await phonePatch(JSON.stringify({ logout: which })));
+    if (which === "x") delete data.x;
+    else if (which === "google") delete data.google;
     else delete data.spotify;
     await saveSession(data);
     return json(present(data));
@@ -277,7 +290,7 @@ async function handleApi(url: URL, init?: RequestInit) {
   if (path === "/api/update" && method === "POST") return installUpdate(init);
   if (path === "/api/grok" && method === "POST") return grok(data, init);
   if (path === "/api/captions" && method === "POST") return captions(data, init);
-  if (path === "/api/x/connect" || path === "/api/spotify/connect") return signInPage();
+  if (path === "/api/x/connect" || path === "/api/spotify/connect" || path === "/api/google/connect") return signInPage();
   return json({ error: surface === "windows" ? "That action is not available in this app." : "That action is not available on this phone." }, 404);
 }
 

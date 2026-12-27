@@ -31,9 +31,9 @@ export default function AboutPolicy() {
           </ul>
           <p>Local-only mode pauses those outside fetches. Pages already on this device keep working. Glass Box lists the latest outside hosts from the Activity Log.</p>
         </Fold>
-        <Fold title="Third-party integrations" summary="A model, X, Spotify, Grok Bot, and the MCP bridge stay off until you connect them.">
+        <Fold title="Third-party integrations" summary="A model, X, Google, Spotify, Grok Bot, and the MCP bridge stay off until you connect them.">
           <p>Account linking is optional. The rest of the studio works without it. When you connect a service, that service receives only the request needed for the action you asked for, such as drafting, posting, now-playing, or a webhook send.</p>
-          <p>Connect X uses OAuth 2.0 with PKCE. Preview and share on X can work without an API key. A Grok Bot webhook requires HTTPS, rejects IP addresses, and keeps the bearer token encrypted on this device. The MCP bridge stays off until you turn it on.</p>
+          <p>Connect X uses OAuth 2.0 with PKCE. Preview and share on X can work without an API key. Google linking uses direct OAuth 2.0 + PKCE with no Google SDKs or telemetry. A Grok Bot webhook requires HTTPS, rejects IP addresses, and keeps the bearer token encrypted on this device. The MCP bridge stays off until you turn it on.</p>
         </Fold>
         <Fold title="Activity Log" summary="The log records network calls, integrations, errors, and key session or update events. Clicks and typing are not recorded.">
           <p>The Activity Log is a diagnostic record on this device. It does not record clicks, typing, or page navigation. You can search it, filter it, expand a row, and export JSON or CSV.</p>
