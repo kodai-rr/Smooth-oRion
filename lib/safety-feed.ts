@@ -1,4 +1,3 @@
-import { inflateRawSync } from "node:zlib";
 import {
   baselinePicture,
   baselineZones,
@@ -13,6 +12,7 @@ import {
   type SafetyZone,
 } from "./safety-zones";
 import { publicFeeds } from "./feed-engine";
+import { unzipFirst } from "./zip";
 
 const UA = { Accept: "application/json, text/plain, */*", "User-Agent": "SmoothOrion/1.0" };
 
@@ -52,19 +52,6 @@ async function readBuffer(url: string, timeoutMs: number) {
     staleMs: 6 * 60_000,
     headers: UA,
   });
-}
-
-function unzipFirst(buffer: Buffer) {
-  if (buffer.length < 30 || buffer.readUInt32LE(0) !== 0x04034b50) throw new Error("Not a zip");
-  const method = buffer.readUInt16LE(8);
-  const compressed = buffer.readUInt32LE(18);
-  const nameLen = buffer.readUInt16LE(26);
-  const extraLen = buffer.readUInt16LE(28);
-  const start = 30 + nameLen + extraLen;
-  const slice = buffer.subarray(start, start + compressed);
-  if (method === 0) return slice.toString("utf8");
-  if (method === 8) return inflateRawSync(slice).toString("utf8");
-  throw new Error("Unsupported zip method");
 }
 
 function liveZone(
@@ -232,7 +219,7 @@ async function loadGdelt(): Promise<SafetyZone[]> {
   const listing = await readText("https://data.gdeltproject.org/gdeltv2/lastupdate.txt", 4500);
   const exportUrl = listing.split(/\s+/).find((part) => part.endsWith(".export.CSV.zip"));
   if (!exportUrl) return [];
-  const csv = unzipFirst(await readBuffer(exportUrl.replace("http://", "https://"), 7000));
+  const csv = await unzipFirst(await readBuffer(exportUrl.replace("http://", "https://"), 7000));
   const buckets = new Map<string, { lat: number; lon: number; name: string; level: SafetyZone["level"]; cause: SafetyZone["cause"]; count: number; gold: number }>();
   const stable = new Set(["US", "UK", "CA", "AS", "NZ", "JA", "KS", "EI", "GM", "FR", "SP", "IT", "NL", "BE", "SZ", "NO", "SW", "FI", "DA", "PO", "AU", "IN", "BR", "MX", "SF"]);
   for (const line of csv.split(/\n/)) {

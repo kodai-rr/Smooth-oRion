@@ -228,7 +228,7 @@ export function createFeedEngine(clock: () => number = () => Date.now()) {
     });
   }
 
-  async function fetchBuffer(spec: FetchSpec): Promise<FeedResult<Buffer>> {
+  async function fetchBuffer(spec: FetchSpec): Promise<FeedResult<Uint8Array>> {
     return load({
       id: spec.id,
       ttlMs: spec.ttlMs,
@@ -236,7 +236,7 @@ export function createFeedEngine(clock: () => number = () => Date.now()) {
       timeoutMs: spec.timeoutMs,
       failLimit: spec.failLimit,
       openMs: spec.openMs,
-      fallback: Buffer.alloc(0),
+      fallback: new Uint8Array(),
       load: async (signal) => {
         const response = await fetch(spec.url, {
           method: spec.method ?? "GET",
@@ -247,7 +247,7 @@ export function createFeedEngine(clock: () => number = () => Date.now()) {
           redirect: "follow",
         });
         if (!response.ok) throw new Error(String(response.status));
-        return Buffer.from(await response.arrayBuffer());
+        return new Uint8Array(await response.arrayBuffer());
       },
     });
   }
