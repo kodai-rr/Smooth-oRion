@@ -1132,6 +1132,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   min-height: 0;
 }
 .eye-stage.tracker > .eye-map,
+.eye-stage.tracker > .eye-map-keep,
 .eye-stage.tracker > .ge {
   grid-column: 2;
   grid-row: 1;
@@ -1152,6 +1153,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 }
 .eye-stage.tracker.bare .tracker-top { pointer-events: auto; }
 .eye-stage.tracker.bare > .eye-map,
+.eye-stage.tracker.bare > .eye-map-keep,
 .eye-stage.tracker.bare > .ge { grid-column: 1; }
 .tracker-side {
   grid-column: 1;
@@ -1232,11 +1234,13 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 }
 .eye-map.atlas .pin.on { z-index: 4; box-shadow: 0 0 0 2px #111, 0 2px 8px rgba(0, 0, 0, 0.28); }
 .eye-map.atlas .pin.on span { display: block; }
+.eye-map:has(.camera-pop) .pin.on span { display: none; }
 .eye-map.atlas .pin:hover span { display: none; }
 .eye-map.atlas .pin.on:hover span { display: block; }
 .tracker-screen .map-credit { left: 12px; right: auto; bottom: 12px; }
 .app.observing .eye-stage.tracker { grid-template-columns: minmax(0, 1fr); }
 .app.observing .eye-stage.tracker > .eye-map,
+.app.observing .eye-stage.tracker > .eye-map-keep,
 .app.observing .eye-stage.tracker > .ge { grid-column: 1; }
 .map-credit {
   position: absolute;
@@ -1336,6 +1340,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   .eye-stage.tracker { grid-template-columns: 1fr; grid-template-rows: auto minmax(280px, 1fr); }
   .tracker-side { grid-column: 1; grid-row: 1; max-height: 240px; }
   .eye-stage.tracker > .eye-map,
+  .eye-stage.tracker > .eye-map-keep,
   .eye-stage.tracker > .ge { grid-column: 1; grid-row: 2; }
   .tracker-toggle, .eye-stage.tracker.bare .tracker-toggle { left: 14px; top: auto; bottom: 18px; }
 }
@@ -1354,6 +1359,61 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   pointer-events: none;
   user-select: none;
   background: transparent;
+}
+.eye-map-canvas {
+  position: absolute;
+  inset: 0;
+}
+.eye-map .maplibregl-map,
+.eye-map .maplibregl-canvas-container,
+.eye-map .maplibregl-canvas {
+  width: 100%;
+  height: 100%;
+}
+.eye-map .maplibregl-ctrl-top-left,
+.eye-map .maplibregl-ctrl-top-right,
+.eye-map .maplibregl-ctrl-bottom-left,
+.eye-map .maplibregl-ctrl-bottom-right,
+.eye-map .maplibregl-ctrl-attrib,
+.eye-map .maplibregl-ctrl-logo {
+  display: none !important;
+}
+.eye-map-keep {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+.eye-stage.tracker.bare > .eye-map-keep,
+.app.observing .eye-map-keep { grid-column: 1; }
+.eye-map-keep[hidden] { display: none; }
+.eye-map-keep > .eye-map { height: 100%; }
+.eye-map .sola-marker .pin,
+.eye-map.atlas .sola-marker .pin {
+  position: relative;
+  left: auto;
+  top: auto;
+  margin: 0;
+}
+.eye-map[data-style="radar"] .maplibregl-canvas {
+  filter: grayscale(0.35) sepia(0.85) hue-rotate(68deg) saturate(1.4) brightness(0.78);
+}
+.eye-map[data-style="night"] .maplibregl-canvas {
+  filter: brightness(0.7) contrast(1.14);
+}
+.eye-map[data-style="satellite"] .maplibregl-canvas,
+.eye-map[data-style="tactical"] .maplibregl-canvas,
+.eye-map[data-style="minimal"] .maplibregl-canvas {
+  filter: none;
+}
+.eye-rings {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
 }
 .eye-map { touch-action: none; overscroll-behavior: contain; }
 .eye-map.scan::after {
@@ -2908,6 +2968,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .app.fill .talk.eye { padding: 8px; flex: 1; min-height: 0; }
 .app.fill .eye-stage.tracker { flex: 1; min-height: calc(100dvh - 16px); height: auto; }
 .app.fill .eye-stage.tracker > .eye-map,
+.app.fill .eye-stage.tracker > .eye-map-keep,
 .app.fill .eye-stage.tracker > .ge { min-height: calc(100dvh - 16px); }
 .float-help {
   position: absolute;
@@ -3192,6 +3253,8 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 }
 .gc-live h2, .gc-panel h2, .gc-card h2 { margin: 0 0 6px; font-size: 0.95rem; }
 .gc-live p, .gc-panel p, .gc-card p, .gc-note { margin: 0; color: #8ea6b6; font-size: 0.82rem; }
+.gc-feed { padding-bottom: 72px; }
+.gc-note { padding: 0; }
 .gc-live ul, .gc-panel ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
 .gc-live li, .gc-panel li { display: flex; align-items: center; gap: 8px; }
 .gc-live i { width: 8px; height: 8px; border-radius: 50%; background: #22c983; box-shadow: 0 0 8px #22c983; }
@@ -6085,8 +6148,10 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   min-height: 0;
 }
 .app.shell-android .eye-stage.tracker > .eye-map,
+.app.shell-android .eye-stage.tracker > .eye-map-keep,
 .app.shell-android .eye-stage.tracker > .ge,
 .app.shell-android .eye-stage.tracker.bare > .eye-map,
+.app.shell-android .eye-stage.tracker.bare > .eye-map-keep,
 .app.shell-android .eye-stage.tracker.bare > .ge {
   position: absolute;
   inset: 0;
@@ -6371,6 +6436,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .app.shell-android .stations .air-side-head h3 { font-size: 1rem; }
 
 .app.shell-android .eye-stage.tracker > .eye-map,
+.app.shell-android .eye-stage.tracker > .eye-map-keep,
 .app.shell-android .eye-stage.tracker > .ge {
   background: #0c1c28;
   border-radius: 18px;
@@ -6658,8 +6724,10 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
     grid-template-rows: minmax(0, 1fr);
   }
   .app.shell-android .eye-stage.tracker > .eye-map,
+  .app.shell-android .eye-stage.tracker > .eye-map-keep,
   .app.shell-android .eye-stage.tracker > .ge,
   .app.shell-android .eye-stage.tracker.bare > .eye-map,
+  .app.shell-android .eye-stage.tracker.bare > .eye-map-keep,
   .app.shell-android .eye-stage.tracker.bare > .ge {
     position: absolute;
     top: 0;
@@ -8351,6 +8419,7 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .eye-map .flight-vector.hot { stroke: #3b1d00; stroke-width: 2.8; }
 .eye-map[data-style="tactical"] { background: #07141c; }
 .eye-map[data-style="tactical"] img { filter: grayscale(0.46) brightness(0.34) contrast(1.24) saturate(0.48) hue-rotate(14deg); }
+.eye-map[data-style="tactical"] .maplibregl-canvas { filter: none; }
 .eye-stage.tracker > .eye-map[data-style="tactical"] { background: #07141c; }
 .eye-stage.tracker > .eye-map[data-style="minimal"] { background: #b7c6ce; }
 .eye-map[data-style="radar"] { filter: none; background: #04140c; }
@@ -8482,6 +8551,7 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
   grid-template-columns: minmax(0, 1fr);
 }
 .tracker-screen .eye-stage.tracker.bare > .eye-map,
+.tracker-screen .eye-stage.tracker.bare > .eye-map-keep,
 .tracker-screen .eye-stage.tracker.bare > .ge {
   grid-column: 1;
 }

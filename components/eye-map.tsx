@@ -1,16 +1,31 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
+import type { GeoJSONSource, Map as MapLibreMap, Marker as MapLibreMarker, RasterTileSource, StyleSpecification } from "maplibre-gl";
 import { cameraStillUrl } from "@/lib/broadcast";
 import { satelliteFix, type Marker } from "@/lib/eye";
 import { COUNTRY_LABELS, LAND_RINGS } from "@/lib/land";
 import { clusterPins } from "@/lib/map-cluster";
-import { MAP_STYLES, tileCredit, tileSources, type MapStyle } from "@/lib/map-tiles";
-import { LEGEND, LegendMark, SignalIcon, drawFa, iconFor, iconTurn, inkFor } from "./eye-icons";
+import {
+  MAP_STYLES,
+  VECTOR_DARK_STYLE,
+  VECTOR_LIGHT_STYLE,
+  mapBackground,
+  mapLibreStyle,
+  mergeSolaStyle,
+  readSavedCamera,
+  saveCamera,
+  tileCredit,
+  tileUrlTemplate,
+  type MapStyle,
+  type MapStyleJson,
+} from "@/lib/map-tiles";
+import { LEGEND, LegendMark, drawFa, iconFor, iconTurn, inkFor } from "./eye-icons";
 
-const TILE = 256;
 const CAMERA_POP = { width: 260, height: 292 };
+const MIN_ZOOM = 2;
+const MAX_ZOOM = 18;
 
 function cameraPopPlace(point: { x: number; y: number }, size: { width: number; height: number }) {
   const gap = 14;
@@ -44,10 +59,32 @@ function cameraPopPlace(point: { x: number; y: number }, size: { width: number; 
 
 export type MapMode = "map" | "scan" | "globe" | "street";
 
-const MIN_ZOOM = 2;
-const MAX_ZOOM = 18;
+function wrapLon(lon: number) {
+  return ((((lon + 180) % 360) + 360) % 360) - 180;
+}
 
-type View = { lat: number; lon: number; zoom: number };
+export function formatFix(lat: number, lon: number) {
+  const hemisphere = (value: number, positive: string, negative: string) => {
+    const absolute = Math.abs(value);
+    let degrees = Math.floor(absolute);
+    const minutesFloat = (absolute - degrees) * 60;
+    let minutes = Math.floor(minutesFloat);
+    let seconds = Math.round((minutesFloat - minutes) * 60);
+    if (seconds === 60) {
+      seconds = 0;
+      minutes += 1;
+    }
+    if (minutes === 60) {
+      minutes = 0;
+      degrees += 1;
+    }
+    return `${degrees}° ${minutes}' ${seconds}" ${value >= 0 ? positive : negative}`;
+  };
+  return {
+    decimal: `${Math.abs(lat).toFixed(5)}° ${lat >= 0 ? "N" : "S"}, ${Math.abs(lon).toFixed(5)}° ${lon >= 0 ? "E" : "W"}`,
+    dms: `${hemisphere(lat, "N", "S")}   ${hemisphere(lon, "E", "W")}`,
+  };
+}
 
 function groundPixel(zoom: number) {
   const meters = 156543.03 / 2 ** zoom;
@@ -56,18 +93,640 @@ function groundPixel(zoom: number) {
   return `${meters.toFixed(1)} m`;
 }
 
-function zoomAt(view: View, zoom: number, clientX: number, clientY: number, rect: DOMRect) {
-  const origin = project(view.lat, view.lon, view.zoom);
-  const worldX = origin.x + (clientX - rect.left - rect.width / 2);
-  const worldY = origin.y + (clientY - rect.top - rect.height / 2);
-  const under = unproject(worldX, worldY, view.zoom);
-  const next = project(under.lat, under.lon, zoom);
-  const center = unproject(
-    next.x - (clientX - rect.left - rect.width / 2) + rect.width / 2,
-    next.y - (clientY - rect.top - rect.height / 2) + rect.height / 2,
-    zoom,
+function reduceMotion() {
+  return typeof window !== "undefined" && (
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    || document.documentElement.dataset.motion === "reduced"
   );
-  return { lat: center.lat, lon: center.lon, zoom };
+}
+
+function lineCollection(lines: { id: string; points: { lat: number; lon: number }[]; hot?: boolean }[]) {
+  return {
+    type: "FeatureCollection" as const,
+    features: lines.filter((line) => line.points.length > 1).map((line) => ({
+      type: "Feature" as const,
+      properties: { id: line.id, hot: Boolean(line.hot) },
+      geometry: {
+        type: "LineString" as const,
+        coordinates: line.points.map((point) => [point.lon, point.lat]),
+      },
+    })),
+  };
+}
+
+function vectorCollection(vectors: { id: string; from: { lat: number; lon: number }; to: { lat: number; lon: number }; hot?: boolean }[]) {
+  return {
+    type: "FeatureCollection" as const,
+    features: vectors.map((vector) => ({
+      type: "Feature" as const,
+      properties: { id: vector.id, hot: Boolean(vector.hot) },
+      geometry: {
+        type: "LineString" as const,
+        coordinates: [[vector.from.lon, vector.from.lat], [vector.to.lon, vector.to.lat]],
+      },
+    })),
+  };
+}
+
+function gridCollection(zoom: number) {
+  const step = zoom >= 6 ? 5 : zoom >= 4 ? 10 : 30;
+  const features: { type: "Feature"; properties: Record<string, never>; geometry: { type: "LineString"; coordinates: number[][] } }[] = [];
+  for (let lon = -180; lon <= 180; lon += step) {
+    features.push({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [[lon, -80], [lon, 80]] } });
+  }
+  for (let lat = -80; lat <= 80; lat += step) {
+    features.push({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [[-180, lat], [180, lat]] } });
+  }
+  return { type: "FeatureCollection" as const, features };
+}
+
+function ensureOverlays(map: MapLibreMap) {
+  if (map.getSource("sola-routes")) return;
+  const empty = { type: "FeatureCollection" as const, features: [] };
+  map.addSource("sola-routes", { type: "geojson", data: empty });
+  map.addSource("sola-trails", { type: "geojson", data: empty });
+  map.addSource("sola-vectors", { type: "geojson", data: empty });
+  map.addSource("sola-grid", { type: "geojson", data: empty });
+  map.addLayer({
+    id: "sola-grid",
+    type: "line",
+    source: "sola-grid",
+    paint: { "line-color": "rgba(92, 225, 255, 0.18)", "line-width": 1 },
+  });
+  map.addLayer({
+    id: "sola-routes",
+    type: "line",
+    source: "sola-routes",
+    paint: { "line-color": "#f3c56b", "line-width": 2, "line-dasharray": [2, 1.4] },
+  });
+  map.addLayer({
+    id: "sola-trails",
+    type: "line",
+    source: "sola-trails",
+    paint: {
+      "line-color": ["case", ["boolean", ["get", "hot"], false], "#083344", "rgba(8, 51, 68, 0.72)"],
+      "line-width": ["case", ["boolean", ["get", "hot"], false], 3.2, 2.2],
+    },
+  });
+  map.addLayer({
+    id: "sola-vectors",
+    type: "line",
+    source: "sola-vectors",
+    paint: {
+      "line-color": ["case", ["boolean", ["get", "hot"], false], "#3b1d00", "#7a3e00"],
+      "line-width": ["case", ["boolean", ["get", "hot"], false], 2.8, 2],
+    },
+  });
+}
+
+function applyLook(map: MapLibreMap, style: MapStyle) {
+  const satellite = style === "satellite";
+  const minimal = style === "minimal";
+  const layers = map.getStyle()?.layers ?? [];
+  for (const layer of layers) {
+    if (layer.id.startsWith("sola-") || layer.id === "satellite" || layer.id === "basemap") continue;
+    const visible = layer.id.startsWith("min-") ? !satellite && minimal : !satellite && !minimal;
+    map.setLayoutProperty(layer.id, "visibility", visible ? "visible" : "none");
+  }
+  if (map.getLayer("background")) map.setPaintProperty("background", "background-color", mapBackground(style));
+  if (map.getLayer("min-background")) {
+    map.setLayoutProperty("min-background", "visibility", !satellite && minimal ? "visible" : "none");
+    map.setPaintProperty("min-background", "background-color", mapBackground("minimal"));
+  }
+  if (map.getLayer("satellite")) {
+    map.setLayoutProperty("satellite", "visibility", satellite ? "visible" : "none");
+    map.setPaintProperty("satellite", "raster-fade-duration", 0);
+  }
+  if (map.getLayer("basemap")) {
+    const source = map.getSource("basemap") as RasterTileSource | undefined;
+    source?.setTiles([tileUrlTemplate(style)]);
+    map.setLayoutProperty("basemap", "visibility", map.getLayer("satellite") ? "none" : "visible");
+  }
+}
+
+async function loadVectorStyle(style: MapStyle) {
+  const [darkResponse, lightResponse] = await Promise.all([
+    fetch(VECTOR_DARK_STYLE),
+    fetch(VECTOR_LIGHT_STYLE),
+  ]);
+  if (!darkResponse.ok || !lightResponse.ok) throw new Error("Vector map style did not load");
+  const dark = await darkResponse.json() as MapStyleJson;
+  const light = await lightResponse.json() as MapStyleJson;
+  return mergeSolaStyle(dark, light, style);
+}
+
+function pinIcon(marker: Marker) {
+  const icon = iconFor(marker);
+  const [width, height, , , path] = icon.icon;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("aria-hidden", "true");
+  svg.style.width = "16px";
+  svg.style.height = "16px";
+  const turn = (iconTurn(marker) * 180) / Math.PI;
+  if (turn) svg.style.transform = `rotate(${turn}deg)`;
+  const shape = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  shape.setAttribute("d", String(path));
+  shape.setAttribute("fill", "currentColor");
+  svg.appendChild(shape);
+  return svg;
+}
+
+export default function EyeMap({
+  mode,
+  center,
+  cameraTick = 0,
+  markers,
+  routes = [],
+  trails = [],
+  vectors = [],
+  selectedId,
+  wide: _wide = false,
+  showGrid = false,
+  showRings = false,
+  mapStyle = "tactical",
+  loadingSignals = false,
+  camerasOn = true,
+  flightsOn = true,
+  follow = false,
+  fullView = false,
+  onSelect,
+  onHover,
+  onFix,
+  onMapStyle,
+  onToggleCameras,
+  onToggleFlights,
+  onFollowRelease,
+  onFullView,
+}: {
+  mode: MapMode;
+  center: { lat: number; lon: number; zoom?: number };
+  cameraTick?: number;
+  markers: Marker[];
+  routes?: { id: string; points: { lat: number; lon: number }[] }[];
+  trails?: { id: string; points: { lat: number; lon: number }[]; hot?: boolean }[];
+  vectors?: { id: string; from: { lat: number; lon: number }; to: { lat: number; lon: number }; hot?: boolean }[];
+  selectedId: string | null;
+  wide?: boolean;
+  showGrid?: boolean;
+  showRings?: boolean;
+  mapStyle?: MapStyle;
+  loadingSignals?: boolean;
+  camerasOn?: boolean;
+  flightsOn?: boolean;
+  follow?: boolean;
+  fullView?: boolean;
+  onSelect: (marker: Marker) => void;
+  onHover?: (marker: Marker | null) => void;
+  onFix: (lat: number, lon: number) => void;
+  onMode?: (mode: MapMode, sphere?: boolean) => void;
+  onMapStyle?: (style: MapStyle) => void;
+  onToggleCameras?: () => void;
+  onToggleFlights?: () => void;
+  onFollowRelease?: () => void;
+  onFullView?: (next: boolean) => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const canvasHost = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const markerBook = useRef(new Map<string, MapLibreMarker>());
+  const MarkerCtor = useRef<typeof MapLibreMarker | null>(null);
+  const [ready, setReady] = useState(false);
+  const [size, setSize] = useState({ width: 640, height: 420 });
+  const [view, setView] = useState({ lat: center.lat, lon: center.lon, zoom: center.zoom ?? 5, bearing: 0 });
+  const [cursor, setCursor] = useState<{ lat: number; lon: number } | null>(null);
+  const [cameraPopClosed, setCameraPopClosed] = useState<string | null>(null);
+  const popRef = useRef<HTMLElement>(null);
+  const atlasRef = useRef(true);
+  const [motion, setMotion] = useState(0);
+  const flown = useRef(0);
+  const followRef = useRef(follow);
+  const styleRef = useRef(mapStyle);
+  const centerRef = useRef(center);
+  const markersRef = useRef(markers);
+  const selectedRef = useRef(selectedId);
+  const onSelectRef = useRef(onSelect);
+  const onHoverRef = useRef(onHover);
+  const onFixRef = useRef(onFix);
+  const onFollowReleaseRef = useRef(onFollowRelease);
+  followRef.current = follow;
+  styleRef.current = mapStyle;
+  centerRef.current = center;
+  markersRef.current = markers;
+  selectedRef.current = selectedId;
+  onSelectRef.current = onSelect;
+  onHoverRef.current = onHover;
+  onFixRef.current = onFix;
+  onFollowReleaseRef.current = onFollowRelease;
+
+  const live = useMemo(() => markers.map((marker) => {
+    const fix = satelliteFix(marker, motion || undefined);
+    return fix.lat === marker.lat && fix.lon === marker.lon ? marker : { ...marker, lat: fix.lat, lon: fix.lon };
+  }), [markers, motion]);
+  const locked = live.find((marker) => marker.id === selectedId) ?? null;
+  const lockedText = locked ? formatFix(locked.lat, locked.lon) : null;
+  const readout = cursor ? formatFix(cursor.lat, cursor.lon) : lockedText;
+  const cameraOpen = locked?.layer === "camera" && locked.still && cameraPopClosed !== locked.id ? locked : null;
+  const cameraPoint = cameraOpen && mapRef.current ? mapRef.current.project([cameraOpen.lon, cameraOpen.lat]) : null;
+  const cameraPop = cameraPoint ? cameraPopPlace(cameraPoint, size) : null;
+  const atlas = mode === "map" || mode === "street" || mode === "globe";
+  atlasRef.current = atlas;
+  const cameraOpenRef = useRef(cameraOpen);
+  cameraOpenRef.current = cameraOpen;
+
+  useEffect(() => {
+    setCameraPopClosed(null);
+  }, [selectedId]);
+
+  useEffect(() => {
+    if (!markers.some((marker) => marker.orbit && marker.orbit.length > 1)) return;
+    const timer = window.setInterval(() => setMotion(Date.now()), 2000);
+    return () => window.clearInterval(timer);
+  }, [markers]);
+
+  useEffect(() => {
+    const node = host.current;
+    if (!node) return;
+    const watch = new ResizeObserver(([entry]) => {
+      setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+      mapRef.current?.resize();
+    });
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const node = canvasHost.current;
+    if (!node) return;
+    let cancelled = false;
+    let map: MapLibreMap | null = null;
+    const pins = markerBook.current;
+
+    void (async () => {
+      const maplibre = await import("maplibre-gl");
+      await import("maplibre-gl/dist/maplibre-gl.css");
+      if (cancelled || !canvasHost.current) return;
+      maplibre.setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
+      MarkerCtor.current = maplibre.Marker;
+      const saved = readSavedCamera();
+      let style: ReturnType<typeof mapLibreStyle> | Awaited<ReturnType<typeof loadVectorStyle>> = mapLibreStyle(styleRef.current);
+      try {
+        style = await loadVectorStyle(styleRef.current);
+      } catch {
+        style = mapLibreStyle(styleRef.current);
+      }
+      if (cancelled || !canvasHost.current) return;
+      map = new maplibre.Map({
+        container: canvasHost.current,
+        style: style as StyleSpecification,
+        center: saved ? [saved.lon, saved.lat] : [centerRef.current.lon, centerRef.current.lat],
+        zoom: saved?.zoom ?? centerRef.current.zoom ?? 5,
+        bearing: saved?.bearing ?? 0,
+        minZoom: MIN_ZOOM,
+        maxZoom: MAX_ZOOM,
+        maxPitch: 0,
+        attributionControl: false,
+        maplibreLogo: false,
+        dragRotate: true,
+        pitchWithRotate: false,
+        touchPitch: false,
+        fadeDuration: 0,
+        maxTileCacheSize: 512,
+        cancelPendingTileRequestsWhileZooming: false,
+        canvasContextAttributes: { preserveDrawingBuffer: true },
+      });
+      map.scrollZoom.setWheelZoomRate(1 / 600);
+      map.scrollZoom.setZoomRate(1 / 120);
+      map.touchZoomRotate.disableRotation();
+      mapRef.current = map;
+      (window as Window & { __solaMap?: MapLibreMap }).__solaMap = map;
+
+      const releaseFollow = () => {
+        if (followRef.current) onFollowReleaseRef.current?.();
+      };
+      const syncView = () => {
+        if (!map) return;
+        const next = map.getCenter();
+        const zoom = map.getZoom();
+        host.current?.setAttribute("data-zoom", zoom.toFixed(2));
+        const bearing = map.getBearing();
+        setView({ lat: next.lat, lon: wrapLon(next.lng), zoom, bearing });
+        saveCamera({ lat: next.lat, lon: wrapLon(next.lng), zoom, bearing });
+      };
+      const placePop = () => {
+        const open = cameraOpenRef.current;
+        const node = popRef.current;
+        const shell = host.current;
+        if (!map || !open || !node || !shell) return;
+        const point = map.project([open.lon, open.lat]);
+        const placed = cameraPopPlace(point, { width: shell.clientWidth, height: shell.clientHeight });
+        node.style.left = `${placed.left}px`;
+        node.style.top = `${placed.top}px`;
+      };
+      map.on("load", () => {
+        if (!map) return;
+        ensureOverlays(map);
+        applyLook(map, styleRef.current);
+        syncView();
+        setReady(true);
+        host.current?.setAttribute("data-map-ready", "1");
+      });
+      map.on("move", () => {
+        if (!map) return;
+        host.current?.setAttribute("data-zoom", map.getZoom().toFixed(2));
+        placePop();
+      });
+      map.on("moveend", syncView);
+      map.on("zoomend", syncView);
+      map.on("dragstart", releaseFollow);
+      map.on("rotatestart", releaseFollow);
+      map.getCanvas().addEventListener("wheel", releaseFollow, { passive: true });
+      map.on("mousemove", (event) => {
+        if (atlasRef.current) return;
+        setCursor({ lat: event.lngLat.lat, lon: wrapLon(event.lngLat.lng) });
+      });
+      map.on("mouseout", () => setCursor(null));
+      map.on("click", (event) => {
+        const target = event.originalEvent.target;
+        if (target instanceof Element && target.closest(".pin, .camera-pop, .map-toolbar, .eye-zoom, .eye-legend")) return;
+        onFixRef.current(event.lngLat.lat, wrapLon(event.lngLat.lng));
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+      for (const marker of pins.values()) marker.remove();
+      pins.clear();
+      map?.remove();
+      mapRef.current = null;
+      MarkerCtor.current = null;
+      setReady(false);
+      const win = window as Window & { __solaMap?: MapLibreMap };
+      if (win.__solaMap === map) delete win.__solaMap;
+    };
+  }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    applyLook(map, mapStyle);
+  }, [mapStyle, ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    ensureOverlays(map);
+    (map.getSource("sola-routes") as GeoJSONSource | undefined)?.setData(lineCollection(routes.map((lane) => ({ ...lane, hot: false }))));
+    (map.getSource("sola-trails") as GeoJSONSource | undefined)?.setData(lineCollection(trails));
+    (map.getSource("sola-vectors") as GeoJSONSource | undefined)?.setData(vectorCollection(vectors));
+    (map.getSource("sola-grid") as GeoJSONSource | undefined)?.setData(mode === "scan" || showGrid ? gridCollection(view.zoom) : { type: "FeatureCollection", features: [] });
+  }, [ready, routes, trails, vectors, showGrid, mode, view.zoom]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const Marker = MarkerCtor.current;
+    if (!map || !Marker || !ready) return;
+    const pins = clusterPins(live, (marker) => map.project([marker.lon, marker.lat]), {
+      zoom: map.getZoom(),
+      selectedId,
+    });
+    const keep = new Set<string>();
+    for (const pin of pins) {
+      keep.add(pin.id);
+      const marker = pin.members[0];
+      const clustered = pin.count > 1;
+      let handle = markerBook.current.get(pin.id);
+      const wrap = (handle?.getElement() as HTMLDivElement | undefined) ?? document.createElement("div");
+      wrap.classList.add("sola-marker");
+      const element = (wrap.querySelector("button") as HTMLButtonElement | null) ?? document.createElement("button");
+      if (!element.parentElement) wrap.append(element);
+      element.type = "button";
+      element.className = `pin ${pin.layer}${clustered ? " cluster" : ""}${selectedId === marker.id ? " on" : ""}`;
+      element.title = clustered ? `${pin.count} signals` : `${marker.title} · ${marker.detail}`;
+      element.setAttribute("aria-label", clustered ? `${pin.count} nearby signals` : `${marker.title}, ${marker.layer}`);
+      element.replaceChildren();
+      if (clustered) {
+        const count = document.createElement("b");
+        count.textContent = String(pin.count);
+        const label = document.createElement("span");
+        label.textContent = `${pin.count} signals`;
+        element.append(count, label);
+      } else {
+        element.append(pinIcon(marker));
+        if (!atlas || selectedId === marker.id) {
+          const label = document.createElement("span");
+          label.textContent = marker.title;
+          element.append(label);
+        }
+      }
+      element.onpointerdown = (event) => event.stopPropagation();
+      element.onmouseenter = () => onHoverRef.current?.(clustered ? null : marker);
+      element.onmouseleave = () => onHoverRef.current?.(null);
+      element.onclick = (event) => {
+        event.stopPropagation();
+        if (clustered) {
+          const nextZoom = pin.layer === "camera" ? Math.max(map.getZoom() + 2, 9) : map.getZoom() + 2;
+          map.easeTo({ center: [pin.lon, pin.lat], zoom: Math.min(MAX_ZOOM, nextZoom), duration: reduceMotion() ? 0 : 560, essential: true });
+          return;
+        }
+        onSelectRef.current(marker);
+      };
+      if (!handle) {
+        handle = new Marker({ element: wrap, anchor: "center" }).setLngLat([pin.lon, pin.lat]).addTo(map);
+        markerBook.current.set(pin.id, handle);
+      } else {
+        handle.setLngLat([pin.lon, pin.lat]);
+      }
+    }
+    for (const [id, handle] of markerBook.current) {
+      if (keep.has(id)) continue;
+      handle.remove();
+      markerBook.current.delete(id);
+    }
+  }, [live, selectedId, ready, atlas, view.zoom]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || cameraTick === flown.current) return;
+    flown.current = cameraTick;
+    const zoom = typeof center.zoom === "number" ? center.zoom : follow ? map.getZoom() : Math.max(map.getZoom(), 4);
+    map.easeTo({
+      center: [center.lon, center.lat],
+      zoom,
+      duration: reduceMotion() ? 0 : follow ? 700 : 820,
+      essential: true,
+    });
+  }, [cameraTick, center.lat, center.lon, center.zoom, follow, ready]);
+
+  function zoomBy(delta: number) {
+    const map = mapRef.current;
+    if (!map) return;
+    map.easeTo({ zoom: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, map.getZoom() + delta)), duration: reduceMotion() ? 0 : 240, essential: true });
+  }
+
+  function recenter() {
+    const map = mapRef.current;
+    if (!map) return;
+    map.easeTo({
+      center: [centerRef.current.lon, centerRef.current.lat],
+      zoom: Math.max(map.getZoom(), 4),
+      bearing: 0,
+      pitch: 0,
+      duration: reduceMotion() ? 0 : 640,
+      essential: true,
+    });
+  }
+
+  function resetNorth() {
+    mapRef.current?.easeTo({ bearing: 0, pitch: 0, duration: reduceMotion() ? 0 : 320, essential: true });
+  }
+
+  return (
+    <div
+      ref={host}
+      className={`eye-map${mode === "scan" ? " scan" : ""}${atlas ? " atlas" : ""}${_wide ? " wide" : ""}`}
+      data-style={mapStyle}
+      data-zoom={view.zoom.toFixed(2)}
+      data-follow={follow ? "1" : "0"}
+    >
+      <div ref={canvasHost} className="eye-map-canvas" />
+      {showRings ? (
+        <svg className="eye-rings" viewBox={`0 0 ${size.width} ${size.height}`} aria-hidden="true">
+          {[0.18, 0.32, 0.46].map((share) => (
+            <circle key={share} className="range-ring" cx={size.width / 2} cy={size.height / 2} r={Math.min(size.width, size.height) * share} />
+          ))}
+        </svg>
+      ) : null}
+      <ul className="eye-legend">
+        {LEGEND.map((item) => (
+          <li key={item.label}>
+            <span style={{ color: item.color }}><LegendMark icon={item.icon} /></span>
+            {item.label}
+          </li>
+        ))}
+      </ul>
+      <div className="map-toolbar" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()}>
+        {onToggleFlights || onToggleCameras ? (
+          <div className="map-layers" role="group" aria-label="Map layers">
+            {onToggleFlights ? <button type="button" data-active={flightsOn} onClick={onToggleFlights}>Flights</button> : null}
+            {onToggleCameras ? <button type="button" data-active={camerasOn} onClick={onToggleCameras}>Cameras</button> : null}
+          </div>
+        ) : null}
+        {onMapStyle ? (
+          <div className="map-styles" role="group" aria-label="Map style">
+            {MAP_STYLES.map((item) => (
+              <button key={item.id} type="button" data-active={mapStyle === item.id} onClick={() => onMapStyle(item.id)}>{item.label}</button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      {loadingSignals ? <p className="map-loading" role="status">Loading live signals</p> : null}
+      {cameraOpen && cameraPop ? (
+        <aside
+          ref={popRef}
+          className="camera-pop"
+          style={{ left: cameraPop.left, top: cameraPop.top }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onPointerUp={(event) => event.stopPropagation()}
+        >
+          <div className="camera-pop-head">
+            <strong>{cameraOpen.title}</strong>
+            <button type="button" aria-label="Close camera preview" onClick={() => setCameraPopClosed(cameraOpen.id)}><X size={16} strokeWidth={1.75} /></button>
+          </div>
+          <img src={cameraStillUrl(cameraOpen.still || "", Date.now())} alt={cameraOpen.title} />
+          <p>{cameraOpen.detail}</p>
+          <small>{cameraOpen.credit || "Public camera"}</small>
+        </aside>
+      ) : null}
+      <div className="eye-zoom" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()}>
+        <button type="button" aria-label={fullView ? "Leave full view" : "Full view"} title={fullView ? "Leave full view" : "Full view"} onClick={() => onFullView?.(!fullView)}>{fullView ? "▣" : "▢"}</button>
+        <button type="button" aria-label="Recenter" title="Recenter" onClick={recenter}>⌖</button>
+        <button type="button" aria-label="Reset north" title="Reset north" onClick={resetNorth} style={{ transform: `rotate(${-view.bearing}deg)` }}>⬆</button>
+        <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => zoomBy(1)}>+</button>
+        <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(-1)}>−</button>
+      </div>
+      <p className="map-credit">{tileCredit(mapStyle)}</p>
+      {atlas ? null : (
+        <div className="eye-hud">
+          <span>{mode === "scan" ? "Earth scan" : mode === "street" ? "Street level" : mapStyle === "satellite" ? "Satellite" : "Map"} · {view.zoom.toFixed(1)} · {groundPixel(view.zoom)} · double-click zooms</span>
+          <strong>{readout ? readout.decimal : "Move across the map"}</strong>
+          <em>{readout ? readout.dms : "The crosshair is the locked coordinate"}</em>
+          <small>{tileCredit(mapStyle)}</small>
+        </div>
+      )}
+      {mode === "street" ? <StreetLevel lat={view.lat} lon={view.lon} /> : null}
+    </div>
+  );
+}
+
+function StreetLevel({ lat, lon }: { lat: number; lon: number }) {
+  const keyLat = lat.toFixed(3);
+  const keyLon = lon.toFixed(3);
+  const [state, setState] = useState<"load" | "ready" | "soon">("load");
+  const [shot, setShot] = useState<{ image: string; shot: string; credit: string } | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setState("load");
+      fetch(`/api/street?lat=${keyLat}&lon=${keyLon}`, { signal: controller.signal, cache: "no-store" })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((data: { status?: string; image?: string; shot?: string; credit?: string } | null) => {
+          if (!data || data.status !== "ready" || !data.image) {
+            setShot(null);
+            setState("soon");
+            return;
+          }
+          setShot({ image: data.image, shot: data.shot || "", credit: data.credit || "KartaView contributors, CC BY-SA" });
+          setState("ready");
+        })
+        .catch((error: { name?: string }) => {
+          if (error?.name === "AbortError") return;
+          setShot(null);
+          setState("soon");
+        });
+    }, 400);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [keyLat, keyLon]);
+
+  if (state !== "ready" || !shot) return null;
+  return (
+    <aside className="street-view">
+      <img src={shot.image} alt="Street-level photo nearest this point" />
+      <p>{`${shot.shot} · ${shot.credit}`}</p>
+    </aside>
+  );
+}
+
+const CONTINENTS: { name: string; lat: number; lon: number; km: number }[] = [
+  { name: "Asia", lat: 34, lon: 90, km: 44.58 },
+  { name: "Africa", lat: 6, lon: 14, km: 30.37 },
+  { name: "North America", lat: 48, lon: -102, km: 24.71 },
+  { name: "South America", lat: -15, lon: -60, km: 17.84 },
+  { name: "Antarctica", lat: -80, lon: 0, km: 14.2 },
+  { name: "Europe", lat: 50, lon: 15, km: 10.18 },
+  { name: "Australia", lat: -25, lon: 134, km: 7.69 },
+];
+
+const PRETTY: Record<string, string> = {
+  "United States of America": "United States",
+  "Dem. Rep. Congo": "DR Congo",
+  "Central African Rep.": "Central African Republic",
+  "S. Sudan": "South Sudan",
+  "Eq. Guinea": "Equatorial Guinea",
+  "W. Sahara": "Western Sahara",
+};
+
+function trueRank(place: { area: number; lat: number }) {
+  const cosine = Math.cos((place.lat * Math.PI) / 180);
+  return place.area * cosine * cosine;
+}
+
+function continentSize(km: number) {
+  return Math.round(13 + 9 * Math.sqrt(km / 44.58));
 }
 
 function useEarthWheel(ref: React.RefObject<HTMLElement | null>, onZoom: (delta: number, x: number, y: number) => void, live: boolean) {
@@ -125,676 +784,6 @@ function useEarthWheel(ref: React.RefObject<HTMLElement | null>, onZoom: (delta:
       node.removeEventListener("touchcancel", touchEnd);
     };
   }, [ref, live]);
-}
-
-function wrapLon(lon: number) {
-  return ((((lon + 180) % 360) + 360) % 360) - 180;
-}
-
-function project(lat: number, lon: number, zoom: number) {
-  const size = TILE * 2 ** zoom;
-  const x = ((lon + 180) / 360) * size;
-  const clamped = Math.max(-85.05112878, Math.min(85.05112878, lat));
-  const sine = Math.sin((clamped * Math.PI) / 180);
-  const y = (0.5 - Math.log((1 + sine) / (1 - sine)) / (4 * Math.PI)) * size;
-  return { x, y };
-}
-
-function unproject(x: number, y: number, zoom: number) {
-  const size = TILE * 2 ** zoom;
-  const lon = (x / size) * 360 - 180;
-  const merc = Math.PI - (2 * Math.PI * y) / size;
-  const lat = (180 / Math.PI) * Math.atan(Math.sinh(merc));
-  return { lat, lon: wrapLon(lon) };
-}
-
-export function formatFix(lat: number, lon: number) {
-  const hemisphere = (value: number, positive: string, negative: string) => {
-    const absolute = Math.abs(value);
-    let degrees = Math.floor(absolute);
-    const minutesFloat = (absolute - degrees) * 60;
-    let minutes = Math.floor(minutesFloat);
-    let seconds = Math.round((minutesFloat - minutes) * 60);
-    if (seconds === 60) {
-      seconds = 0;
-      minutes += 1;
-    }
-    if (minutes === 60) {
-      minutes = 0;
-      degrees += 1;
-    }
-    return `${degrees}° ${minutes}' ${seconds}" ${value >= 0 ? positive : negative}`;
-  };
-  return {
-    decimal: `${Math.abs(lat).toFixed(5)}° ${lat >= 0 ? "N" : "S"}, ${Math.abs(lon).toFixed(5)}° ${lon >= 0 ? "E" : "W"}`,
-    dms: `${hemisphere(lat, "N", "S")}   ${hemisphere(lon, "E", "W")}`,
-  };
-}
-
-function screenPoint(lat: number, lon: number, view: View, width: number, height: number) {
-  const origin = project(view.lat, view.lon, view.zoom);
-  const point = project(lat, lon, view.zoom);
-  let dx = point.x - origin.x;
-  const size = TILE * 2 ** view.zoom;
-  if (dx > size / 2) dx -= size;
-  if (dx < -size / 2) dx += size;
-  return { x: width / 2 + dx, y: height / 2 + (point.y - origin.y) };
-}
-
-const CONTINENTS: { name: string; lat: number; lon: number; km: number }[] = [
-  { name: "Asia", lat: 34, lon: 90, km: 44.58 },
-  { name: "Africa", lat: 6, lon: 14, km: 30.37 },
-  { name: "North America", lat: 48, lon: -102, km: 24.71 },
-  { name: "South America", lat: -15, lon: -60, km: 17.84 },
-  { name: "Antarctica", lat: -80, lon: 0, km: 14.2 },
-  { name: "Europe", lat: 50, lon: 15, km: 10.18 },
-  { name: "Australia", lat: -25, lon: 134, km: 7.69 },
-];
-
-const PRETTY: Record<string, string> = {
-  "United States of America": "United States",
-  "Dem. Rep. Congo": "DR Congo",
-  "Central African Rep.": "Central African Republic",
-  "S. Sudan": "South Sudan",
-  "Eq. Guinea": "Equatorial Guinea",
-  "W. Sahara": "Western Sahara",
-};
-
-function trueRank(place: { area: number; lat: number }) {
-  const cosine = Math.cos((place.lat * Math.PI) / 180);
-  return place.area * cosine * cosine;
-}
-
-function showCountry(place: { area: number; lat: number }, zoom: number) {
-  const rank = trueRank(place);
-  if (zoom < 3) return rank >= 500;
-  if (zoom < 5) return rank >= 180;
-  if (zoom < 7) return rank >= 40;
-  return rank >= 12;
-}
-
-function continentSize(km: number) {
-  return Math.round(13 + 9 * Math.sqrt(km / 44.58));
-}
-
-function ringPath(ring: number[][], view: View, width: number, height: number) {
-  let path = "";
-  let drawing = false;
-  let previous: number | null = null;
-  const close = () => {
-    drawing = false;
-  };
-  for (const [lon, lat] of ring) {
-    if (previous != null && Math.abs(lon - previous) > 180) close();
-    const point = screenPoint(lat, lon, view, width, height);
-    const outside = point.x < -80 || point.y < -80 || point.x > width + 80 || point.y > height + 80;
-    if (outside) close();
-    else {
-      path += `${drawing ? "L" : "M"}${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
-      drawing = true;
-    }
-    previous = lon;
-  }
-  close();
-  return path;
-}
-
-export default function EyeMap({
-  mode,
-  center,
-  markers,
-  routes = [],
-  trails = [],
-  vectors = [],
-  selectedId,
-  wide = false,
-  showGrid = false,
-  showRings = false,
-  mapStyle = "tactical",
-  loadingSignals = false,
-  camerasOn = true,
-  flightsOn = true,
-  onSelect,
-  onHover,
-  onFix,
-  onMode,
-  onMapStyle,
-  onToggleCameras,
-  onToggleFlights,
-}: {
-  mode: MapMode;
-  center: { lat: number; lon: number; zoom?: number };
-  markers: Marker[];
-  routes?: { id: string; points: { lat: number; lon: number }[] }[];
-  trails?: { id: string; points: { lat: number; lon: number }[]; hot?: boolean }[];
-  vectors?: { id: string; from: { lat: number; lon: number }; to: { lat: number; lon: number }; hot?: boolean }[];
-  selectedId: string | null;
-  wide?: boolean;
-  showGrid?: boolean;
-  showRings?: boolean;
-  mapStyle?: MapStyle;
-  loadingSignals?: boolean;
-  camerasOn?: boolean;
-  flightsOn?: boolean;
-  onSelect: (marker: Marker) => void;
-  onHover?: (marker: Marker | null) => void;
-  onFix: (lat: number, lon: number) => void;
-  onMode?: (mode: MapMode, sphere?: boolean) => void;
-  onMapStyle?: (style: MapStyle) => void;
-  onToggleCameras?: () => void;
-  onToggleFlights?: () => void;
-}) {
-  const host = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ width: 640, height: 420 });
-  const [view, setView] = useState<View>({ lat: center.lat, lon: center.lon, zoom: 5 });
-  const [cursor, setCursor] = useState<{ lat: number; lon: number } | null>(null);
-  const [cameraPopClosed, setCameraPopClosed] = useState<string | null>(null);
-  const drag = useRef<{ x: number; y: number; lat: number; lon: number; lx: number; ly: number; vx: number; vy: number; t: number } | null>(null);
-  const zoomed = useRef<string | null>(null);
-  const viewRef = useRef(view);
-  const coast = useRef(0);
-  const fly = useRef(0);
-  const paint = useRef(0);
-  const cursorFrame = useRef(0);
-  const cursorPending = useRef<{ lat: number; lon: number } | null>(null);
-  const [motion, setMotion] = useState(0);
-  const sizeRef = useRef(size);
-  viewRef.current = view;
-  sizeRef.current = size;
-
-  function stopFly() {
-    if (fly.current) cancelAnimationFrame(fly.current);
-    fly.current = 0;
-  }
-
-  function flyTo(target: View) {
-    stopFly();
-    const start = viewRef.current;
-    const reduce = typeof window !== "undefined" && (
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      || document.documentElement.dataset.motion === "reduced"
-    );
-    if (reduce) {
-      viewRef.current = target;
-      setView(target);
-      return;
-    }
-    const began = performance.now();
-    let dlon = target.lon - start.lon;
-    if (dlon > 180) dlon -= 360;
-    if (dlon < -180) dlon += 360;
-    const step = (now: number) => {
-      const t = Math.min(1, (now - began) / 560);
-      const ease = 1 - (1 - t) ** 3;
-      const next = {
-        lat: start.lat + (target.lat - start.lat) * ease,
-        lon: wrapLon(start.lon + dlon * ease),
-        zoom: start.zoom + (target.zoom - start.zoom) * ease,
-      };
-      viewRef.current = next;
-      setView(next);
-      fly.current = t < 1 ? window.requestAnimationFrame(step) : 0;
-    };
-    fly.current = window.requestAnimationFrame(step);
-  }
-
-  useEffect(() => {
-    const current = viewRef.current;
-    const tighten = selectedId != null && zoomed.current !== selectedId;
-    zoomed.current = selectedId;
-    const zoom = typeof center.zoom === "number" ? center.zoom : tighten ? Math.max(current.zoom, 6) : current.zoom;
-    const target = { lat: center.lat, lon: center.lon, zoom };
-    if (tighten || typeof center.zoom === "number") flyTo(target);
-    else setView(target);
-    return () => stopFly();
-  }, [center.lat, center.lon, center.zoom, selectedId]);
-
-  useEffect(() => {
-    setCursor(null);
-  }, [mode]);
-
-  useEffect(() => {
-    const node = host.current;
-    if (!node) return;
-    const watch = new ResizeObserver(([entry]) => {
-      setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
-    });
-    watch.observe(node);
-    return () => watch.disconnect();
-  }, [mode]);
-
-  useEffect(() => {
-    if (!markers.some((marker) => marker.orbit && marker.orbit.length > 1)) return;
-    const timer = window.setInterval(() => setMotion(Date.now()), 2000);
-    return () => window.clearInterval(timer);
-  }, [markers]);
-
-  function queueCursor(fix: { lat: number; lon: number }) {
-    cursorPending.current = fix;
-    if (cursorFrame.current) return;
-    cursorFrame.current = window.requestAnimationFrame(() => {
-      cursorFrame.current = 0;
-      if (cursorPending.current) setCursor(cursorPending.current);
-    });
-  }
-
-  function commit(next: View) {
-    viewRef.current = next;
-    if (paint.current) return;
-    paint.current = window.requestAnimationFrame(() => {
-      paint.current = 0;
-      setView(viewRef.current);
-    });
-  }
-
-  function applyZoom(delta: number, clientX: number, clientY: number) {
-    const rect = host.current?.getBoundingClientRect();
-    if (!rect) return;
-    const current = viewRef.current;
-    stopFly();
-    const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, current.zoom + delta));
-    commit(zoomAt(current, zoom, clientX, clientY, rect));
-  }
-
-  useEarthWheel(host, applyZoom, true);
-  const atlas = mode === "map" || mode === "street" || mode === "globe";
-
-  const tileZ = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(view.zoom)));
-  const scale = 2 ** (view.zoom - tileZ);
-  const span = TILE * scale;
-  const origin = project(view.lat, view.lon, view.zoom);
-  const left = origin.x - size.width / 2;
-  const top = origin.y - size.height / 2;
-  const count = 2 ** tileZ;
-  const xStart = Math.floor(left / span);
-  const xEnd = Math.floor((left + size.width) / span);
-  const yStart = Math.max(0, Math.floor(top / span));
-  const yEnd = Math.min(count - 1, Math.floor((top + size.height) / span));
-  const tiles = useMemo(() => {
-    const next: { key: string; href: string; fallback: string; proxy: string; left: number; top: number }[] = [];
-    for (let y = yStart; y <= yEnd; y += 1) {
-      for (let x = xStart; x <= xEnd; x += 1) {
-        const wrapped = ((x % count) + count) % count;
-        const sources = tileSources(mapStyle, tileZ, wrapped, y);
-        next.push({
-          key: `${mapStyle}-${tileZ}-${wrapped}-${y}-${x}`,
-          href: sources.href,
-          fallback: sources.fallback,
-          proxy: sources.proxy,
-          left: x * span - left,
-          top: y * span - top,
-        });
-      }
-    }
-    return next;
-  }, [mapStyle, tileZ, count, xStart, xEnd, yStart, yEnd, span, left, top]);
-
-  const step = view.zoom >= 6 ? 5 : view.zoom >= 4 ? 10 : 30;
-  const west = unproject(left, top, view.zoom).lon;
-  const east = unproject(left + size.width, top, view.zoom).lon;
-  const north = unproject(left, top, view.zoom).lat;
-  const south = unproject(left, top + size.height, view.zoom).lat;
-  const grid: { key: string; x1: number; y1: number; x2: number; y2: number }[] = [];
-  if (mode === "scan" || showGrid) {
-    for (let lon = Math.floor(Math.min(west, east) / step) * step; lon <= Math.max(west, east) + step; lon += step) {
-      const topPoint = screenPoint(north, lon, view, size.width, size.height);
-      const bottomPoint = screenPoint(south, lon, view, size.width, size.height);
-      grid.push({ key: `lon-${lon}`, x1: topPoint.x, y1: 0, x2: bottomPoint.x, y2: size.height });
-    }
-    for (let lat = Math.floor(south / step) * step; lat <= north + step; lat += step) {
-      const start = screenPoint(lat, west, view, size.width, size.height);
-      const end = screenPoint(lat, east, view, size.width, size.height);
-      grid.push({ key: `lat-${lat}`, x1: 0, y1: start.y, x2: size.width, y2: end.y });
-    }
-  }
-
-  function pointerLatLon(clientX: number, clientY: number, rect: DOMRect) {
-    const current = viewRef.current;
-    const origin = project(current.lat, current.lon, current.zoom);
-    return unproject(origin.x - rect.width / 2 + (clientX - rect.left), origin.y - rect.height / 2 + (clientY - rect.top), current.zoom);
-  }
-
-  function panBy(dx: number, dy: number) {
-    const current = viewRef.current;
-    const start = project(current.lat, current.lon, current.zoom);
-    const next = unproject(start.x + dx, start.y + dy, current.zoom);
-    commit({ ...current, lat: next.lat, lon: next.lon });
-  }
-
-  function zoomCenter(delta: number) {
-    const rect = host.current?.getBoundingClientRect();
-    if (!rect) return;
-    applyZoom(delta, rect.left + rect.width / 2, rect.top + rect.height / 2);
-  }
-
-  const live = useMemo(() => markers.map((marker) => {
-    const fix = satelliteFix(marker, motion || undefined);
-    return fix.lat === marker.lat && fix.lon === marker.lon ? marker : { ...marker, lat: fix.lat, lon: fix.lon };
-  }), [markers, motion]);
-  const shown = useMemo(() => {
-    const visible = live.filter((marker) => {
-      const point = screenPoint(marker.lat, marker.lon, view, size.width, size.height);
-      return point.x >= -20 && point.y >= -20 && point.x <= size.width + 20 && point.y <= size.height + 20;
-    });
-    return clusterPins(visible, (marker) => screenPoint(marker.lat, marker.lon, view, size.width, size.height), {
-      zoom: view.zoom,
-      selectedId,
-    });
-  }, [live, view, size.width, size.height, selectedId]);
-  const locked = live.find((marker) => marker.id === selectedId) ?? null;
-  const lockedPoint = locked ? screenPoint(locked.lat, locked.lon, view, size.width, size.height) : null;
-  const lockedText = locked ? formatFix(locked.lat, locked.lon) : null;
-  const readout = cursor ? formatFix(cursor.lat, cursor.lon) : lockedText;
-  const cameraOpen = locked?.layer === "camera" && locked.still && cameraPopClosed !== locked.id ? locked : null;
-  const cameraPoint = cameraOpen ? screenPoint(cameraOpen.lat, cameraOpen.lon, view, size.width, size.height) : null;
-  const cameraPop = cameraPoint ? cameraPopPlace(cameraPoint, size) : null;
-  useEffect(() => {
-    setCameraPopClosed(null);
-  }, [selectedId]);
-
-  return (
-    <div
-      ref={host}
-      className={`eye-map${mode === "scan" ? " scan" : ""}${atlas ? " atlas" : ""}`}
-      data-style={mapStyle}
-      data-zoom={view.zoom.toFixed(2)}
-      tabIndex={0}
-      onKeyDown={(event) => {
-        const width = sizeRef.current.width;
-        const height = sizeRef.current.height;
-        if (event.key === "ArrowLeft") { event.preventDefault(); panBy(-width * 0.24, 0); }
-        else if (event.key === "ArrowRight") { event.preventDefault(); panBy(width * 0.24, 0); }
-        else if (event.key === "ArrowUp") { event.preventDefault(); panBy(0, -height * 0.24); }
-        else if (event.key === "ArrowDown") { event.preventDefault(); panBy(0, height * 0.24); }
-        else if (event.key === "+" || event.key === "=") { event.preventDefault(); zoomCenter(0.7); }
-        else if (event.key === "-" || event.key === "_") { event.preventDefault(); zoomCenter(-0.7); }
-      }}
-      onDoubleClick={(event) => {
-        applyZoom(1.2, event.clientX, event.clientY);
-      }}
-      onPointerDown={(event) => {
-        if (coast.current) cancelAnimationFrame(coast.current);
-        stopFly();
-        drag.current = {
-          x: event.clientX,
-          y: event.clientY,
-          lat: viewRef.current.lat,
-          lon: viewRef.current.lon,
-          lx: event.clientX,
-          ly: event.clientY,
-          vx: 0,
-          vy: 0,
-          t: event.timeStamp,
-        };
-        event.currentTarget.setPointerCapture(event.pointerId);
-      }}
-      onPointerMove={(event) => {
-        queueCursor(pointerLatLon(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect()));
-        const active = drag.current;
-        if (!active) return;
-        const moved = Math.hypot(event.clientX - active.x, event.clientY - active.y);
-        const dt = Math.max(8, event.timeStamp - active.t);
-        active.vx = ((event.clientX - active.lx) / dt) * 16;
-        active.vy = ((event.clientY - active.ly) / dt) * 16;
-        active.lx = event.clientX;
-        active.ly = event.clientY;
-        active.t = event.timeStamp;
-        if (moved < 3) return;
-        const current = viewRef.current;
-        const start = project(active.lat, active.lon, current.zoom);
-        const next = unproject(start.x - (event.clientX - active.x), start.y - (event.clientY - active.y), current.zoom);
-        commit({ ...current, lat: next.lat, lon: next.lon });
-      }}
-      onPointerUp={(event) => {
-        const active = drag.current;
-        const moved = active ? Math.hypot(event.clientX - active.x, event.clientY - active.y) : 0;
-        const vx = active?.vx ?? 0;
-        const vy = active?.vy ?? 0;
-        drag.current = null;
-        if (moved < 4) {
-          const fix = pointerLatLon(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect());
-          onFix(fix.lat, fix.lon);
-          return;
-        }
-        if (Math.hypot(vx, vy) < 0.4) return;
-        let glideX = vx;
-        let glideY = vy;
-        const glide = () => {
-          glideX *= 0.86;
-          glideY *= 0.86;
-          if (Math.hypot(glideX, glideY) < 0.05) return;
-          const current = viewRef.current;
-          const start = project(current.lat, current.lon, current.zoom);
-          const next = unproject(start.x - glideX, start.y - glideY, current.zoom);
-          commit({ ...current, lat: next.lat, lon: next.lon });
-          coast.current = window.requestAnimationFrame(glide);
-        };
-        coast.current = window.requestAnimationFrame(glide);
-      }}
-    >
-      <TileLayer tiles={tiles} span={span} />
-      <svg className="eye-borders" viewBox={`0 0 ${size.width} ${size.height}`}>
-        {atlas ? null : LAND_RINGS.map((ring, index) => {
-          const path = ringPath(ring, view, size.width, size.height);
-          return path ? <path key={index} d={path} /> : null;
-        })}
-        {routes.map((lane) => {
-          const path = ringPath(lane.points.map((point) => [point.lon, point.lat]), view, size.width, size.height);
-          return path ? <path key={lane.id} className="lane" d={path} /> : null;
-        })}
-        {trails.map((trail) => {
-          const path = ringPath(trail.points.map((point) => [point.lon, point.lat]), view, size.width, size.height);
-          return path ? <path key={trail.id} className={`flight-trail${trail.hot ? " hot" : ""}`} d={path} /> : null;
-        })}
-        {vectors.map((vector) => {
-          const start = screenPoint(vector.from.lat, vector.from.lon, view, size.width, size.height);
-          const end = screenPoint(vector.to.lat, vector.to.lon, view, size.width, size.height);
-          return <line key={vector.id} className={`flight-vector${vector.hot ? " hot" : ""}`} x1={start.x} y1={start.y} x2={end.x} y2={end.y} />;
-        })}
-        {showRings ? [0.18, 0.32, 0.46].map((share) => (
-          <circle key={share} className="range-ring" cx={size.width / 2} cy={size.height / 2} r={Math.min(size.width, size.height) * share} />
-        )) : null}
-      </svg>
-      {atlas || view.zoom >= 6 ? null : CONTINENTS.map((continent) => {
-        const point = screenPoint(continent.lat, continent.lon, view, size.width, size.height);
-        if (point.x < 8 || point.y < 8 || point.x > size.width - 8 || point.y > size.height - 8) return null;
-        return (
-          <span key={continent.name} className="place-label continent" style={{ left: point.x, top: point.y, fontSize: continentSize(continent.km) }}>
-            {continent.name}
-          </span>
-        );
-      })}
-      {atlas ? null : COUNTRY_LABELS.filter((place) => showCountry(place, view.zoom)).map((place) => {
-        const point = screenPoint(place.lat, place.lon, view, size.width, size.height);
-        if (point.x < 8 || point.y < 8 || point.x > size.width - 8 || point.y > size.height - 8) return null;
-        return (
-          <span key={place.name} className="place-label country" style={{ left: point.x, top: point.y }}>
-            {PRETTY[place.name] ?? place.name}
-          </span>
-        );
-      })}
-      {mode === "scan" || showGrid ? (
-        <svg className="eye-grid" viewBox={`0 0 ${size.width} ${size.height}`}>
-          {grid.map((line) => (
-            <line key={line.key} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} />
-          ))}
-        </svg>
-      ) : null}
-      {!atlas && locked && lockedPoint && lockedText ? (
-        <div className="reticule" style={{ left: lockedPoint.x, top: lockedPoint.y }}>
-          <i />
-          <b>
-            {locked.title}
-            <small>{lockedText.decimal}</small>
-            <small>{lockedText.dms}</small>
-          </b>
-        </div>
-      ) : null}
-      {shown.map((pin) => {
-        const point = screenPoint(pin.lat, pin.lon, view, size.width, size.height);
-        if (point.x < -20 || point.y < -20 || point.x > size.width + 20 || point.y > size.height + 20) return null;
-        const marker = pin.members[0];
-        const clustered = pin.count > 1;
-        return (
-          <button
-            key={pin.id}
-            type="button"
-            className={`pin ${pin.layer}${clustered ? " cluster" : ""}${selectedId === marker.id ? " on" : ""}`}
-            style={{ left: point.x, top: point.y }}
-            title={clustered ? `${pin.count} signals` : `${marker.title} · ${marker.detail}`}
-            aria-label={clustered ? `${pin.count} nearby signals` : `${marker.title}, ${marker.layer}`}
-            onPointerDown={(event) => event.stopPropagation()}
-            onMouseEnter={() => onHover?.(clustered ? null : marker)}
-            onMouseLeave={() => onHover?.(null)}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (clustered) {
-                const nextZoom = pin.layer === "camera" ? Math.max(viewRef.current.zoom + 2, 9) : viewRef.current.zoom + 2;
-                flyTo({ lat: pin.lat, lon: pin.lon, zoom: Math.min(MAX_ZOOM, nextZoom) });
-                return;
-              }
-              onSelect(marker);
-            }}
-          >
-            {clustered ? <b>{pin.count}</b> : <SignalIcon marker={marker} />}
-            {clustered ? <span>{pin.count} signals</span> : atlas && selectedId === marker.id ? <span>{marker.title}</span> : atlas ? null : <span>{marker.title}</span>}
-          </button>
-        );
-      })}
-      <ul className="eye-legend">
-        {LEGEND.map((item) => (
-          <li key={item.label}>
-            <span style={{ color: item.color }}><LegendMark icon={item.icon} /></span>
-            {item.label}
-          </li>
-        ))}
-      </ul>
-      <div className="map-toolbar" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()}>
-        {onToggleFlights || onToggleCameras ? (
-          <div className="map-layers" role="group" aria-label="Map layers">
-            {onToggleFlights ? <button type="button" data-active={flightsOn} onClick={onToggleFlights}>Flights</button> : null}
-            {onToggleCameras ? <button type="button" data-active={camerasOn} onClick={onToggleCameras}>Cameras</button> : null}
-          </div>
-        ) : null}
-        {onMapStyle ? (
-          <div className="map-styles" role="group" aria-label="Map style">
-            {MAP_STYLES.map((item) => (
-              <button key={item.id} type="button" data-active={mapStyle === item.id} onClick={() => onMapStyle(item.id)}>{item.label}</button>
-            ))}
-          </div>
-        ) : null}
-      </div>
-      {loadingSignals ? <p className="map-loading" role="status">Loading live signals</p> : null}
-      {cameraOpen && cameraPop ? (
-        <aside
-          className="camera-pop"
-          style={{ left: cameraPop.left, top: cameraPop.top }}
-          onPointerDown={(event) => event.stopPropagation()}
-          onPointerUp={(event) => event.stopPropagation()}
-        >
-          <div className="camera-pop-head">
-            <strong>{cameraOpen.title}</strong>
-            <button type="button" aria-label="Close camera preview" onClick={() => setCameraPopClosed(cameraOpen.id)}><X size={16} strokeWidth={1.75} /></button>
-          </div>
-          <img src={cameraStillUrl(cameraOpen.still || "", Date.now())} alt={cameraOpen.title} />
-          <p>{cameraOpen.detail}</p>
-          <small>{cameraOpen.credit || "Public camera"}</small>
-        </aside>
-      ) : null}
-      <div className="eye-zoom" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()}>
-        <button type="button" aria-label="Recenter" title="Recenter" onClick={() => commit({ lat: center.lat, lon: center.lon, zoom: Math.max(viewRef.current.zoom, 4) })}>⌖</button>
-        <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => {
-          const rect = host.current?.getBoundingClientRect();
-          if (rect) applyZoom(1, rect.left + rect.width / 2, rect.top + rect.height / 2);
-        }}>+</button>
-        <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => {
-          const rect = host.current?.getBoundingClientRect();
-          if (rect) applyZoom(-1, rect.left + rect.width / 2, rect.top + rect.height / 2);
-        }}>−</button>
-      </div>
-      <p className="map-credit">{tileCredit(mapStyle)}</p>
-      {atlas ? null : <div className="eye-hud">
-        <span>{mode === "scan" ? "Earth scan" : mode === "street" ? "Street level" : mapStyle === "satellite" ? "Satellite" : "Map"} · {view.zoom.toFixed(1)} · {groundPixel(view.zoom)} · double-click zooms</span>
-        <strong>{readout ? readout.decimal : "Move across the map"}</strong>
-        <em>{readout ? readout.dms : "The crosshair is the locked coordinate"}</em>
-        <small>{tileCredit(mapStyle)}</small>
-      </div>}
-      {mode === "street" ? <StreetLevel lat={view.lat} lon={view.lon} /> : null}
-    </div>
-  );
-}
-
-const TileLayer = memo(function TileLayer({
-  tiles,
-  span,
-}: {
-  tiles: { key: string; href: string; fallback: string; proxy: string; left: number; top: number }[];
-  span: number;
-}) {
-  return tiles.map((tile) => (
-    <img
-      key={tile.key}
-      src={tile.href}
-      alt=""
-      draggable={false}
-      decoding="async"
-      loading="eager"
-      style={{ left: Math.floor(tile.left), top: Math.floor(tile.top), width: Math.ceil(span) + 1, height: Math.ceil(span) + 1 }}
-      onError={(event) => {
-        const image = event.currentTarget;
-        if (image.dataset.proxy === "1") return;
-        if (image.dataset.retry !== "1") {
-          image.dataset.retry = "1";
-          image.src = tile.fallback;
-          return;
-        }
-        image.dataset.proxy = "1";
-        image.src = tile.proxy;
-      }}
-    />
-  ));
-});
-
-function StreetLevel({ lat, lon }: { lat: number; lon: number }) {
-  const keyLat = lat.toFixed(3);
-  const keyLon = lon.toFixed(3);
-  const [state, setState] = useState<"load" | "ready" | "soon">("load");
-  const [shot, setShot] = useState<{ image: string; shot: string; credit: string } | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      setState("load");
-      fetch(`/api/street?lat=${keyLat}&lon=${keyLon}`, { signal: controller.signal, cache: "no-store" })
-        .then((response) => (response.ok ? response.json() : null))
-        .then((data: { status?: string; image?: string; shot?: string; credit?: string } | null) => {
-          if (!data || data.status !== "ready" || !data.image) {
-            setShot(null);
-            setState("soon");
-            return;
-          }
-          setShot({ image: data.image, shot: data.shot || "", credit: data.credit || "KartaView contributors, CC BY-SA" });
-          setState("ready");
-        })
-        .catch((error: { name?: string }) => {
-          if (error?.name === "AbortError") return;
-          setShot(null);
-          setState("soon");
-        });
-    }, 400);
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [keyLat, keyLon]);
-
-  if (state !== "ready" || !shot) return null;
-  return (
-    <aside className="street-view">
-      <img src={shot.image} alt="Street-level photo nearest this point" />
-      <p>{`${shot.shot} · ${shot.credit}`}</p>
-    </aside>
-  );
 }
 
 function Globe({
@@ -1097,3 +1086,5 @@ function Globe({
     </div>
   );
 }
+
+export { Globe };

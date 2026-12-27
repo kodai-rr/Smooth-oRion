@@ -43,6 +43,15 @@ The inventory is generated from the production npm lockfile, so the same notices
 | @img/sharp-win32-arm64 | 0.35.5 | Apache-2.0 AND LGPL-3.0-or-later |
 | @img/sharp-win32-ia32 | 0.35.5 | Apache-2.0 AND LGPL-3.0-or-later |
 | @img/sharp-win32-x64 | 0.35.5 | Apache-2.0 AND LGPL-3.0-or-later |
+| @mapbox/jsonlint-lines-primitives | 2.0.3 | MIT |
+| @mapbox/point-geometry | 1.1.0 | ISC |
+| @mapbox/tiny-sdf | 2.3.0 | BSD-2-Clause |
+| @mapbox/unitbezier | 1.0.0 | BSD-2-Clause |
+| @mapbox/vector-tile | 3.0.0 | BSD-3-Clause |
+| @maplibre/geojson-vt | 7.1.1 | ISC |
+| @maplibre/maplibre-gl-style-spec | 27.7.0 | ISC |
+| @maplibre/mlt | 1.6.1 | (MIT OR Apache-2.0) |
+| @maplibre/vt-pbf | 4.3.5 | MIT |
 | @next/env | 15.5.28 | MIT |
 | @next/swc-darwin-arm64 | 15.5.28 | MIT |
 | @next/swc-darwin-x64 | 15.5.28 | MIT |
@@ -69,11 +78,13 @@ The inventory is generated from the production npm lockfile, so the same notices
 | @swc/helpers | 0.5.15 | Apache-2.0 |
 | @trystero-p2p/core | 0.26.0 | MIT |
 | @trystero-p2p/nostr | 0.26.0 | MIT |
+| @types/geojson | 7946.0.16 | MIT |
 | @types/node | 22.20.5 | MIT |
 | @types/react | 19.3.0 | MIT |
 | adm-zip | 0.6.1 | MIT |
 | argparse | 2.0.1 | Python-2.0 |
 | astronomy-engine | 2.1.19 | MIT |
+| bidi-js | 1.1.0 | MIT |
 | builder-util-runtime | 9.3.1 | MIT |
 | caniuse-lite | 1.0.30001816 | CC-BY-4.0 |
 | client-only | 0.0.1 | MIT |
@@ -82,12 +93,14 @@ The inventory is generated from the production npm lockfile, so the same notices
 | define-data-property | 1.1.4 | MIT |
 | define-properties | 1.2.1 | MIT |
 | detect-libc | 2.1.2 | Apache-2.0 |
+| earcut | 3.3.0 | ISC |
 | electron-updater | 6.6.2 | MIT |
 | es-define-property | 1.0.1 | MIT |
 | es-errors | 1.3.0 | MIT |
 | escape-string-regexp | 4.0.0 | MIT |
 | flatbuffers | 25.9.23 | Apache-2.0 |
 | fs-extra | 10.1.0 | MIT |
+| gl-matrix | 3.4.4 | MIT |
 | global-agent | 4.1.8 | BSD-3-Clause |
 | globalthis | 1.0.4 | MIT |
 | gopd | 1.2.0 | MIT |
@@ -96,26 +109,36 @@ The inventory is generated from the production npm lockfile, so the same notices
 | has-property-descriptors | 1.0.2 | MIT |
 | hls.js | 1.6.13 | Apache-2.0 |
 | js-yaml | 4.3.2 | MIT |
+| json-stringify-pretty-compact | 4.0.0 | MIT |
 | jsonfile | 6.2.1 | MIT |
+| kdbush | 4.1.0 | ISC |
 | lazy-val | 1.0.5 | MIT |
 | lodash.escaperegexp | 4.1.2 | MIT |
 | lodash.isequal | 4.5.0 | MIT |
 | long | 5.3.2 | Apache-2.0 |
 | lucide-react | 1.57.0 | ISC |
+| maplibre-gl | 6.23.1 | BSD-3-Clause |
 | matcher | 4.0.0 | MIT |
+| minimist | 1.2.8 | MIT |
 | ms | 2.1.3 | MIT |
+| murmurhash-js | 1.0.0 | MIT |
 | nanoid | 3.3.20 | MIT |
 | next | 15.5.28 | MIT |
 | object-keys | 1.1.1 | MIT |
 | onnxruntime-common | 1.30.0 | MIT |
 | onnxruntime-node | 1.30.0 | MIT |
 | onnxruntime-web | 1.31.0-dev.20260914-8d85527a0 | MIT |
+| pbf | 5.2.1 | BSD-3-Clause |
 | picocolors | 1.1.1 | ISC |
 | platform | 1.3.6 | MIT |
 | postcss | 8.4.31 | MIT |
+| potpack | 2.1.0 | ISC |
 | protobufjs | 7.6.6 | BSD-3-Clause |
+| protocol-buffers-schema | 3.6.1 | MIT |
+| quickselect | 3.0.0 | ISC |
 | react | 19.3.1 | MIT |
 | react-dom | 19.3.1 | MIT |
+| require-from-string | 2.0.2 | MIT |
 | satellite.js | 5.0.0 | MIT |
 | sax | 1.6.1 | BlueOak-1.0.0 |
 | scheduler | 0.28.0 | MIT |
@@ -125,11 +148,13 @@ The inventory is generated from the production npm lockfile, so the same notices
 | source-map-js | 1.2.2 | BSD-3-Clause |
 | styled-jsx | 5.1.6 | MIT |
 | tiny-typed-emitter | 2.1.0 | MIT |
+| tinyqueue | 3.0.0 | ISC |
 | trystero | 0.26.0 | MIT |
 | tslib | 2.8.1 | 0BSD |
 | type-fest | 0.20.2 | (MIT OR CC0-1.0) |
 | undici-types | 6.21.0 | MIT |
 | universalify | 2.0.1 | MIT |
+| zustand | 5.1.1 | MIT |
 
 ## Android libraries
 

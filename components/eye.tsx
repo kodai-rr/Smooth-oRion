@@ -77,6 +77,7 @@ export default function Eye({
   const [places, setPlaces] = useState<{ name: string; detail: string; lat: number; lon: number }[]>([]);
   const [seeking, setSeeking] = useState(false);
   const [aim, setAim] = useState<{ lat: number; lon: number; zoom?: number } | null>(null);
+  const [cameraTick, setCameraTick] = useState(0);
   const [sheet, setSheet] = useState<"track" | "live" | "facts">("track");
   const [pane, setPane] = useState<"signals" | "inspector">("signals");
   const [sky, setSky] = useState<SkyFeed | null>(null);
@@ -87,11 +88,15 @@ export default function Eye({
     if (!jump) return;
     setBox(jump.box);
     setAim({ lat: jump.lat, lon: jump.lon, zoom: 6 });
+    setCameraTick((value) => value + 1);
     setScope("ground");
   }, [jump]);
+  const boxReady = useRef(false);
   useEffect(() => {
     const next = EYE_BOXES.find((item) => item.id === box) ?? EYE_BOXES[0];
     setCamera({ lat: (next.lamin + next.lamax) / 2, lon: (next.lomin + next.lomax) / 2 });
+    if (boxReady.current) setCameraTick((value) => value + 1);
+    boxReady.current = true;
   }, [box]);
 
   useEffect(() => {
@@ -156,6 +161,7 @@ export default function Eye({
   useEffect(() => {
     if (!follow || !picked) return;
     setAim({ lat: picked.lat, lon: picked.lon });
+    setCameraTick((value) => value + 1);
   }, [follow, picked]);
   useEffect(() => {
     if (!picked || (picked.layer !== "flight" && picked.layer !== "military")) {
@@ -294,6 +300,7 @@ export default function Eye({
     setPicked(marker);
     setFix(null);
     setAim({ lat: marker.lat, lon: marker.lon, zoom: focusZoom(marker.layer) });
+    setCameraTick((value) => value + 1);
     setSheet("track");
     setPane("inspector");
     setPanels(true);
@@ -306,6 +313,7 @@ export default function Eye({
     setPicked(marker);
     setFix(null);
     setAim({ lat: spot.lat, lon: spot.lon, zoom: 12 });
+    setCameraTick((value) => value + 1);
     setSheet("track");
     setPane("inspector");
     setPanels(true);
@@ -338,10 +346,16 @@ export default function Eye({
             onStreet={world === "Earth" ? () => { setScope("ground"); setMode("street"); } : undefined}
           />
           )
-        ) : (
+        ) : null}
+        <div className="eye-map-keep" hidden={scope !== "ground"}>
         <EyeMap
           mode={mode}
           center={aim ?? camera}
+          cameraTick={cameraTick}
+          follow={follow}
+          fullView={planet}
+          onFollowRelease={() => setFollow(false)}
+          onFullView={(next) => onPlanet?.(next)}
           markers={picked && !visible.some((marker) => marker.id === picked.id) ? [picked, ...visible] : visible}
           routes={[
             ...(layers.has("lane") ? SEA_LANES : []),
@@ -374,7 +388,7 @@ export default function Eye({
             setPanels(true);
           }}
         />
-        )}
+        </div>
         {panels ? (
         <div className="tracker-side">
           <header className="tracker-side-head">
@@ -538,7 +552,11 @@ export default function Eye({
                       </dl>
                       <p className="note">{route?.found ? "Airport route is from the public callsign standing data." : "This live feed gives position, heading, and track. Filed origin and destination airports are shown only when the public route lookup has them."}</p>
                       <button type="button" className="tracker-go" data-active={follow} onClick={() => setFollow((value) => !value)}>{follow ? "Following" : "Follow aircraft"}</button>
-                      <button type="button" className="tracker-go secondary-go" onClick={() => picked && setAim({ lat: picked.lat, lon: picked.lon, zoom: focusZoom(picked.layer) })}>Focus on map</button>
+                      <button type="button" className="tracker-go secondary-go" onClick={() => {
+                        if (!picked) return;
+                        setAim({ lat: picked.lat, lon: picked.lon, zoom: focusZoom(picked.layer) });
+                        setCameraTick((value) => value + 1);
+                      }}>Focus on map</button>
                     </div>
                   ) : null}
                   <div className="track-pair">
@@ -568,7 +586,7 @@ export default function Eye({
                   <>
                     <div className="tracker-pills">
                       {EYE_BOXES.map((item) => (
-                        <button key={item.id} type="button" className="ghost" data-active={box === item.id} onClick={() => { setBox(item.id); setPicked(null); setFix(null); setAim(null); setPane("signals"); }}>{item.label}</button>
+                        <button key={item.id} type="button" className="ghost" data-active={box === item.id} onClick={() => { setBox(item.id); setPicked(null); setFix(null); setAim(null); setFollow(false); setPane("signals"); }}>{item.label}</button>
                       ))}
                     </div>
                     <div className="tracker-pills">
