@@ -1,18 +1,26 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Activity, Bell, Cpu, Flame, FlaskConical, Gamepad2, Globe, HardDrive, MessageCircle, MessageSquare, Plus, Radio, Rocket, Settings, Shield, Trash2, Users, Zap, type LucideIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Activity, Bell, Cpu, Flame, FlaskConical, Gamepad2, Globe, HardDrive, MessageCircle, MessageSquare, PenLine, Plus, Radio, Rocket, Settings, Shield, Trash2, Users, Zap, type LucideIcon } from "lucide-react";
+import type { Headline, Leaning, StoryCluster } from "@/lib/news";
+import NewsBoard from "./news-board";
+import type { WatchedStation } from "@/lib/watched";
 import { binOverLimit, clearTempAndCache, formatStore, measureAppStorage, STORAGE_EVENT, type StorageSlice } from "@/lib/app-storage";
 import { loadFriends, loadGroups, loadPortraits, readChat, type KeptFriend, type KeptGroup } from "@/lib/chat-keep";
 import { smonHandle } from "@/lib/smon";
 import { loadDashEvents, loadPeerSamples, noteDashEvent, type DashEvent, type PeerSample } from "@/lib/dash-live";
-import { ACTIVITY_EVENT, activityAutosaveOn, downloadActivityLog, loadActivityLog, setActivityAutosave, type ActivityEntry } from "@/lib/activity-log";
+import { ACTIVITY_EVENT, activityAutosaveOn, activityMatrixOn, activityStatusTone, downloadActivityCsv, downloadActivityLog, isDiagnosticEntry, isFrameworkNoise, isIntegrationEntry, loadActivityLog, pullServerTraces, setActivityAutosave, setActivityMatrix, type ActivityEntry } from "@/lib/activity-log";
+import { APPEARANCE_EVENT } from "@/lib/appearance";
 import { TOPIC_LABEL, loadDiscussions, loadFollowed, loadGone, loadHidden, loadPrivacy, type Discussion, type Topic } from "@/lib/global-chat";
 import { loadFollowedPeople } from "@/lib/follow-people";
 import { measureLiveNetwork, probeNat, type LiveRoom, type QualityRank } from "@/lib/net-measure";
 import OrionMark from "./orion-mark";
+import { OrionIcon } from "./orion-icons";
+import GrokSend from "./grok-send";
+import GlassBox from "./glass-box";
 
-type View = "dashboard" | "room" | "global" | "stations" | "eye" | "account" | "linking" | "preferences" | "updates";
+type View = "dashboard" | "desk" | "room" | "global" | "stations" | "eye" | "account" | "linking" | "preferences" | "updates";
+type RecentTrack = { title: string; artists: string; art?: string; url: string; playedAt: string };
 
 type Release = { tag: string; name: string; notes: string; url: string; publishedAt?: string };
 
@@ -42,7 +50,7 @@ const TOPIC_TONE: Record<Topic, string> = {
 
 function stamp(at: number) {
   if (!at) return "";
-  return new Date(at).toLocaleString("en-SG", { timeZone: "Asia/Singapore", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 function PeerChart({ samples }: { samples: PeerSample[] }) {
@@ -71,15 +79,31 @@ function PeerChart({ samples }: { samples: PeerSample[] }) {
 
 export default function Dashboard({
   name,
+  named,
   network,
   updateInfo,
+  watched,
+  recentTracks,
+  nowPlaying,
+  modelReady,
+  xConnected,
+  grokReady,
+  onWatch,
   onOpen,
   onFriend,
   onDash,
 }: {
   name: string;
+  named: boolean;
   network: { on: boolean; peers: number; since: number | null; privateNet: boolean; people: { id: string; name: string }[] };
   updateInfo: { current: string; updateAvailable: boolean; error?: string; latest: Release | null; releases?: Release[] } | null;
+  watched: WatchedStation[];
+  recentTracks: RecentTrack[];
+  nowPlaying: string;
+  modelReady: boolean;
+  xConnected: boolean;
+  grokReady: boolean;
+  onWatch: (id: string) => void;
   onOpen: (view: View) => void;
   onFriend: (room: string) => void;
   onDash: (action: "dm" | "group" | "open-group" | "discussion" | "connect", id?: string) => void;
@@ -103,6 +127,18 @@ export default function Dashboard({
   const [quality, setQuality] = useState("Measuring…");
   const [qualityTone, setQualityTone] = useState<QualityRank>("measuring");
   const [nat, setNat] = useState("Measuring…");
+  const [headlines, setHeadlines] = useState<Headline[]>([]);
+  const [newsPaused, setNewsPaused] = useState(false);
+  const [clusters, setClusters] = useState<StoryCluster[]>([]);
+  const [balance, setBalance] = useState<{ id: Leaning; label: string; count: number; share: number }[]>([]);
+  const [logQuery, setLogQuery] = useState("");
+  const [logKind, setLogKind] = useState("all");
+  const [logStatus, setLogStatus] = useState("all");
+  const [openLog, setOpenLog] = useState("");
+  const [matrix, setMatrix] = useState(false);
+  const [freshIds, setFreshIds] = useState<string[]>([]);
+  const knownLogIds = useRef<Set<string>>(new Set());
+  const logReady = useRef(false);
 
   useEffect(() => {
     let gone = false;
@@ -140,6 +176,7 @@ export default function Dashboard({
     let probedAt = 0;
     const tick = async () => {
       const room = (window as Window & { __orionPeerRoom?: () => LiveRoom | null }).__orionPeerRoom?.() || null;
+      if (document.visibilityState === "hidden") return;
       const live = await measureLiveNetwork(room);
       if (gone) return;
       setQuality(live.quality);
@@ -154,7 +191,7 @@ export default function Dashboard({
       }
     };
     void tick();
-    const timer = window.setInterval(() => void tick(), 2000);
+    const timer = window.setInterval(() => void tick(), 5000);
     return () => {
       gone = true;
       window.clearInterval(timer);
@@ -215,8 +252,14 @@ export default function Dashboard({
     const applySamples = () => setSamples(loadPeerSamples());
     const applyEvents = () => setEvents(loadDashEvents());
     const applyLog = () => {
-      setLog(loadActivityLog());
+      const next = loadActivityLog();
+      if (!logReady.current) {
+        knownLogIds.current = new Set(next.map((item) => item.id));
+        logReady.current = true;
+      }
+      setLog(next);
       setAutosave(activityAutosaveOn());
+      setMatrix(activityMatrixOn());
     };
     applySamples();
     applyEvents();
@@ -224,12 +267,32 @@ export default function Dashboard({
     window.addEventListener("orion-peer-samples", applySamples);
     window.addEventListener("orion-dash-events", applyEvents);
     window.addEventListener(ACTIVITY_EVENT, applyLog);
+    window.addEventListener(APPEARANCE_EVENT, applyLog);
+    void pullServerTraces();
+    const timer = window.setInterval(() => void pullServerTraces(), 15000);
     return () => {
+      window.clearInterval(timer);
       window.removeEventListener("orion-peer-samples", applySamples);
       window.removeEventListener("orion-dash-events", applyEvents);
       window.removeEventListener(ACTIVITY_EVENT, applyLog);
+      window.removeEventListener(APPEARANCE_EVENT, applyLog);
     };
   }, []);
+
+  useEffect(() => {
+    const ids = log.map((item) => item.id);
+    if (!logReady.current) {
+      knownLogIds.current = new Set(ids);
+      logReady.current = true;
+      return;
+    }
+    const fresh = ids.filter((id) => !knownLogIds.current.has(id));
+    knownLogIds.current = new Set(ids);
+    if (!fresh.length) return;
+    setFreshIds(fresh);
+    const timer = window.setTimeout(() => setFreshIds([]), 720);
+    return () => window.clearTimeout(timer);
+  }, [log]);
 
   const conversations = useMemo(() => {
     const rows = [
@@ -253,7 +316,50 @@ export default function Dashboard({
     return rows.sort((a, b) => b.at - a.at).slice(0, 5);
   }, [friends, groups, portraits, previews]);
 
+  useEffect(() => {
+    let gone = false;
+    const pullNews = () => {
+    const localOnly = window.localStorage.getItem("smooth-orion-local-only") === "on";
+    if (localOnly) {
+      setNewsPaused(true);
+      setHeadlines([]);
+      setClusters([]);
+      setBalance([]);
+      return;
+    }
+    setNewsPaused(false);
+    void fetch("/api/news", { cache: "no-store" }).then(async (response) => {
+      const body = response.ok ? await response.json().catch(() => null) as { headlines?: Headline[]; clusters?: StoryCluster[]; balance?: { id: Leaning; label: string; count: number; share: number }[]; paused?: boolean } | null : null;
+      if (!gone && body?.paused) setNewsPaused(true);
+      if (!gone) {
+        setHeadlines(Array.isArray(body?.headlines) ? body.headlines : []);
+        setClusters(Array.isArray(body?.clusters) ? body.clusters : []);
+        setBalance(Array.isArray(body?.balance) ? body.balance : []);
+      }
+    }).catch(() => {
+      if (!gone) {
+        setHeadlines([]);
+        setClusters([]);
+        setBalance([]);
+      }
+    });
+    };
+    pullNews();
+    window.addEventListener("orion-airgap", pullNews);
+    return () => {
+      gone = true;
+      window.removeEventListener("orion-airgap", pullNews);
+    };
+  }, []);
+
   const highlights = talks.slice(0, 4);
+  const setup = [
+    { id: "name", done: named, label: "Choose a permanent name", view: "account" as const },
+    { id: "global", done: network.on, label: "Join Global Chat", action: "connect" as const },
+    { id: "studio", done: modelReady, label: "Add a model for Studio", view: "linking" as const },
+    { id: "x", done: xConnected, label: "Connect X to publish", view: "linking" as const },
+  ];
+  const setupLeft = setup.filter((item) => !item.done);
   const latestSample = samples.length ? samples[samples.length - 1] : undefined;
   const directCount = friends.length;
   const groupCount = groups.length;
@@ -263,47 +369,72 @@ export default function Dashboard({
   return (
     <section className="ops" data-drawer={drawer ? "open" : "closed"}>
       <div className="ops-main">
-        <button type="button" className="ops-drawer" onClick={() => setDrawer((open) => !open)}>{drawer ? "Close network panel" : "Network panel"}</button>
+        <div className="ops-tools">
+          <button type="button" className="ops-drawer" onClick={() => setDrawer((open) => !open)}>{drawer ? "Close network panel" : "Network panel"}</button>
+          <GlassBox />
+          <button type="button" onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))}>Search</button>
+          <button type="button" onClick={() => window.dispatchEvent(new Event("orion-open-brief"))}>Brief</button>
+        </div>
         <article className="ops-welcome">
           <div>
             <h2>Welcome back, {name}</h2>
             <p>{connected ? "Connected on this device." : "Not connected from this device."} Figures here are local, not the whole network.</p>
             <div className="ops-actions">
-              <button type="button" className="ops-primary" onClick={() => onDash("dm")}><MessageCircle size={16} /> Start a New Chat</button>
-              <button type="button" onClick={() => onOpen("global")}><Globe size={16} /> Explore Global Chat</button>
-              <button type="button" onClick={() => onOpen("stations")}><Radio size={16} /> Open Live Streams</button>
+              <button type="button" className="ops-primary" onClick={() => onDash("dm")}><OrionIcon name="chat" size={16} /> Start a New Chat</button>
+              <button type="button" onClick={() => onOpen("desk")}><OrionIcon name="pen" size={16} /> Open Studio</button>
+              <button type="button" onClick={() => onOpen("global")}><OrionIcon name="globe" size={16} /> Explore Global Chat</button>
+              <button type="button" onClick={() => onOpen("stations")}><OrionIcon name="radio" size={16} /> Open Live Streams</button>
             </div>
           </div>
           <OrionMark className="ops-logo" />
         </article>
 
+        {setupLeft.length ? (
+          <article className="ops-card ops-setup">
+            <header>
+              <h2>Optional setup</h2>
+              <span>{setup.length - setupLeft.length} of {setup.length} done</span>
+            </header>
+            <ol>
+              {setup.map((item) => (
+                <li key={item.id} data-done={item.done ? "yes" : "no"}>
+                  <span>{item.label}</span>
+                  {item.done ? <em>Done</em> : (
+                    <button type="button" onClick={() => { if ("action" in item && item.action) onDash(item.action); else if ("view" in item) onOpen(item.view); }}>Open</button>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </article>
+        ) : null}
+
         <div className="ops-stats">
           <article>
-            <i><Users size={16} /></i>
+            <i><OrionIcon name="users" size={16} /></i>
             <span>Connected peers</span>
             <strong>{network.on ? network.peers : "—"}</strong>
             <em>{network.on ? "Seen from this device" : "Global chat is off"}</em>
           </article>
           <article>
-            <i><MessageSquare size={16} /></i>
+            <i><OrionIcon name="chat" size={16} /></i>
             <span>Active chats</span>
             <strong>{directCount + groupCount}</strong>
             <em>{directCount} direct · {groupCount} groups saved</em>
           </article>
           <article>
-            <i><Users size={16} /></i>
+            <i><OrionIcon name="users" size={16} /></i>
             <span>Followed peers</span>
             <strong>{followedPeers}</strong>
             <em>People followed in Global Chat</em>
           </article>
           <article>
-            <i><Globe size={16} /></i>
+            <i><OrionIcon name="globe" size={16} /></i>
             <span>Followed topics</span>
             <strong>{followed}</strong>
             <em>Topics followed in Global Chat</em>
           </article>
           <article>
-            <i><Bell size={16} /></i>
+            <i><OrionIcon name="bell" size={16} /></i>
             <span>New updates</span>
             <strong>{updateCount === null ? "—" : updateCount}</strong>
             <em>{updateInfo?.updateAvailable ? "Release available" : updateInfo?.error ? "Check unavailable" : "App and network"}</em>
@@ -313,7 +444,7 @@ export default function Dashboard({
         <div className="ops-split">
           <article className="ops-card">
             <header>
-              <h2><MessageSquare size={16} /> Recent conversations</h2>
+              <h2><OrionIcon name="chat" size={16} /> Recent conversations</h2>
               <button type="button" onClick={() => onOpen("room")}>View all</button>
             </header>
             {conversations.length ? (
@@ -331,11 +462,16 @@ export default function Dashboard({
                   </li>
                 ))}
               </ul>
-            ) : <p className="ops-note">No saved conversations on this device.</p>}
+            ) : (
+              <div className="ops-empty">
+                <p className="ops-note">No saved conversations on this device.</p>
+                <button type="button" onClick={() => onDash("dm")}>Start a chat</button>
+              </div>
+            )}
           </article>
           <article className="ops-card">
             <header>
-              <h2><Globe size={16} /> Global Chat highlights</h2>
+              <h2><OrionIcon name="globe" size={16} /> Global Chat highlights</h2>
               <button type="button" onClick={() => onOpen("global")}>View all</button>
             </header>
             {highlights.length ? (
@@ -356,13 +492,58 @@ export default function Dashboard({
                   );
                 })}
               </ul>
-            ) : <p className="ops-note">No discussions stored on this device. This is not the whole network.</p>}
+            ) : (
+              <div className="ops-empty">
+                <p className="ops-note">No discussions stored on this device. This is not the whole network.</p>
+                <button type="button" onClick={() => onOpen("global")}>Open Global Chat</button>
+              </div>
+            )}
           </article>
         </div>
 
-        <article className="ops-card ops-log">
+        <article className="ops-card watch-shelf">
           <header>
-            <h2><Activity size={16} /> Activity log</h2>
+            <h2><OrionIcon name="radio" size={16} /> Continue watching</h2>
+            <button type="button" onClick={() => onOpen("stations")}>Browse</button>
+          </header>
+          {watched.length ? (
+            <div className="watch-rail">
+              {watched.map((item) => (
+                <button key={item.id} type="button" className="watch-card" onClick={() => onWatch(item.id)}>
+                  <span className="watch-art" aria-hidden="true"><OrionIcon name="radio" size={18} /></span>
+                  <span className="ops-row-copy">
+                    <strong>{item.title}</strong>
+                    <em>{item.group || item.kind || "Live stream"}</em>
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : <p className="ops-note">Play a stream and it will show up here.</p>}
+        </article>
+        <NewsBoard headlines={headlines} clusters={clusters} balance={balance} paused={newsPaused} />
+
+        {nowPlaying || recentTracks.length ? (
+          <article className="ops-card">
+            <header>
+              <h2>Listening</h2>
+              <button type="button" onClick={() => onOpen("linking")}>Spotify</button>
+            </header>
+            {nowPlaying ? <p>{nowPlaying}</p> : null}
+            {recentTracks.length ? (
+              <ul className="ops-tracks">
+                {recentTracks.slice(0, 5).map((item) => (
+                  <li key={`${item.url}-${item.playedAt}`}>
+                    <a href={item.url} target="_blank" rel="noreferrer">{item.title} · {item.artists}</a>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </article>
+        ) : null}
+
+        <article className="ops-card ops-log" data-matrix={matrix ? "on" : "off"}>
+          <header>
+            <h2><OrionIcon name="activity" size={16} /> Activity log</h2>
             <div className="ops-log-actions">
               <button
                 type="button"
@@ -372,23 +553,77 @@ export default function Dashboard({
               >
                 {autosave ? "Autosave on close: on" : "Autosave on close: off"}
               </button>
+              <button
+                type="button"
+                className="ops-log-save"
+                aria-pressed={matrix}
+                onClick={() => setMatrix(setActivityMatrix(!matrix))}
+              >
+                {matrix ? "Matrix mode: on" : "Matrix mode: off"}
+              </button>
               <button type="button" className="ops-log-save" onClick={() => downloadActivityLog()}>
-                Download saved logs
+                Download JSON
+              </button>
+              <button type="button" className="ops-log-save" onClick={() => downloadActivityCsv()}>
+                Download CSV
               </button>
             </div>
           </header>
-          <p className="ops-note">This device records navigation, clicks, typing, settings, sends, uploads, and traffic it can actually see. Secret fields stay hidden. Byte counts appear only when a file size is known. The log autosaves when this window or app closes.</p>
+          <p className="ops-note">This device records outbound network calls, integration and webhook results, errors, and key session or update events. Each network row keeps host, resolved IP when the server made the call, method, route, status, and latency. Clicks and typing are not recorded. Tokens and secret fields stay hidden.</p>
+          <div className="ops-log-tools">
+            <input value={logQuery} placeholder="Search host, route, or text" aria-label="Search activity log" onChange={(event) => setLogQuery(event.target.value)} />
+            <select value={logKind} aria-label="Filter activity category" onChange={(event) => setLogKind(event.target.value)}>
+              <option value="all">All categories</option>
+              <option value="network">Network</option>
+              <option value="integration">Integrations</option>
+              <option value="error">Errors</option>
+              <option value="session">Session</option>
+              <option value="update">Updates</option>
+              <option value="connection">Connections</option>
+              <option value="peer">Peers</option>
+            </select>
+            <select value={logStatus} aria-label="Filter activity status" onChange={(event) => setLogStatus(event.target.value)}>
+              <option value="all">All statuses</option>
+              <option value="ok">Success</option>
+              <option value="bad">Failed</option>
+            </select>
+          </div>
           {log.length ? (
             <ol className="ops-log-list">
-              {log.slice().reverse().map((item) => (
-                <li key={item.id}>
-                  <time>{stamp(item.at)}</time>
-                  <b data-dir={item.dir}>{item.dir === "in" ? "IN" : item.dir === "out" ? "OUT" : "LOCAL"}</b>
-                  <em>{item.kind}</em>
-                  <span>
-                    <strong>{item.text}</strong>
-                    {item.detail ? <small>{item.detail}</small> : null}
-                  </span>
+              {log.slice().reverse().filter((item) => {
+                if (!isDiagnosticEntry(item)) return false;
+                if (isFrameworkNoise(item.route || "", `${item.text} ${item.detail}`)) return false;
+                const hay = `${item.text} ${item.detail} ${item.host || ""} ${item.route || ""} ${item.ip || ""}`.toLowerCase();
+                if (logQuery.trim() && !hay.includes(logQuery.trim().toLowerCase())) return false;
+                if (logKind === "integration" && !isIntegrationEntry(item)) return false;
+                if (logKind === "error" && item.kind !== "error" && item.status !== 0 && !(typeof item.status === "number" && item.status >= 400)) return false;
+                if (logKind !== "all" && logKind !== "integration" && logKind !== "error" && item.kind !== logKind) return false;
+                if (logStatus === "ok" && !(typeof item.status === "number" && item.status >= 200 && item.status < 400)) return false;
+                if (logStatus === "bad" && !(item.status === 0 || (typeof item.status === "number" && item.status >= 400))) return false;
+                return true;
+              }).map((item) => (
+                <li key={item.id} data-fresh={freshIds.includes(item.id) ? "1" : "0"} data-tone={item.kind === "error" || item.status === 0 ? "bad" : activityStatusTone(item.status)}>
+                  <button type="button" className="ops-log-row" aria-expanded={openLog === item.id} onClick={() => setOpenLog((value) => value === item.id ? "" : item.id)}>
+                    <time>{stamp(item.at)}</time>
+                    <b data-dir={item.dir}>{item.dir === "in" ? "IN" : item.dir === "out" ? "OUT" : "LOCAL"}</b>
+                    <em>{item.kind}</em>
+                    <i className="ops-log-status" data-tone={item.kind === "error" || item.status === 0 ? "bad" : activityStatusTone(item.status)}>{item.status == null ? "—" : item.status}</i>
+                    <span>
+                      <strong>{item.text}</strong>
+                      {item.detail ? <small>{item.detail}</small> : null}
+                    </span>
+                  </button>
+                  {openLog === item.id ? (
+                    <dl className="ops-log-detail">
+                      <div><dt>Host</dt><dd>{item.host || "—"}</dd></div>
+                      <div><dt>IP</dt><dd>{item.ip || "Not resolved in the browser"}</dd></div>
+                      <div><dt>Method</dt><dd>{item.method || "—"}</dd></div>
+                      <div><dt>Route</dt><dd>{item.route || "—"}</dd></div>
+                      <div><dt>Status</dt><dd>{item.status == null ? "—" : item.status}</dd></div>
+                      <div><dt>Duration</dt><dd>{item.ms == null ? "—" : `${item.ms} ms`}</dd></div>
+                      <div><dt>Summary</dt><dd>{item.summary || item.detail || "—"}</dd></div>
+                    </dl>
+                  ) : null}
                 </li>
               ))}
             </ol>
@@ -415,34 +650,36 @@ export default function Dashboard({
         </article>
 
         <article className="ops-card ops-quick-card">
-          <header><h2><Zap size={16} /> Quick actions</h2></header>
+          <header><h2><OrionIcon name="zap" size={16} /> Quick actions</h2></header>
           <div className="ops-quick">
-            <button type="button" onClick={() => onDash("dm")}><MessageCircle size={18} /> New direct message</button>
-            <button type="button" onClick={() => onDash("group")}><Users size={18} /> Create group</button>
-            <button type="button" onClick={() => onOpen("stations")}><Plus size={18} /> New live stream</button>
-            <button type="button" onClick={() => onOpen("preferences")}><Settings size={18} /> App settings</button>
+            <button type="button" onClick={() => onDash("dm")}><OrionIcon name="chat" size={18} /> New direct message</button>
+            <button type="button" onClick={() => onDash("group")}><OrionIcon name="users" size={18} /> Create group</button>
+            <button type="button" onClick={() => onOpen("stations")}><OrionIcon name="radio" size={18} /> Browse live streams</button>
+            <button type="button" onClick={() => onOpen("desk")}><OrionIcon name="pen" size={18} /> Write in Studio</button>
+            <GrokSend ready={grokReady} kind="summary" title="Dashboard" text={`Smooth Orion dashboard for ${name}. Model ${modelReady ? "ready" : "not linked"}. X ${xConnected ? "connected" : "not connected"}.`} onNeedLink={() => onOpen("linking")} />
+            <button type="button" onClick={() => onOpen("preferences")}><OrionIcon name="settings" size={18} /> App settings</button>
           </div>
         </article>
       </div>
 
       <aside className="ops-side">
         <article className="ops-card">
-          <header><h2><Radio size={16} /> Network status</h2></header>
+          <header><h2><OrionIcon name="radio" size={16} /> Network status</h2></header>
           <p className={connected ? "ops-good" : "ops-muted"}>{network.on ? "Global chat connected" : "Global chat disconnected"} · {network.privateNet ? "Private chats on" : "Private chats off"}</p>
           <PeerChart samples={samples} />
           <p className="ops-note">{latestSample ? `${latestSample.peers} peers now, saved on this device` : "No peer history yet"}</p>
           <dl>
-            <div><dt><Users size={14} /> Peers seen here</dt><dd>{network.on ? network.peers : "—"}</dd></div>
-            <div className="ops-quality"><dt><Activity size={14} /> Network quality</dt><dd data-rank={qualityTone}>{quality}</dd></div>
-            <div><dt><Shield size={14} /> NAT</dt><dd>{nat}</dd></div>
+            <div><dt><OrionIcon name="users" size={14} /> Peers seen here</dt><dd>{network.on ? network.peers : "—"}</dd></div>
+            <div className="ops-quality"><dt><OrionIcon name="activity" size={14} /> Network quality</dt><dd data-rank={qualityTone}>{quality}</dd></div>
+            <div><dt><OrionIcon name="shield" size={14} /> NAT</dt><dd>{nat}</dd></div>
           </dl>
           <button type="button" className="ops-primary" onClick={() => onDash("connect")}>{network.on ? "Reconnect" : "Connect"}</button>
         </article>
         <article className="ops-card">
-          <header><h2><Activity size={16} /> Recent activity</h2></header>
+          <header><h2><OrionIcon name="activity" size={16} /> Recent activity</h2></header>
           {log.length ? (
             <ul className="ops-activity">
-              {log.slice().reverse().slice(0, 6).map((item) => (
+              {log.slice().reverse().filter((item) => isDiagnosticEntry(item)).slice(0, 6).map((item) => (
                 <li key={item.id}><span>{item.text}</span><time>{stamp(item.at)}</time></li>
               ))}
             </ul>
@@ -455,12 +692,12 @@ export default function Dashboard({
           ) : <p className="ops-note">No local events stored yet.</p>}
         </article>
         <article className="ops-card">
-          <header><h2><Rocket size={16} /> Updates and announcements</h2></header>
+          <header><h2><OrionIcon name="rocket" size={16} /> Updates and announcements</h2></header>
           {updateInfo?.latest ? (
             <p><strong>{updateInfo.latest.name || updateInfo.latest.tag}</strong> {updateInfo.updateAvailable ? "is available." : "is the current release."}</p>
-          ) : <p className="ops-note">{updateInfo?.error || "No release metadata yet."}</p>}
+          ) : <p className="ops-note">{updateInfo?.error || (updateInfo ? `This device is on ${updateInfo.current}.` : "Checking this release.")}</p>}
           {updateInfo?.latest?.notes ? <p className="ops-note">{updateInfo.latest.notes.slice(0, 280)}</p> : null}
-          <button type="button" onClick={() => onOpen("updates")}>Open updates</button>
+          <button type="button" onClick={() => onOpen("updates")}>Open About</button>
         </article>
       </aside>
       {clearAsk ? (

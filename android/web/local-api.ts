@@ -1,9 +1,11 @@
 import { captionFromAudio, captionKeys } from "@/lib/captions";
 import { eyePicture } from "@/lib/eye";
+import { safetyPicture } from "@/lib/safety-feed";
 import { isCatalogId, listChannels, resolveChannel, type CatalogSource } from "@/lib/iptv";
 import { completeChat } from "@/lib/llm";
 import { modelLabel, modelTier, PROVIDER_IDS, safeModel, safeProvider, type ProviderId } from "@/lib/models";
-import { headlinesFromRss } from "@/lib/news";
+import { loadHeadlines } from "@/lib/news";
+import { cachedUpdateStatus } from "@/lib/update-check";
 import { allowedGifUrl, GIF_BYTES } from "@/lib/reaction";
 import { skyFeed } from "@/lib/sky";
 import { bump, emptyStats } from "@/lib/stats";
@@ -108,11 +110,26 @@ function present(data: SessionData) {
     spotifySource: data.spotifyClientId?.trim() ? "saved" : null,
     spotifyConnected: Boolean(data.spotify?.accessToken && data.spotify.user),
     spotifyUser: data.spotify?.user ?? null,
+    googleConnected: Boolean(data.google?.sub && data.google.email),
+    googleUser: data.google
+      ? {
+          sub: data.google.sub,
+          email: data.google.email,
+          name: data.google.name,
+          picture: data.google.picture,
+          linkedAt: data.google.linkedAt,
+        }
+      : null,
     user: data.x?.user ?? null,
     posts: data.posts ?? [],
     stats: data.stats ?? emptyStats(),
     callbackUrl: `${location.origin}/api/x/callback`,
     spotifyCallbackUrl: `${location.origin}/api/spotify/callback`,
+    googleCallbackUrl: `${location.origin}/api/google/callback`,
+    grokBotConfigured: Boolean(data.grokWebhookUrl && data.grokWebhookToken),
+    mcpEnabled: Boolean(data.mcpEnabled && data.mcpToken),
+    mcpUrl: `${location.origin}/api/mcp`,
+    notes: data.notes ?? [],
   };
 }
 
@@ -217,9 +234,11 @@ async function handleApi(url: URL, init?: RequestInit) {
     }
     return json({ connected: Boolean(data.spotify?.accessToken), playing: null, recent: [] });
   }
-  if (path === "/api/x/logout" || path === "/api/spotify/logout") {
-    if (phone) return json(await phonePatch(JSON.stringify({ logout: path.startsWith("/api/x") ? "x" : "spotify" })));
-    if (path.startsWith("/api/x")) delete data.x;
+  if (path === "/api/x/logout" || path === "/api/spotify/logout" || path === "/api/google/logout") {
+    const which = path.startsWith("/api/x") ? "x" : path.startsWith("/api/google") ? "google" : "spotify";
+    if (phone) return json(await phonePatch(JSON.stringify({ logout: which })));
+    if (which === "x") delete data.x;
+    else if (which === "google") delete data.google;
     else delete data.spotify;
     await saveSession(data);
     return json(present(data));
@@ -233,11 +252,9 @@ async function handleApi(url: URL, init?: RequestInit) {
   }
   if (path === "/api/news") {
     try {
-      const response = await fetch("https://feeds.bbci.co.uk/news/world/rss.xml");
-      const headlines = response.ok ? headlinesFromRss(await response.text()) : [];
-      return json({ headlines });
+      return json(await loadHeadlines());
     } catch {
-      return json({ headlines: [] });
+      return json({ headlines: [], clusters: [], balance: [], sources: [] });
     }
   }
   if (path === "/api/stations") {
@@ -263,15 +280,21 @@ async function handleApi(url: URL, init?: RequestInit) {
   if (path === "/api/eye") {
     try { return json(await eyePicture(url.searchParams.get("box"))); } catch (error) { return json({ error: error instanceof Error ? error.message : "The eye is unavailable." }, 502); }
   }
+  if (path === "/api/safety") {
+    try { return json(await safetyPicture(false)); } catch { return json(await safetyPicture(true)); }
+  }
   if (path === "/api/place") return json({ places: await places(url.searchParams.get("q") || "") });
   if (path === "/api/street") return json(await street(url));
   if (path === "/api/reactions") return json({ gifs: await gifs(url.searchParams.get("q") || "reaction") });
   if (path === "/api/tile") return tile(url);
-  if (path === "/api/update" && method === "GET") return updateStatus();
+  if (path === "/api/update" && method === "GET") {
+    const force = url.searchParams.get("force") === "1";
+    return json(await cachedUpdateStatus(() => updateStatus(), force));
+  }
   if (path === "/api/update" && method === "POST") return installUpdate(init);
   if (path === "/api/grok" && method === "POST") return grok(data, init);
   if (path === "/api/captions" && method === "POST") return captions(data, init);
-  if (path === "/api/x/connect" || path === "/api/spotify/connect") return signInPage();
+  if (path === "/api/x/connect" || path === "/api/spotify/connect" || path === "/api/google/connect") return signInPage();
   return json({ error: surface === "windows" ? "That action is not available in this app." : "That action is not available on this phone." }, 404);
 }
 
@@ -319,17 +342,18 @@ async function updateStatus() {
   try {
     const list = await releases();
     const latest = list.find((item) => newer(item.tag, current)) ?? null;
-    return json({ current, latest, releases: list.slice(0, 5), updateAvailable: Boolean(latest), repo: UPDATE_REPO, scheme: ADDRESS_SCHEME });
+    return { current, latest, releases: list.slice(0, 5), updateAvailable: Boolean(latest), repo: UPDATE_REPO, scheme: ADDRESS_SCHEME };
   } catch (error) {
     const raw = error instanceof Error ? error.message : "";
     const message = !raw || raw === "fetch failed" || raw === "Failed to fetch" ? "Could not reach GitHub" : raw;
-    return json({ current, latest: null, releases: [], updateAvailable: false, error: message, repo: UPDATE_REPO, scheme: ADDRESS_SCHEME });
+    return { current, latest: null, releases: [], updateAvailable: false, error: message, repo: UPDATE_REPO, scheme: ADDRESS_SCHEME };
   }
 }
 
 async function installUpdate(init?: RequestInit) {
   const body = await readJson(init);
   const action = body.action === "restart" ? "restart" : "download";
+  const tag = typeof body.tag === "string" ? body.tag : "";
   const host = bridge();
   if (surface === "windows") {
     const platform = host && typeof host.platform === "function" ? host.platform() : "";
@@ -355,7 +379,6 @@ async function installUpdate(init?: RequestInit) {
     }
     return json({ error: "This install cannot apply updates itself." }, 400);
   }
-  const tag = typeof body.tag === "string" ? body.tag : "";
   const version = tag.replace(/^v/, "");
   const file = /^v\d+\.\d+\.\d+$/.test(tag) ? releaseAsset(platform, version) : "";
   const url = file ? `${UPDATE_REPO}/releases/download/${tag}/${file}` : "";

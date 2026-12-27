@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { rememberClient, withSession } from "../../../lib/session";
+import { withSession } from "../../../lib/session";
+import { rememberClient } from "../../../lib/pqc-keyring";
 import { captionFromAudio, captionKeys } from "../../../lib/captions";
 import { crossSite, limited } from "../../../lib/security";
 

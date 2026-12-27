@@ -67,7 +67,9 @@ export async function friendChannelBits(peer: string) {
   try {
     const secrets = lesser(row.ourSs, theirs) ? concat(row.ourSs, theirs) : concat(theirs, row.ourSs);
     const mixed = hkdf(sha256, concat(new Uint8Array(classical), secrets), new Uint8Array(32), INFO, 32);
-    return mixed.buffer.slice(mixed.byteOffset, mixed.byteOffset + mixed.byteLength);
+    const copy = new Uint8Array(mixed.byteLength);
+    copy.set(mixed);
+    return copy.buffer;
   } finally {
     theirs.fill(0);
   }

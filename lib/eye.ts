@@ -1,4 +1,5 @@
 import { degreesLat, degreesLong, eciToGeodetic, gstime, propagate, twoline2satrec } from "satellite.js";
+import { publicFeeds } from "./feed-engine";
 
 export type EyeBox = {
   id: string;
@@ -18,7 +19,7 @@ export const EYE_BOXES: EyeBox[] = [
 
 export const EYE_LAYERS = ["flight", "military", "satellite", "quake", "storm", "launch", "event"] as const;
 export type EyeLayer = (typeof EYE_LAYERS)[number];
-export type SignalLayer = EyeLayer | "lane";
+export type SignalLayer = EyeLayer | "lane" | "camera";
 
 export type Marker = {
   id: string;
@@ -31,6 +32,12 @@ export type Marker = {
   orbit?: [number, number][];
   period?: number;
   epoch?: number;
+  alt?: number;
+  speed?: number;
+  vertical?: number;
+  country?: string;
+  still?: string;
+  credit?: string;
 };
 
 export type EyePicture = {
@@ -71,13 +78,13 @@ function coordinatePair(value: unknown): number[] {
 }
 
 async function readText(url: string, timeoutMs: number) {
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: { Accept: "application/json, text/plain, */*", "User-Agent": "SmoothOrion/1.0" },
-    cache: "no-store",
+  return publicFeeds.readText({
+    id: `eye:${url}`,
+    url,
+    timeoutMs,
+    ttlMs: Math.max(8_000, timeoutMs),
+    staleMs: 90_000,
   });
-  if (!response.ok) throw new Error(String(response.status));
-  return response.text();
 }
 
 function slot<T>(ttl: number) {
@@ -115,19 +122,70 @@ async function loadFlights(box: EyeBox) {
   }
   return load(async () => {
     const url = `https://opensky-network.org/api/states/all?lamin=${box.lamin}&lomin=${box.lomin}&lamax=${box.lamax}&lomax=${box.lomax}`;
-    const payload = JSON.parse(await readText(url, 4500)) as { states?: unknown[][] | null };
-    const rows = Array.isArray(payload.states) ? payload.states : [];
+    try {
+      const payload = JSON.parse(await readText(url, 4500)) as { states?: unknown[][] | null };
+      const rows = Array.isArray(payload.states) ? payload.states : [];
+      const flights = sample(
+        rows.flatMap((row) => {
+          const lat = Number(row[6]);
+          const lon = Number(row[5]);
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) return [];
+          const call = String(row[1] ?? "").trim() || String(row[0] ?? "flight");
+          const alt = Math.round(Number(row[7]) || 0);
+          const vel = Math.round(Number(row[9]) || 0);
+          const heading = Number(row[10]);
+          const head = Number.isFinite(heading) ? Math.round(heading) : undefined;
+          const vertical = Number(row[11]);
+          const country = String(row[2] ?? "").trim();
+          return [{
+            id: `flight:${row[0]}`,
+            layer: "flight" as const,
+            title: call,
+            detail: `${alt} m · ${vel} m/s${head != null ? ` · ${head}°` : ""}`,
+            lat,
+            lon,
+            heading: head,
+            alt,
+            speed: vel,
+            vertical: Number.isFinite(vertical) ? Math.round(vertical * 10) / 10 : undefined,
+            country: country || undefined,
+          }];
+        }),
+        280,
+      );
+      if (flights.length) return flights;
+    } catch {
+      // OpenSky can be unreachable. The public ADS-B window below is the fallback.
+    }
+    const lat = (box.lamin + box.lamax) / 2;
+    const lon = (box.lomin + box.lomax) / 2;
+    const payload = JSON.parse(await readText(`https://api.adsb.lol/v2/lat/${lat.toFixed(2)}/lon/${lon.toFixed(2)}/dist/250`, 4500)) as { ac?: Record<string, unknown>[] };
     return sample(
-      rows.flatMap((row) => {
-        const lat = Number(row[6]);
-        const lon = Number(row[5]);
-        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return [];
-        const call = String(row[1] ?? "").trim() || String(row[0] ?? "flight");
-        const alt = Math.round(Number(row[7]) || 0);
-        const vel = Math.round(Number(row[9]) || 0);
-        const heading = Number(row[10]);
+      (payload.ac ?? []).flatMap((row) => {
+        const plat = Number(row.lat);
+        const plon = Number(row.lon);
+        if (!Number.isFinite(plat) || !Number.isFinite(plon)) return [];
+        if (plat < box.lamin || plat > box.lamax || plon < box.lomin || plon > box.lomax) return [];
+        const call = String(row.flight ?? row.r ?? row.hex ?? "flight").trim();
+        const feet = Number(row.alt_baro);
+        const alt = Number.isFinite(feet) ? Math.round(feet * 0.3048) : 0;
+        const knots = Number(row.gs);
+        const vel = Number.isFinite(knots) ? Math.round(knots * 0.514444) : 0;
+        const heading = Number(row.track);
         const head = Number.isFinite(heading) ? Math.round(heading) : undefined;
-        return [{ id: `flight:${row[0]}`, layer: "flight" as const, title: call, detail: `${alt} m · ${vel} m/s${head != null ? ` · ${head}°` : ""}`, lat, lon, heading: head }];
+        const rate = Number(row.baro_rate);
+        return [{
+          id: `flight:${row.hex ?? call}`,
+          layer: "flight" as const,
+          title: call,
+          detail: `${alt} m · ${vel} m/s${head != null ? ` · ${head}°` : ""}`,
+          lat: plat,
+          lon: plon,
+          heading: head,
+          alt,
+          speed: vel,
+          vertical: Number.isFinite(rate) ? Math.round((rate * 0.00508) * 10) / 10 : undefined,
+        }];
       }),
       280,
     );
@@ -203,6 +261,10 @@ function placeSatellites(text: string, cap: number, group: string) {
       }
       if (!orbit.length) continue;
       const [lat, lon] = orbit[0];
+      const next = orbit[1] ?? orbit[0];
+      const heading = orbit.length > 1
+        ? Math.round((Math.atan2(next[1] - lon, next[0] - lat) * 180) / Math.PI + 360) % 360
+        : undefined;
       placed.push({
         id: `sat:${group}:${record.two.slice(2, 7).trim()}`,
         layer: "satellite",
@@ -210,6 +272,7 @@ function placeSatellites(text: string, cap: number, group: string) {
         detail: `${TELESCOPE.test(record.name) ? "Telescope" : group} · ${Math.round(periodMin)} min orbit`,
         lat,
         lon,
+        heading,
         orbit,
         period: periodMin,
         epoch: now.getTime(),
@@ -321,6 +384,7 @@ async function loadLaunches() {
       const lat = Number(launch.pad?.latitude);
       const lon = Number(launch.pad?.longitude);
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) return [];
+      const net = launch.net ? Date.parse(launch.net) : Number.NaN;
       return [{
         id: `launch:${launch.id ?? launch.name}`,
         layer: "launch" as const,
@@ -328,6 +392,8 @@ async function loadLaunches() {
         detail: launch.net ? new Date(launch.net).toUTCString() : launch.pad?.name || "Upcoming",
         lat,
         lon,
+        heading: 78,
+        epoch: Number.isFinite(net) ? net : undefined,
       }];
     });
   }, []);

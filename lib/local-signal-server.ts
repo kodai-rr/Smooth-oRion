@@ -247,7 +247,7 @@ function attachSocket(socket: net.Socket, rooms: Map<string, Set<net.Socket>>) {
         "HTTP/1.1 101 Switching Protocols\r\n" +
           "Upgrade: websocket\r\n" +
           "Connection: Upgrade\r\n" +
-          `Sec-WebSocket-Accept: ${acceptKey(key)}\r\n\r\n`,
+          `Sec-WebSocket-Accept: ${acceptKey(key || "")}\r\n\r\n`,
       );
       opened = true;
       person = {

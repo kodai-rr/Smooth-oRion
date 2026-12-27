@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { ADDRESS_SCHEME } from "@/lib/pqc-address";
 import { rememberClient } from "@/lib/pqc-keyring";
 import { UPDATE_REPO } from "@/lib/update-source";
+import { wantsLocalOnly } from "@/lib/airgap";
+import { cachedUpdateStatus } from "@/lib/update-check";
 import { applyRelease, updateStatus } from "@/lib/updates";
 import { crossSite, limited, localHost } from "@/lib/security";
 
@@ -9,7 +11,11 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   rememberClient(request);
-  const status = await updateStatus();
+  if (wantsLocalOnly(request)) {
+    return NextResponse.json({ current: "3.0.0", latest: null, releases: [], updateAvailable: false, error: "Local-only mode paused the release check.", scheme: ADDRESS_SCHEME }, { headers: { "Cache-Control": "no-store" } });
+  }
+  const force = new URL(request.url).searchParams.get("force") === "1";
+  const status = await cachedUpdateStatus(() => updateStatus(), force);
   // Network addresses are sealed with ADDRESS_SCHEME. The check response carries it; the screen does not.
   return NextResponse.json({ ...status, scheme: ADDRESS_SCHEME }, { headers: { "Cache-Control": "no-store" } });
 }

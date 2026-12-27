@@ -5,10 +5,13 @@ import { Volume2, VolumeX } from "lucide-react";
 import { isStationRef, stationById } from "@/lib/broadcast";
 import { useOnScreen } from "@/components/on-screen";
 
-type Playable = { id: string; title: string; kind: "tv" | "radio"; stream: string };
+type Playable = { id: string; title: string; kind: "tv" | "radio" | "camera"; stream: string; still?: string };
 
 async function resolveStation(id: string): Promise<Playable | null> {
   const known = stationById(id);
+  if (known?.kind === "camera" && known.still) {
+    return { id: known.id, title: known.title, kind: "camera", stream: "", still: known.still };
+  }
   if (known?.stream && (known.kind === "tv" || known.kind === "radio")) {
     return { id: known.id, title: known.title, kind: known.kind, stream: known.stream };
   }
@@ -137,6 +140,7 @@ export default function StationPost({ id, play = true }: { id: string; play?: bo
       <div className="gc-station-stage">
         {live && feed?.kind === "tv" ? <video ref={video} controls playsInline muted={muted} autoPlay preload="none" /> : null}
         {live && feed?.kind === "radio" ? <audio ref={audio} controls autoPlay muted={muted} preload="none" /> : null}
+        {live && feed?.kind === "camera" && feed.still ? <img src={`${feed.still}?t=${Math.floor(Date.now() / 60000)}`} alt={feed.title} /> : null}
         {!live || !feed ? <div className="gc-station-wait" aria-hidden="true" /> : null}
         {live && feed ? (
           <button

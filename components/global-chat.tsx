@@ -239,6 +239,7 @@ export function GlobalPrivacyCard() {
         <select value={privacy.strangers} onChange={(event) => update({ ...privacy, strangers: event.target.value as GlobalPrivacy["strangers"] })}>
           <option value="none">Requests only</option>
           <option value="friends">Friends only</option>
+          <option value="followed">People I follow</option>
           <option value="everyone">Everyone</option>
         </select>
       </label>
@@ -1915,7 +1916,7 @@ export default function GlobalChat({
           {!ack ? (
             <article className="gc-card">
               <h2>{["Public communication", "Identity", "Privacy", "Safety", "Participation"][step]}</h2>
-              <p>{[PUBLIC_WARNING, "A guest name is temporary. A permanent identity is the name on this device. A matching name is not verification.", "Strangers cannot message you unless you allow it. Online status stays off until you turn it on.", "Mute, block, and report affect this device. They do not erase copies other people already have.", "Topics organize your view. Everyone in the room can still receive the message."][step]}</p>
+              <p>{[PUBLIC_WARNING, "A guest name is temporary. A permanent identity is the name on this device. A matching name is not verification.", "Friend requests follow Preferences. Online status can be turned off there and in Global Chat settings.", "Mute, block, and report affect this device. They do not erase copies other people already have.", "Topics organize your view. Everyone in the room can still receive the message."][step]}</p>
               <div className="gc-row">
                 {step > 0 ? <button type="button" onClick={() => setStep((value) => value - 1)}>Back</button> : null}
                 {step < 4 ? <button type="button" onClick={() => setStep((value) => value + 1)}>Next</button> : <button type="button" onClick={() => { acknowledgeGlobal(); setAck(true); }}>Enter Global Chat</button>}
@@ -2222,9 +2223,10 @@ export default function GlobalChat({
             <h2><Settings size={16} /> Your Global Chat Settings</h2>
             <label className="gc-choice" data-tone={privacy.strangers === "everyone" ? "everyone" : privacy.strangers === "friends" ? "friends" : "none"}>
               Allow DMs
-              <select aria-label="Allow DMs from strangers" value={privacy.strangers === "everyone" ? "everyone" : privacy.strangers === "friends" ? "friends" : "none"} onChange={(event) => updatePrivacy({ ...privacy, strangers: event.target.value as GlobalPrivacy["strangers"] })}>
+              <select aria-label="Allow DMs from strangers" value={privacy.strangers} onChange={(event) => updatePrivacy({ ...privacy, strangers: event.target.value as GlobalPrivacy["strangers"] })}>
                 <option value="none">Requests only</option>
                 <option value="friends">Friends only</option>
+                <option value="followed">People I follow</option>
                 <option value="everyone">Everyone</option>
               </select>
             </label>

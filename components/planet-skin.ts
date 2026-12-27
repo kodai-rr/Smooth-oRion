@@ -156,6 +156,33 @@ function rings(context: CanvasRenderingContext2D, x: number, y: number, radius: 
   context.restore();
 }
 
+export function glowReach(id: WorldId) {
+  if (id === "Venus") return 1.55;
+  if (id === "Sun") return 2.15;
+  if (id === "Earth") return 1.32;
+  return 1.2;
+}
+
+export function paintWorldGlow(
+  context: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  id: WorldId,
+) {
+  const dossier = DOSSIER[id];
+  if (!dossier.limb || radius < 2) return;
+  const reach = glowReach(id);
+  const glow = context.createRadialGradient(x, y, radius * 0.82, x, y, radius * reach);
+  glow.addColorStop(0, "rgba(0,0,0,0)");
+  glow.addColorStop(id === "Sun" ? 0.35 : 0.58, dossier.limb);
+  glow.addColorStop(1, "rgba(0,0,0,0)");
+  context.fillStyle = glow;
+  context.beginPath();
+  context.arc(x, y, radius * reach, 0, Math.PI * 2);
+  context.fill();
+}
+
 export function paintWorld(
   context: CanvasRenderingContext2D,
   x: number,
@@ -164,21 +191,11 @@ export function paintWorld(
   id: WorldId,
   yaw = 0.7,
   pitch = 0.3,
+  withGlow = true,
 ) {
   if (radius < 2) return;
-  const dossier = DOSSIER[id];
   if (id === "Saturn") rings(context, x, y, radius, false);
-  if (dossier.limb) {
-    const reach = id === "Venus" ? 1.55 : id === "Sun" ? 2.15 : id === "Earth" ? 1.32 : 1.2;
-    const glow = context.createRadialGradient(x, y, radius * 0.82, x, y, radius * reach);
-    glow.addColorStop(0, "rgba(0,0,0,0)");
-    glow.addColorStop(id === "Sun" ? 0.35 : 0.58, dossier.limb);
-    glow.addColorStop(1, "rgba(0,0,0,0)");
-    context.fillStyle = glow;
-    context.beginPath();
-    context.arc(x, y, radius * reach, 0, Math.PI * 2);
-    context.fill();
-  }
+  if (withGlow) paintWorldGlow(context, x, y, radius, id);
   const tex = maps.get(id) ?? texture(id);
   const span = Math.ceil(radius * 2);
   const off = document.createElement("canvas");

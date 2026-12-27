@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Sans, Orbitron, Source_Serif_4 } from "next/font/google";
+import { IBM_Plex_Mono, IBM_Plex_Sans, Orbitron, Source_Serif_4 } from "next/font/google";
 import "./globals.css";
 
 const plex = IBM_Plex_Sans({
@@ -20,6 +20,12 @@ const brand = Orbitron({
   weight: ["700"],
 });
 
+const mono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  variable: "--font-mono",
+  weight: ["400", "500", "600"],
+});
+
 export const metadata: Metadata = {
   title: "Smooth Orion",
   description: "A private studio for thinking, listening, and skimming the solar system.",
@@ -34,6 +40,20 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover" as const,
 };
+
+const themeBoot = `(() => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem("smooth-orion-appearance") || "null") || {};
+    const theme = parsed.theme === "matrix" || parsed.theme === "cockpit" || parsed.theme === "daylight" || parsed.theme === "crimson" ? parsed.theme : "orion";
+    const accent = parsed.accent === "amber" || parsed.accent === "green" || parsed.accent === "violet" ? parsed.accent : (theme === "matrix" ? "green" : theme === "cockpit" ? "amber" : theme === "crimson" ? "violet" : "cyan");
+    const root = document.documentElement;
+    root.dataset.theme = theme;
+    root.dataset.accent = accent;
+    root.dataset.density = parsed.density === "compact" ? "compact" : "comfortable";
+    root.dataset.motion = parsed.motion === "subtle" || parsed.motion === "reduced" ? parsed.motion : "full";
+    root.style.colorScheme = theme === "daylight" ? "light" : "dark";
+  } catch (error) {}
+})();`;
 
 const relayGuard = `(() => {
   if (window.__orionRelayGuard) return;
@@ -55,8 +75,9 @@ const relayGuard = `(() => {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${plex.variable} ${serif.variable} ${brand.variable}`}>
+    <html lang="en" className={`${plex.variable} ${serif.variable} ${brand.variable} ${mono.variable}`} data-theme="orion" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
         <script dangerouslySetInnerHTML={{ __html: relayGuard }} />
       </head>
       <body className={plex.className}>{children}</body>

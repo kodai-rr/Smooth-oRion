@@ -148,9 +148,9 @@ export default function TrustPanel({
             ["id", "Only someone you already approved"],
             ["off", "Incoming requests off"],
           ] as const).map(([id, label]) => (
-            <button key={id} type="button" data-active={book.privacy.discover === id ? "true" : "false"} onClick={() => onPrivacy(id, book.privacy.silentDecline)}>{label}</button>
+            <button key={id} className="trust-choice" type="button" data-active={book.privacy.discover === id ? "true" : "false"} onClick={() => onPrivacy(id, book.privacy.silentDecline)}>{label}</button>
           ))}
-          <button type="button" aria-pressed={book.privacy.silentDecline} onClick={() => onPrivacy(book.privacy.discover, !book.privacy.silentDecline)}>
+          <button className="trust-choice" type="button" aria-pressed={book.privacy.silentDecline} onClick={() => onPrivacy(book.privacy.discover, !book.privacy.silentDecline)}>
             Silent decline {book.privacy.silentDecline ? "on" : "off"}
           </button>
           <h3>Security activity</h3>
@@ -188,7 +188,7 @@ export default function TrustPanel({
       ) : null}
       {confirm === "remove" && target ? (
         <div className="chat-banner" role="dialog" aria-label="Remove friend">
-          <span>Remove {target.display}? Friend access ends on this phone now. Messages stay until you delete them. A removal notice is sent when they are reachable.</span>
+          <span>Remove {target.display}? Friend access ends on this device now. Messages stay until you delete them. A removal notice is sent when they are reachable.</span>
           <button type="button" onClick={() => { onRemove(target); setConfirm(""); }}>Remove friend</button>
           <button type="button" className="quiet" onClick={() => setConfirm("")}>Cancel</button>
         </div>

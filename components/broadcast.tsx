@@ -1,20 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { Captions, Check, ChevronLeft, CircleAlert, CircleDot, Clock, Globe, Heart, LoaderCircle, Lock, Maximize2, MessageSquare, Minimize2, PanelRightClose, PanelRightOpen, Pause, PictureInPicture2, Pin, Play, Radio, RectangleHorizontal, Share2, Star, Tv, Volume2, VolumeX, X } from "lucide-react";
+import { Camera, Captions, Check, ChevronLeft, CircleAlert, CircleDot, Clock, Globe, Heart, LoaderCircle, Lock, Maximize2, Minimize2, PanelRightClose, PanelRightOpen, Pause, PictureInPicture2, Pin, Play, Radio, RectangleHorizontal, Share2, Star, Tv, Volume2, VolumeX, X } from "lucide-react";
 import { BROADCASTS, isStationRef, stationById, type FeedKind } from "@/lib/broadcast";
 import { CAPTION_LANGS } from "@/lib/captions";
-import { isTranslateLang, nllbCode, stationSpeech, translateLabel } from "@/lib/live-translation/languages";
+import { stationSpeech } from "@/lib/live-translation/languages";
 import { LiveTranslationController } from "@/lib/live-translation/controller";
 import { shellPhone } from "@/lib/shell-host";
-import { dragPane, keepPane, readPane } from "@/lib/pane-resize";
 import OrionMark from "@/components/orion-mark";
-import { GIF_BYTES, GIF_EDGE, REACTION_GIFS, TEXT_LIMIT, gifEdge, reactionGif } from "@/lib/reaction";
-import { LANG_EVENT, preferredLang } from "@/lib/app-lang";
-import { sourceForTranslate } from "@/lib/guess-lang";
-import { translateRoomText } from "@/lib/live-translation/engines";
-import { insertMention, mentionQuery, splitMentions } from "@/lib/mentions";
-import { loadTranslatePrefs, saveTranslatePrefs, TRANSLATE_EVENT } from "@/lib/dm-translate";
+import { OrionIcon, type OrionIconName } from "@/components/orion-icons";
 
 const KINDS: { id: FeedKind; label: string }[] = [
   { id: "tv", label: "TV" },
@@ -37,6 +31,7 @@ type Guide = {
   detail: string;
   stream: string;
   credit: string;
+  country?: string;
 };
 
 type Card = { id: string; title: string; group: string; country: string; logo: string };
@@ -50,7 +45,6 @@ function fullscreenNode() {
 
 const FAV_KEY = "smooth-orion-favs";
 const RECENT_KEY = "smooth-orion-recent";
-const CHAT_KEY = "smooth-orion-stream-chat";
 const DEFAULT_TV_KEY = "smooth-orion-default-tv";
 const VOLUME_KEY = "smooth-orion-volume";
 const SUB_KEY = "smooth-orion-subs";
@@ -86,271 +80,18 @@ function readDefaultTv(): Saved | null {
   }
 }
 
-const QUICK = ["🔥", "👏", "😂", "♥", "😮"];
-const EMOTES = ["😭", "😍", "🤣", "👍", "👎", "🎉", "💯", "🙏", "😎", "🤯", "😴", "😬", "🤝", "👀", "💪", "✨", "💀", "🥳", "😢", "😡", "🤔", "🙌", "💖", "⭐", "🚀", "🎵", "👋", "😅", "🫶", "🫡"];
+const SOURCE_PILLS: { id: "free" | "org" | "archive" | "commons"; label: string; icon: OrionIconName; tone: string }[] = [
+  { id: "free", label: "Free-TV", icon: "free", tone: "violet" },
+  { id: "org", label: "Countries", icon: "globe", tone: "indigo" },
+  { id: "archive", label: "Archive", icon: "archive", tone: "coral" },
+  { id: "commons", label: "Commons", icon: "commons", tone: "fuchsia" },
+];
 
-function chatWhen(at: number) {
-  return new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-}
-
-function MentionText({ text }: { text: string }) {
-  return <>{splitMentions(text).map((part, index) => part.mention ? <span key={`${part.text}-${index}`} className="air-mention">{part.text}</span> : part.text)}</>;
-}
-
-function LiveChat({
-  title,
-  draft,
-  onDraft,
-  chat,
-  log,
-}: {
-  title: string;
-  draft: string;
-  onDraft: (value: string) => void;
-  chat: {
-    lines: { id: string; name: string; text: string; self: boolean; at: number }[];
-    ready: boolean;
-    held: boolean;
-    gifs: Record<string, string>;
-  };
-  log: { current: HTMLDivElement | null };
-}) {
-  const ready = chat.ready && !chat.held;
-  const file = useRef<HTMLInputElement>(null);
-  const [tray, setTray] = useState<"emotes" | "gifs" | null>(null);
-  const [gifNote, setGifNote] = useState("");
-  const [gifLink, setGifLink] = useState("");
-  const [gifQuery, setGifQuery] = useState("");
-  const [openGifs, setOpenGifs] = useState<{ url: string; label: string; source: string }[]>([]);
-  const [autoTranslate, setAutoTranslate] = useState(true);
-  const [translateFrom, setTranslateFrom] = useState("en");
-  const [targetLang, setTargetLang] = useState("en");
-  const [gloss, setGloss] = useState<Record<string, { text: string; source: string; target: string }>>({});
-  const [glossBusy, setGlossBusy] = useState("");
-  const translateSeen = useRef(new Set<string>());
-  const translateQueue = useRef(Promise.resolve());
-  const people = [...new Set(chat.lines.map((line) => line.name).filter(Boolean))];
-  useEffect(() => {
-    const node = log.current;
-    if (node) node.scrollTop = node.scrollHeight;
-  }, [chat.lines, gloss, log]);
-  useEffect(() => {
-    const sync = () => {
-      const prefs = loadTranslatePrefs();
-      setAutoTranslate(prefs.auto);
-      setTranslateFrom(prefs.from);
-      setTargetLang(preferredLang());
-      translateSeen.current.clear();
-    };
-    sync();
-    window.addEventListener(LANG_EVENT, sync);
-    window.addEventListener(TRANSLATE_EVENT, sync);
-    return () => {
-      window.removeEventListener(LANG_EVENT, sync);
-      window.removeEventListener(TRANSLATE_EVENT, sync);
-    };
-  }, []);
-  useEffect(() => {
-    if (!autoTranslate) return;
-    for (const line of chat.lines) {
-      if (reactionGif(line.text)) continue;
-      const source = sourceForTranslate(line.text, isTranslateLang(translateFrom) ? translateFrom : "en", isTranslateLang(targetLang) ? targetLang : "en");
-      if (!source || source === targetLang) continue;
-      if (gloss[line.id]?.target === targetLang) continue;
-      const key = `${line.id}:${source}:${targetLang}`;
-      if (translateSeen.current.has(key)) continue;
-      translateSeen.current.add(key);
-      translateQueue.current = translateQueue.current.then(async () => {
-        const from = nllbCode(source);
-        const to = nllbCode(targetLang);
-        if (!from || !to || from === to) return;
-        setGlossBusy(line.id);
-        try {
-          const translated = await translateRoomText(line.text, from, to, () => {});
-          if (translated.trim()) setGloss((current) => ({ ...current, [line.id]: { text: translated, target: targetLang, source } }));
-        } finally {
-          setGlossBusy("");
-        }
-      }).catch(() => {
-        translateSeen.current.delete(key);
-      });
-    }
-  }, [autoTranslate, chat.lines, gloss, targetLang, translateFrom]);
-  function tagChoices(value: string) {
-    const query = mentionQuery(value);
-    if (query == null) return [];
-    const needle = query.toLowerCase();
-    return people.filter((name) => name.toLowerCase().includes(needle)).slice(0, 6);
-  }
-  async function translateLine(line: { id: string; text: string }) {
-    const source = sourceForTranslate(line.text, isTranslateLang(translateFrom) ? translateFrom : "en", isTranslateLang(targetLang) ? targetLang : "en");
-    const from = nllbCode(source);
-    const to = nllbCode(targetLang);
-    if (!from || !to) return;
-    setGlossBusy(line.id);
-    try {
-      const translated = await translateRoomText(line.text, from, to, () => {});
-      if (translated.trim()) setGloss((current) => ({ ...current, [line.id]: { text: translated, target: targetLang, source } }));
-    } finally {
-      setGlossBusy("");
-    }
-  }
-  useEffect(() => {
-    if (tray !== "gifs") return;
-    const query = gifQuery.trim() || "reaction";
-    const timer = window.setTimeout(() => {
-      void fetch(`/api/reactions?q=${encodeURIComponent(query)}`)
-        .then((response) => response.ok ? response.json() : { gifs: [] })
-        .then((body) => setOpenGifs(Array.isArray(body?.gifs) ? body.gifs : []))
-        .catch(() => setOpenGifs([]));
-    }, 280);
-    return () => window.clearTimeout(timer);
-  }, [tray, gifQuery]);
-  function say(text: string) {
-    const visual = reactionGif(text);
-    const clean = visual ? `gif:${visual.src}` : text.replace(/\s+/g, " ").trim().slice(0, TEXT_LIMIT);
-    if (!clean || !ready) return;
-    window.dispatchEvent(new CustomEvent("orion-stream-say", { detail: { text: clean } }));
-    onDraft("");
-    setGifLink("");
-    setGifNote("");
-  }
-  return (
-    <section className="air-chat" aria-label="Stream chat">
-      <header>
-        <strong>Chat</strong>
-        <span>{chat.ready ? title : "This stream"}</span>
-        <button type="button" data-active={autoTranslate} aria-pressed={autoTranslate} onClick={() => {
-          const next = saveTranslatePrefs({ ...loadTranslatePrefs(), auto: !autoTranslate });
-          setAutoTranslate(next.auto);
-        }}>
-          Auto translate {autoTranslate ? "on" : "off"}
-        </button>
-      </header>
-      <div className="air-chat-log" ref={log}>
-        {chat.lines.length === 0 ? (
-          <p>{chat.held ? "Verify your name in Chat before chatting." : chat.ready ? "Say something, or send a reaction." : "Connect to talk with people watching this live stream."}</p>
-        ) : (
-          chat.lines.map((line) => {
-            const visual = reactionGif(line.text);
-            const src = visual?.kind === "blob" ? chat.gifs[visual.src] : visual?.src;
-            return (
-              <article key={line.id} data-self={line.self ? "true" : "false"}>
-                <p className="air-chat-meta">
-                  <strong>{line.self ? "You" : line.name}</strong>
-                  <time dateTime={new Date(line.at).toISOString()}>{chatWhen(line.at)}</time>
-                </p>
-                {visual && src ? <img className="air-gif" src={src} alt="GIF reaction" referrerPolicy="no-referrer" /> : <p>{visual ? "GIF" : <MentionText text={line.text} />}</p>}
-                {autoTranslate && gloss[line.id]?.target === targetLang ? <p className="air-gloss"><span>{translateLabel(gloss[line.id].source)} to {translateLabel(gloss[line.id].target)}</span>{gloss[line.id].text}</p> : null}
-                {glossBusy === line.id ? <p className="air-gloss">Translating on this device…</p> : null}
-                {!visual ? <button type="button" className="air-translate" onClick={() => void translateLine(line)}>Translate this message</button> : null}
-              </article>
-            );
-          })
-        )}
-      </div>
-      <div className="air-react" role="group" aria-label="Quick reactions">
-        {QUICK.map((mark) => (
-          <button key={mark} type="button" disabled={!ready} onClick={() => say(mark)}>{mark}</button>
-        ))}
-        <button type="button" data-active={tray === "emotes"} disabled={!ready} onClick={() => setTray((current) => current === "emotes" ? null : "emotes")}>Emotes</button>
-        <button type="button" data-active={tray === "gifs"} disabled={!ready} onClick={() => setTray((current) => current === "gifs" ? null : "gifs")}>GIFs</button>
-      </div>
-      {tray === "emotes" ? (
-        <div className="air-emotes" role="group" aria-label="More emotes">
-          {EMOTES.map((mark) => (
-            <button key={mark} type="button" onClick={() => say(mark)}>{mark}</button>
-          ))}
-        </div>
-      ) : null}
-      {tray === "gifs" ? (
-        <div className="air-gif-tray">
-          <input
-            value={gifQuery}
-            placeholder="Search open GIFs"
-            aria-label="Search open GIFs"
-            onChange={(event) => setGifQuery(event.target.value.slice(0, 40))}
-          />
-          <div className="air-gif-grid" role="group" aria-label="Reaction GIFs">
-            {REACTION_GIFS.map((item) => (
-              <button key={item.id} type="button" aria-label={item.label} onClick={() => say(`gif:/reactions/${item.id}.gif`)}>
-                <img src={`/reactions/${item.id}.gif`} alt="" />
-              </button>
-            ))}
-            {openGifs.map((item) => (
-              <button key={item.url} type="button" title={`${item.label} · ${item.source}`} aria-label={item.label} onClick={() => say(`gif:${item.url}`)}>
-                <img src={item.url} alt="" referrerPolicy="no-referrer" />
-              </button>
-            ))}
-          </div>
-          <div className="air-gif-share">
-            <input
-              value={gifLink}
-              placeholder="Paste a GIF link"
-              aria-label="GIF link"
-              onChange={(event) => { setGifLink(event.target.value); setGifNote(""); }}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter") return;
-                event.preventDefault();
-                const visual = reactionGif(`gif:${gifLink.trim()}`);
-                if (!visual || visual.kind === "blob") { setGifNote("Use a GIF link from Wikimedia, Tenor, Giphy, Imgur, or Gifer."); return; }
-                say(`gif:${visual.src}`);
-              }}
-            />
-            <button type="button" onClick={() => file.current?.click()}>Share GIF</button>
-            <input
-              ref={file}
-              type="file"
-              accept="image/gif,.gif"
-              hidden
-              onChange={(event) => {
-                const picked = event.target.files?.[0];
-                event.target.value = "";
-                if (!picked) return;
-                if (picked.size > GIF_BYTES) { setGifNote("GIFs need to be under 96KB."); return; }
-                void picked.arrayBuffer().then((buffer) => {
-                  const bytes = new Uint8Array(buffer);
-                  const head = String.fromCharCode(...bytes.subarray(0, 6));
-                  if (head !== "GIF87a" && head !== "GIF89a" || !gifEdge(bytes)) { setGifNote(`Use a GIF up to ${GIF_EDGE}px and 96KB.`); return; }
-                  window.dispatchEvent(new CustomEvent("orion-stream-gif", { detail: { bytes } }));
-                  setGifNote("");
-                });
-              }}
-            />
-          </div>
-          {gifNote ? <p>{gifNote}</p> : null}
-        </div>
-      ) : null}
-      {tagChoices(draft).length ? (
-        <div className="air-tag-pick" role="listbox" aria-label="Tag a person">
-          {tagChoices(draft).map((name) => (
-            <button key={name} type="button" role="option" onClick={() => onDraft(insertMention(draft, name))}>@{name}</button>
-          ))}
-        </div>
-      ) : null}
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!chat.ready) {
-            window.dispatchEvent(new Event("orion-stream-connect"));
-            return;
-          }
-          say(draft);
-        }}
-      >
-        <input
-          value={draft}
-          maxLength={TEXT_LIMIT}
-          placeholder={chat.ready ? "Message" : "Connect to chat"}
-          aria-label="Stream message"
-          disabled={chat.ready && !ready}
-          onChange={(event) => onDraft(event.target.value.slice(0, TEXT_LIMIT))}
-        />
-        <button type="submit" disabled={chat.ready && (!ready || !draft.trim())}>{chat.ready ? "Send" : "Connect"}</button>
-      </form>
-    </section>
-  );
-}
+const KIND_PILLS: { id: FeedKind; label: string; icon: OrionIconName; tone: string }[] = [
+  { id: "tv", label: "TV", icon: "tv", tone: "cyan" },
+  { id: "radio", label: "Radio", icon: "radio", tone: "amber" },
+  { id: "camera", label: "Cameras", icon: "camera", tone: "emerald" },
+];
 
 function StudioMark() {
   return (
@@ -366,9 +107,9 @@ function StudioMark() {
   );
 }
 
-function StationIcon({ logo, kind }: { logo: string; kind: "tv" | "radio" }) {
+function StationIcon({ logo, kind }: { logo: string; kind: "tv" | "radio" | "camera" }) {
   const [failed, setFailed] = useState(false);
-  const Icon = kind === "radio" ? Radio : Tv;
+  const Icon = kind === "radio" ? Radio : kind === "camera" ? Camera : Tv;
   if (!logo || failed) {
     return (
       <span className="air-mark" aria-hidden="true">
@@ -376,7 +117,7 @@ function StationIcon({ logo, kind }: { logo: string; kind: "tv" | "radio" }) {
       </span>
     );
   }
-  return <img src={logo} alt="" onError={() => setFailed(true)} />;
+  return <img src={logo} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
 }
 
 function readSaved(key: string): Saved[] {
@@ -396,7 +137,6 @@ export default function Broadcast({
   playToken = 0,
   livePlay = null,
   rooms = { public: false, private: false },
-  liveChat = { lines: [], ready: false, held: false, gifs: {} },
   onTogether,
   floating = false,
   onFloat,
@@ -408,12 +148,6 @@ export default function Broadcast({
   playToken?: number;
   livePlay?: { stream: string; title: string; kind: "tv" | "radio"; group: string } | null;
   rooms?: { public: boolean; private: boolean };
-  liveChat?: {
-    lines: { id: string; name: string; text: string; self: boolean; at: number }[];
-    ready: boolean;
-    held: boolean;
-    gifs: Record<string, string>;
-  };
   onTogether?: (id: string, where: "public" | "private") => void;
   floating?: boolean;
   onFloat?: (on: boolean) => void;
@@ -442,8 +176,6 @@ export default function Broadcast({
   const [catalogNote, setCatalogNote] = useState("");
   const [lane, setLane] = useState<Lane>("all");
   const [sidebar, setSidebar] = useState(true);
-  const [sideWidth, setSideWidth] = useState(320);
-  const [chatOn, setChatOn] = useState(true);
   const [theatre, setTheatre] = useState(false);
   const [controlsOn, setControlsOn] = useState(false);
   const [favs, setFavs] = useState<Saved[]>(() => readSaved(FAV_KEY));
@@ -460,11 +192,9 @@ export default function Broadcast({
   const [full, setFull] = useState(false);
   const [pipAt, setPipAt] = useState<{ x: number; y: number } | null>(null);
   const [cursor, setCursor] = useState(0);
-  const [chatDraft, setChatDraft] = useState("");
   const shell = useRef<HTMLDivElement>(null);
   const controlsTimer = useRef(0);
   const screenRef = useRef<HTMLElement>(null);
-  const chatLog = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const hlsRef = useRef<{ destroy: () => void; startLoad: (startPosition?: number) => void; readonly liveSyncPosition: number | null } | null>(null);
@@ -492,15 +222,6 @@ export default function Broadcast({
   speechHintRef.current = stationSpeech(`${feed.credit} ${feed.title} ${feed.detail || ""}`);
   const choices = BROADCASTS.filter((item) => item.kind === kind && kinds.includes(item.kind));
 
-  useEffect(() => {
-    const saved = window.localStorage.getItem(CHAT_KEY);
-    if (saved === "on" || saved === "off") {
-      setChatOn(saved === "on");
-      return;
-    }
-    setChatOn(!shellPhone());
-  }, []);
-
   const kindKey = kinds.join(",");
   useEffect(() => {
     if (!liveId) return;
@@ -520,6 +241,7 @@ export default function Broadcast({
         detail: livePlay.group || "Public stream",
         stream: livePlay.stream,
         credit: livePlay.group || "Public list",
+        country: "",
       });
       setKind(livePlay.kind);
       wantPlay.current = playToken > 0;
@@ -622,6 +344,12 @@ export default function Broadcast({
   }, [theatre]);
 
   useEffect(() => {
+    if (kind === "camera") {
+      setSections([]);
+      setGroups([]);
+      setCatalogNote("");
+      return;
+    }
     if (!onTogether || (kind !== "tv" && kind !== "radio")) return;
     const src = kind === "radio" ? "radio" : catalogSource;
     let cancelled = false;
@@ -734,8 +462,8 @@ export default function Broadcast({
       if (Hls.isSupported()) {
         const onPhone = shellPhone();
         const next = new Hls(onPhone
-          ? { enableWorker: false, capLevelToPlayerSize: true, maxBufferLength: 20, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3, subtitleDisplay: false, renderTextTracksNatively: false, enableWebVTT: false, enableIMSC1: false, enableCEA708Captions: false }
-          : { enableWorker: true, manifestLoadingMaxRetry: 0, levelLoadingMaxRetry: 0, subtitleDisplay: false, renderTextTracksNatively: false, enableWebVTT: false, enableIMSC1: false, enableCEA708Captions: false });
+          ? { enableWorker: false, capLevelToPlayerSize: true, maxBufferLength: 20, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3, renderTextTracksNatively: false, enableWebVTT: false, enableIMSC1: false, enableCEA708Captions: false }
+          : { enableWorker: true, manifestLoadingMaxRetry: 0, levelLoadingMaxRetry: 0, renderTextTracksNatively: false, enableWebVTT: false, enableIMSC1: false, enableCEA708Captions: false });
         next.loadSource(stream);
         next.attachMedia(node);
         next.on(Hls.Events.MANIFEST_PARSED, start);
@@ -960,6 +688,7 @@ export default function Broadcast({
       detail: card.group || "Public stream",
       stream: body.stream,
       credit: card.group || "Public list",
+      country: card.country || "",
     });
     wantPlay.current = play;
     if (play) setPhase("opening");
@@ -1143,10 +872,7 @@ export default function Broadcast({
     if (!cinematic || !isStationRef(feed.id)) return;
     window.dispatchEvent(new CustomEvent("orion-stream-watch", { detail: { id: feed.id } }));
   }, [cinematic, feed.id]);
-  useEffect(() => {
-    setSideWidth(readPane("smooth-orion-station-side", 240, 480, 320));
-  }, []);
-  const canShare = cinematic && (feed.kind === "tv" || feed.kind === "radio");
+  const canShare = cinematic && (feed.kind === "tv" || feed.kind === "radio" || feed.kind === "camera");
   const playing = phase === "live";
   const shownCards = sections.flatMap((section) => section.channels);
   const activeSection = group ? sections.find((section) => section.name === group) ?? null : null;
@@ -1280,6 +1006,19 @@ export default function Broadcast({
     ? ((group || query) ? catalogRows : (catalogRows.length ? catalogRows : studioRows.filter((item) => !blockedDefault(item.id, item.title))))
     : library.filter((item) => !query || `${item.title} ${item.group} ${item.country}`.toLowerCase().includes(query.toLowerCase()));
   const topicNames = genres.length ? genres : ["Anime", "K-drama", "News", "Sports", "Movies", "Entertainment"].filter((name) => genres.some((item) => item.toLowerCase() === name.toLowerCase()));
+  const nowSaved = asSaved({
+    id: feed.id,
+    title: feed.title,
+    group: feed.credit,
+    country: guide?.country || "",
+    kind: feed.kind === "radio" ? "radio" : "tv",
+  });
+  const nowFav = Boolean(feed.id) && favs.some((item) => item.id === feed.id);
+  const kindLabel = feed.kind === "radio" ? "Radio" : feed.kind === "camera" ? "Camera" : "TV";
+  const sourceLabel = kind === "tv"
+    ? (catalogSource === "free" ? "Free-TV" : catalogSource === "archive" ? "Archive" : catalogSource === "commons" ? "Commons" : "Countries")
+    : kind === "radio" ? "Radio" : "Cameras";
+  const iconKind: "tv" | "radio" | "camera" = kind === "camera" ? "camera" : kind === "radio" ? "radio" : "tv";
 
   function onGuideKey(event: KeyboardEvent) {
     if (!rows.length) return;
@@ -1298,20 +1037,61 @@ export default function Broadcast({
     }
   }
 
-  function resizeStations(event: ReactPointerEvent<HTMLDivElement>) {
-    dragPane(event, sideWidth, 240, 480, "grow-left", (next) => {
-      setSideWidth(next);
-      keepPane("smooth-orion-station-side", next);
-    });
+  function pickKind(next: FeedKind) {
+    setLane("all");
+    setGroup("");
+    setQuery("");
+    setOffset(0);
+    const first = BROADCASTS.find((entry) => entry.kind === next);
+    if (first) openStation(first.id);
+    else setKind(next);
+  }
+
+  function channelMeta(row: Saved) {
+    if (row.id === feed.id) return phaseLabel;
+    if (row.group && row.country && row.group !== row.country) return `${row.group} · ${row.country}`;
+    return row.group || row.country || "Live";
+  }
+
+  function ChannelCard({ row, index }: { row: Saved; index: number }) {
+    const fav = favs.some((item) => item.id === row.id);
+    return (
+      <div
+        className="air-channel"
+        role="option"
+        aria-selected={index === cursor}
+        data-active={index === cursor}
+        data-playing={row.id === feed.id}
+        data-kind={iconKind}
+        onMouseEnter={() => setCursor(index)}
+      >
+        <button type="button" className="air-channel-main" onClick={() => choose(row)}>
+          <StationIcon logo={row.logo} kind={iconKind} />
+          <span>
+            <strong>{row.title}</strong>
+            <span>{channelMeta(row)}</span>
+          </span>
+        </button>
+        <span className="air-row-meta">
+          {row.id === feed.id ? <i className="air-live" data-phase={phase} /> : null}
+          <button
+            type="button"
+            aria-label={fav ? "Remove favourite" : "Add favourite"}
+            aria-pressed={fav}
+            onClick={(event) => toggleFav(row, event)}
+          >
+            <Star size={15} strokeWidth={1.75} fill={fav ? "currentColor" : "none"} />
+          </button>
+        </span>
+      </div>
+    );
   }
 
   return (
-    <div className="air air-cinematic" data-sidebar={sidebar ? "open" : "closed"} data-chat={chatOn ? "on" : "off"} data-theatre={theatre ? "on" : "off"} ref={shell} style={{ "--station-chat": `${sideWidth}px` } as CSSProperties}>
-      {chatOn ? (
-        <div className="pane-resize station-chat-resize" style={{ right: sideWidth }} role="separator" aria-orientation="vertical" aria-label="Resize live chat" aria-valuemin={240} aria-valuemax={480} aria-valuenow={sideWidth} tabIndex={0} onPointerDown={resizeStations} onKeyDown={(event) => { if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return; event.preventDefault(); const next = Math.min(480, Math.max(240, sideWidth + (event.key === "ArrowLeft" ? 24 : -24))); setSideWidth(next); keepPane("smooth-orion-station-side", next); }} />
-      ) : null}
+    <div className="air air-cinematic" data-sidebar={sidebar ? "open" : "closed"} data-theatre={theatre ? "on" : "off"} ref={shell}>
       <div className="air-feature">
         <div className="air-stage-fit">
+          <div className="air-stage-glow" aria-hidden="true" />
           <article
             ref={screenRef}
             className="air-screen"
@@ -1331,9 +1111,10 @@ export default function Broadcast({
               </div>
             ) : null}
             {player}
-            {feed.kind === "tv" || feed.kind === "radio" ? (
+            {feed.kind === "tv" || feed.kind === "radio" || feed.kind === "camera" ? (
               <span className="air-live-badge" data-phase={phase} role="status" aria-label={phaseLabel}>
                 <i className="air-live" data-phase={phase} />
+                <b>{phase === "live" || feed.kind === "camera" ? "LIVE" : phase === "opening" ? "OPENING" : phase === "paused" ? "PAUSED" : phase === "error" ? "OFFLINE" : "READY"}</b>
               </span>
             ) : null}
             <button type="button" className="air-exit-wide" aria-label="Exit full screen" onPointerDown={(event) => event.stopPropagation()} onClick={toggleFull}>
@@ -1359,11 +1140,6 @@ export default function Broadcast({
                 {behind || phase === "paused" ? (
                   <button type="button" className="ghost icon" aria-label="Back to live" onClick={() => playFrom("live")}>
                     <CircleDot size={18} strokeWidth={1.75} />
-                  </button>
-                ) : null}
-                {feed.kind === "tv" || feed.kind === "radio" ? (
-                  <button type="button" className="ghost icon" aria-label={theatre ? "Exit theatre" : "Theatre"} aria-pressed={theatre} onClick={toggleTheatre}>
-                    <RectangleHorizontal size={18} strokeWidth={1.75} />
                   </button>
                 ) : null}
                 {feed.kind === "tv" && feed.id && !blockedDefault(feed.id, feed.title) ? (
@@ -1411,19 +1187,6 @@ export default function Broadcast({
                 <button type="button" className="ghost icon" aria-label={sidebar ? "Hide channels" : "Show channels"} aria-pressed={sidebar} onClick={() => setSidebar((open) => !open)}>
                   {sidebar ? <PanelRightClose size={18} strokeWidth={1.75} /> : <PanelRightOpen size={18} strokeWidth={1.75} />}
                 </button>
-                <button
-                  type="button"
-                  className="ghost icon"
-                  aria-label={chatOn ? "Hide stream chat" : "Show stream chat"}
-                  aria-pressed={chatOn}
-                  onClick={() => setChatOn((open) => {
-                    const next = !open;
-                    window.localStorage.setItem(CHAT_KEY, next ? "on" : "off");
-                    return next;
-                  })}
-                >
-                  <MessageSquare size={18} strokeWidth={1.75} />
-                </button>
                 {share}
                 <span className="air-phase" role="status" aria-label={phaseLabel} title={phaseLabel}>
                   {phase === "live" ? <Play size={18} strokeWidth={1.75} /> : phase === "opening" ? <LoaderCircle size={18} strokeWidth={1.75} /> : phase === "paused" ? <Pause size={18} strokeWidth={1.75} /> : phase === "error" ? <CircleAlert size={18} strokeWidth={1.75} /> : <Radio size={18} strokeWidth={1.75} />}
@@ -1454,186 +1217,156 @@ export default function Broadcast({
         </div>
         <div className="air-dock">
           <div className="air-dock-copy">
-            <p className="eyebrow">Now playing · {feed.credit}</p>
+            <p className="eyebrow">Now playing</p>
             <h2>{feed.title}</h2>
+            <div className="air-now-badges">
+              <span data-tone={feed.kind === "radio" ? "amber" : feed.kind === "camera" ? "emerald" : "cyan"}>{kindLabel}</span>
+              {guide?.country ? <span data-tone="indigo">{guide.country}</span> : null}
+              <span data-tone="violet">{feed.credit}</span>
+              <span data-tone="fuchsia">{sourceLabel}</span>
+            </div>
+          </div>
+          <div className="air-now-actions">
+            {feed.id ? (
+              <button
+                type="button"
+                className="ghost icon"
+                aria-label={nowFav ? "Remove favourite" : "Add favourite"}
+                aria-pressed={nowFav}
+                onClick={() => toggleFav(nowSaved)}
+              >
+                <Star size={18} strokeWidth={1.75} fill={nowFav ? "currentColor" : "none"} />
+              </button>
+            ) : null}
+            {feed.kind === "tv" || feed.kind === "radio" ? (
+              <button type="button" className="ghost icon" aria-label={theatre ? "Exit theatre" : "Theatre"} aria-pressed={theatre} onClick={toggleTheatre}>
+                <RectangleHorizontal size={18} strokeWidth={1.75} />
+              </button>
+            ) : null}
+            <button type="button" className="ghost icon" aria-pressed={full} aria-label={full ? "Exit full screen" : "Full screen"} onClick={toggleFull}>
+              {full ? <Minimize2 size={18} strokeWidth={1.75} /> : <Maximize2 size={18} strokeWidth={1.75} />}
+            </button>
           </div>
         </div>
-        {cinematic ? (
-          <LiveChat
-            title={feed.title}
-            draft={chatDraft}
-            onDraft={setChatDraft}
-            chat={liveChat}
-            log={chatLog}
-          />
-        ) : null}
       </div>
       <aside className="air-side">
         <div className="air-side-tools">
-        <div className="air-library">
-          <button type="button" data-active={lane === "recent"} onClick={() => { setLane("recent"); setGroup(""); setOffset(0); }}>
-            <Clock size={18} strokeWidth={1.75} />
-            <strong>Recent</strong>
-            <em>{recent.length}</em>
-          </button>
-          <button type="button" data-active={lane === "fav"} onClick={() => { setLane("fav"); setGroup(""); setOffset(0); }}>
-            <Heart size={18} strokeWidth={1.75} />
-            <strong>Favourites</strong>
-            <em>{favs.length}</em>
-          </button>
-          {available.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              data-active={lane === "all" && kind === item.id && !group}
-              onClick={() => {
-                setLane("all");
-                setGroup("");
-                setQuery("");
-                setOffset(0);
-                const first = BROADCASTS.find((entry) => entry.kind === item.id);
-                if (first) openStation(first.id);
-                else setKind(item.id);
-              }}
-            >
-              {item.id === "radio" ? <Radio size={18} strokeWidth={1.75} /> : <Tv size={18} strokeWidth={1.75} />}
-              <strong>{item.label}</strong>
+          <div className="air-side-head">
+            <h3>Channels</h3>
+            {defaultTv ? <span>Default · {defaultTv.title}</span> : null}
+            <button type="button" className="ghost icon" aria-label="Hide channels" onClick={() => setSidebar(false)}>
+              <PanelRightClose size={16} strokeWidth={1.75} />
             </button>
-          ))}
-        </div>
-        <div className="air-side-head">
-          <h3>Channels</h3>
-          {defaultTv ? <span>Default · {defaultTv.title}</span> : null}
-          <button type="button" className="ghost icon" aria-label="Hide channels" onClick={() => setSidebar(false)}>
-            <PanelRightClose size={16} strokeWidth={1.75} />
-          </button>
-        </div>
-        <div className="air-guide-tools">
-          {available.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="ghost"
-              data-active={kind === item.id}
-              onClick={() => {
-                setLane("all");
-                setGroup("");
-                setQuery("");
-                setOffset(0);
-                const first = BROADCASTS.find((entry) => entry.kind === item.id);
-                if (first) openStation(first.id);
-                else setKind(item.id);
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
-          {kind === "tv" ? (
-            <>
-              <button type="button" className="ghost" data-active={catalogSource === "free"} onClick={() => { setCatalogSource("free"); setLane("all"); setGroup(""); setOffset(0); }}>Free-TV</button>
-              <button type="button" className="ghost" data-active={catalogSource === "org"} onClick={() => { setCatalogSource("org"); setLane("all"); setGroup(""); setOffset(0); }}>Countries</button>
-              <button type="button" className="ghost" data-active={catalogSource === "archive"} onClick={() => { setCatalogSource("archive"); setLane("all"); setGroup(""); setOffset(0); }}>Archive</button>
-              <button type="button" className="ghost" data-active={catalogSource === "commons"} onClick={() => { setCatalogSource("commons"); setLane("all"); setGroup(""); setOffset(0); }}>Commons</button>
-            </>
-          ) : null}
-          <label className="air-filter">
-            {catalogSource === "archive" || catalogSource === "commons" ? "Category" : "Country"}
-            <select
-              aria-label={catalogSource === "archive" || catalogSource === "commons" ? "Filter by category" : "Filter by country"}
-              value={groups.includes(group) ? group : ""}
-              onChange={(event) => { setLane("all"); setGroup(event.target.value); setOffset(0); }}
-            >
-              <option value="">{catalogSource === "archive" || catalogSource === "commons" ? "All categories" : "All countries"}</option>
-              {groups.map((name) => (
-                <option key={name} value={name}>{name}</option>
-              ))}
-            </select>
-          </label>
-          {group || query.trim() ? (
-            <button type="button" className="ghost" onClick={() => { setGroup(""); setQuery(""); setOffset(0); }}>Clear</button>
-          ) : null}
-        </div>
-        <input
-          value={query}
-          placeholder="Search channels"
-          aria-label="Search channels"
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setOffset(0);
-          }}
-        />
-        <div className="air-chips" role="tablist" aria-label="Channel categories">
-          <button type="button" className="air-lane-skip" role="tab" data-active={lane === "all" && !group} onClick={() => { setLane("all"); setGroup(""); setQuery(""); setOffset(0); }}>All</button>
-          <button type="button" className="air-lane-skip" role="tab" data-active={lane === "fav"} onClick={() => { setLane("fav"); setGroup(""); setOffset(0); }}>Favourites</button>
-          <button type="button" className="air-lane-skip" role="tab" data-active={lane === "recent"} onClick={() => { setLane("recent"); setGroup(""); setOffset(0); }}>Recent</button>
-          {topicNames.map((name) => (
-            <button key={name} type="button" role="tab" data-active={lane === "all" && group === name} onClick={() => { setLane("all"); setGroup(name); setQuery(""); setOffset(0); }}>{name}</button>
-          ))}
-        </div>
-        {query.trim() ? <p className="note">{matchTotal ? `${matchTotal} live streams` : "No live streams match"}{group ? ` in ${group}` : ""}</p> : null}
-        {catalogNote ? <p className="note">{catalogNote}</p> : null}
-        </div>
-        <div className="air-side-scroll">
-        {lane === "all" && !query.trim() && sections.length ? (
-          <div className="air-rows">
-            {sections.map((section) => (
-              <section key={section.name} className="air-row">
-                <h3>{section.name}</h3>
-                <div className="air-posters">
-                  {section.channels.map((card) => (
-                    <button key={card.id} type="button" className="air-poster" data-playing={feed.id === card.id} onClick={() => choose(asSaved({ ...card, kind: kind === "radio" ? "radio" : "tv" }))}>
-                      <span className="air-poster-art" aria-hidden="true">
-                        <StationIcon logo={card.logo} kind={kind === "radio" ? "radio" : "tv"} />
-                      </span>
-                      <strong>{card.title}</strong>
-                    </button>
-                  ))}
-                </div>
-              </section>
+          </div>
+          <div className="air-kind-pills" role="tablist" aria-label="Stream kinds">
+            {KIND_PILLS.filter((item) => kinds.includes(item.id)).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                className="air-kind-pill"
+                data-tone={item.tone}
+                data-active={kind === item.id}
+                aria-selected={kind === item.id}
+                onClick={() => pickKind(item.id)}
+              >
+                <OrionIcon name={item.icon} size={16} />
+                {item.label}
+              </button>
             ))}
           </div>
-        ) : null}
-        <div className="air-lineup-list" role="listbox" aria-label="Channels" tabIndex={0} onKeyDown={onGuideKey}>
-          {rows.map((row, index) => (
-            <div
-              key={row.id}
-              className="air-channel"
-              role="option"
-              aria-selected={index === cursor}
-              data-active={index === cursor}
-              data-playing={row.id === feed.id}
-              onMouseEnter={() => setCursor(index)}
-            >
-              <button type="button" className="air-channel-main" onClick={() => choose(row)}>
-                <StationIcon logo={row.logo} kind={row.kind} />
-                <span>
-                  <strong>{row.title}</strong>
-                  <span>{row.id === feed.id ? phaseLabel : row.group && row.country && row.group !== row.country ? `${row.group} · ${row.country}` : row.group || row.country || "Live"}</span>
-                </span>
-              </button>
-              <span className="air-row-meta">
-                {row.id === feed.id ? <i className="air-live" data-phase={phase} /> : null}
-                {row.kind === "tv" && !blockedDefault(row.id, row.title) ? (
-                  <button
-                    type="button"
-                    aria-label={defaultTv?.id === row.id ? "Default channel" : "Set as default channel"}
-                    aria-pressed={defaultTv?.id === row.id}
-                    onClick={(event) => { event.stopPropagation(); saveDefault(row); }}
-                  >
-                    <Pin size={15} strokeWidth={1.75} />
-                  </button>
-                ) : null}
+          {kind === "tv" ? (
+            <div className="air-kind-pills" role="tablist" aria-label="TV sources">
+              {SOURCE_PILLS.map((item) => (
                 <button
+                  key={item.id}
                   type="button"
-                  aria-label={favs.some((item) => item.id === row.id) ? "Remove favourite" : "Add favourite"}
-                  aria-pressed={favs.some((item) => item.id === row.id)}
-                  onClick={(event) => toggleFav(row, event)}
+                  role="tab"
+                  className="air-kind-pill"
+                  data-tone={item.tone}
+                  data-active={catalogSource === item.id}
+                  aria-selected={catalogSource === item.id}
+                  onClick={() => { setCatalogSource(item.id); setLane("all"); setGroup(""); setOffset(0); }}
                 >
-                  <Star size={15} strokeWidth={1.75} fill={favs.some((item) => item.id === row.id) ? "currentColor" : "none"} />
+                  <OrionIcon name={item.icon} size={16} />
+                  {item.label}
                 </button>
-              </span>
+              ))}
             </div>
-          ))}
+          ) : null}
+          <div className="air-search-row">
+            <input
+              value={query}
+              placeholder="Search channels"
+              aria-label="Search channels"
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setOffset(0);
+              }}
+            />
+            {kind === "camera" ? null : (
+              <label className="air-filter">
+                <span className="sr">{catalogSource === "archive" || catalogSource === "commons" ? "Category" : "Country"}</span>
+                <select
+                  aria-label={catalogSource === "archive" || catalogSource === "commons" ? "Filter by category" : "Filter by country"}
+                  value={groups.includes(group) ? group : ""}
+                  onChange={(event) => { setLane("all"); setGroup(event.target.value); setOffset(0); }}
+                >
+                  <option value="">{catalogSource === "archive" || catalogSource === "commons" ? "All categories" : "All countries"}</option>
+                  {groups.map((name) => (
+                    <option key={name} value={name}>{name.replace(/;/g, " · ")}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <div className="air-segment" role="tablist" aria-label="Channel lists">
+            <button type="button" role="tab" data-active={lane === "all" && !group} onClick={() => { setLane("all"); setGroup(""); setQuery(""); setOffset(0); }}>All</button>
+            <button type="button" role="tab" data-active={lane === "fav"} onClick={() => { setLane("fav"); setGroup(""); setOffset(0); }}>
+              <Heart size={14} strokeWidth={1.75} />
+              Favourites
+            </button>
+            <button type="button" role="tab" data-active={lane === "recent"} onClick={() => { setLane("recent"); setGroup(""); setOffset(0); }}>
+              <Clock size={14} strokeWidth={1.75} />
+              Recent
+            </button>
+          </div>
+          {topicNames.length ? (
+            <div className="air-chips" role="tablist" aria-label="Channel topics">
+              {topicNames.map((name) => (
+                <button key={name} type="button" role="tab" data-active={lane === "all" && group === name} onClick={() => { setLane("all"); setGroup(name); setQuery(""); setOffset(0); }}>{name}</button>
+              ))}
+            </div>
+          ) : null}
+          {group || query.trim() ? (
+            <button type="button" className="ghost air-clear" onClick={() => { setGroup(""); setQuery(""); setOffset(0); }}>Clear filters</button>
+          ) : null}
+          {query.trim() ? <p className="note">{matchTotal ? `${matchTotal} live streams` : "No live streams match"}{group ? ` in ${group}` : ""}</p> : null}
+          {catalogNote ? <p className="note">{catalogNote}</p> : null}
+        </div>
+      </aside>
+      <div className="air-browse">
+        <div className="air-side-scroll">
+          {lane === "all" && !query.trim() && sections.length ? (
+            <div className="air-rows">
+              {sections.map((section) => (
+                <section key={section.name} className="air-row">
+                  <h3>{section.name.replace(/;/g, " · ")}</h3>
+                  <div className="air-card-grid">
+                    {section.channels.map((card, index) => (
+                      <ChannelCard key={card.id} row={asSaved({ ...card, kind: kind === "radio" ? "radio" : "tv" })} index={index} />
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
+          ) : (
+            <div className="air-lineup-list air-card-grid" role="listbox" aria-label="Channels" tabIndex={0} onKeyDown={onGuideKey}>
+              {rows.map((row, index) => (
+                <ChannelCard key={row.id} row={row} index={index} />
+              ))}
+            </div>
+          )}
           {lane === "all" && activeSection && activeSection.channels.length < activeSection.total ? (
             <button type="button" className="ghost" onClick={() => setOffset(activeSection.channels.length)}>Show more</button>
           ) : null}
@@ -1644,8 +1377,7 @@ export default function Broadcast({
             <button type="button" className="ghost" onClick={() => setOffset(sections.length)}>More countries</button>
           ) : null}
         </div>
-        </div>
-      </aside>
+      </div>
     </div>
   );
 }

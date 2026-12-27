@@ -9,11 +9,12 @@ export const dynamic = "force-dynamic";
 const ROOT = path.join(tmpdir(), "smooth-orion-tiles");
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 const memory = new Map<string, { type: string; body: Uint8Array; at: number }>();
+const MEMORY_CAP = 800;
 
 function remember(key: string, type: string, body: Uint8Array) {
   if (memory.has(key)) memory.delete(key);
   memory.set(key, { type, body, at: Date.now() });
-  while (memory.size > 240) {
+  while (memory.size > MEMORY_CAP) {
     const oldest = memory.keys().next().value;
     if (oldest) memory.delete(oldest);
   }
@@ -42,7 +43,7 @@ async function pull(url: string) {
 }
 
 export async function GET(request: Request) {
-  if (limited("tile", 120, 60_000)) return NextResponse.json({ error: "Too many requests. Wait a minute." }, { status: 429 });
+  if (limited("tile", 2400, 60_000)) return NextResponse.json({ error: "Too many requests. Wait a minute." }, { status: 429 });
   const url = new URL(request.url);
   const kind = url.searchParams.get("kind");
   const z = Number(url.searchParams.get("z"));
@@ -70,9 +71,8 @@ export async function GET(request: Request) {
   const primary = kind === "street"
     ? `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`
     : `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
-  const fallback = `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
   try {
-    const image = (await pull(primary)) ?? (await pull(fallback));
+    const image = (await pull(primary)) ?? (await pull(primary));
     if (!image) return new NextResponse(null, { status: 502 });
     remember(key, image.type, image.body);
     await mkdir(path.dirname(file), { recursive: true });

@@ -31,6 +31,14 @@ export type SpotifyUser = {
   image?: string;
 };
 
+export type GoogleAccount = {
+  sub: string;
+  email: string;
+  name: string;
+  picture?: string;
+  linkedAt: string;
+};
+
 export type SessionData = {
   xaiApiKey?: string;
   xClientId?: string;
@@ -47,6 +55,11 @@ export type SessionData = {
   spotifyOauth?: {
     state: string;
   };
+  googleOauth?: {
+    state: string;
+    verifier: string;
+    nonce: string;
+  };
   x?: {
     accessToken: string;
     refreshToken?: string;
@@ -59,8 +72,16 @@ export type SessionData = {
     expiresAt: number;
     user: SpotifyUser;
   };
+  google?: GoogleAccount & {
+    accessToken?: string;
+  };
   posts?: Posted[];
   stats?: Stats;
+  grokWebhookUrl?: string;
+  grokWebhookToken?: string;
+  mcpEnabled?: boolean;
+  mcpToken?: string;
+  notes?: { id: string; text: string; at: string }[];
 };
 
 export type PublicSession = {
@@ -73,6 +94,8 @@ export type PublicSession = {
   spotifySource: "saved" | "environment" | null;
   spotifyConnected: boolean;
   spotifyUser: SpotifyUser | null;
+  googleConnected: boolean;
+  googleUser: GoogleAccount | null;
   user: XUser | null;
   posts: Posted[];
   stats: Stats;
@@ -86,4 +109,9 @@ export type PublicSession = {
   savedKeys: Record<string, boolean>;
   callbackUrl: string;
   spotifyCallbackUrl: string;
+  googleCallbackUrl: string;
+  grokBotConfigured: boolean;
+  mcpEnabled: boolean;
+  mcpUrl: string;
+  notes: { id: string; text: string; at: string }[];
 };

@@ -9,6 +9,8 @@ import Room from "./room";
 import EyeView from "./eye";
 import Broadcast from "./broadcast";
 import OssLicences from "./oss-licences";
+import AboutPolicy from "./about-policy";
+import Fold from "./fold";
 import { stationById } from "@/lib/broadcast";
 import { TOPIC_LABEL, TOPICS, type Topic } from "@/lib/global-chat";
 import { loadFriends, loadPortraits, loadPrefs, type KeptFriend } from "@/lib/chat-keep";
@@ -19,11 +21,50 @@ import { shellPlatform } from "@/lib/shell-host";
 import { smonHandle } from "@/lib/smon";
 import { dragPane, keepPane, readPane } from "@/lib/pane-resize";
 import { noteDashEvent, recordPeers } from "@/lib/dash-live";
-import { bindActivityAutosave, bindActivityCapture, noteActivity } from "@/lib/activity-log";
+import { bindActivityAutosave, bindErrorCapture, bindNetworkCapture, noteActivity } from "@/lib/activity-log";
+import { markAutoUpdateCheck, shouldSkipAutoUpdateCheck } from "@/lib/update-check";
+import CommandPalette from "./command-palette";
+import SituationBrief from "./situation-brief";
+import GlassBox from "./glass-box";
+import type { Headline } from "@/lib/news";
+import type { BriefPin } from "@/lib/mission-brief";
+
+type UpdateSnapshot = {
+  current: string;
+  updateAvailable: boolean;
+  scheme?: string;
+  error?: string;
+  latest: { tag: string; name: string; notes: string; url: string; publishedAt?: string } | null;
+  releases?: { tag: string; name: string; notes: string; url: string; publishedAt?: string }[];
+};
+
+let updateFlight: Promise<UpdateSnapshot> | null = null;
+let updateMemo: UpdateSnapshot | null = null;
+
+async function loadUpdateSnapshot(force: boolean) {
+  if (!force && updateFlight) return updateFlight;
+  if (!force && updateMemo && shouldSkipAutoUpdateCheck()) return updateMemo;
+  const task = (async () => {
+    const response = await fetch(force ? "/api/update?force=1" : "/api/update", { cache: "no-store" });
+    const body = (await response.json()) as UpdateSnapshot;
+    updateMemo = body;
+    if (!force) markAutoUpdateCheck();
+    return body;
+  })().finally(() => {
+    if (updateFlight === task) updateFlight = null;
+  });
+  updateFlight = task;
+  return task;
+}
 import { guessMainLang, loadMainLang, saveMainLang } from "@/lib/app-lang";
 import { DM_COUNT_EVENT, POST_COUNT_EVENT, postCounts } from "@/lib/post-counts";
 import { TRANSLATE_LANGS } from "@/lib/live-translation/languages";
 import Dashboard from "./dashboard";
+import StudioDesk from "./studio-desk";
+import AppearanceControls from "./appearance-controls";
+import { NAV_ICON, OrionIcon } from "./orion-icons";
+import { applyAppearance, readAppearance } from "@/lib/appearance";
+import { readWatched, type WatchedStation } from "@/lib/watched";
 import {
   AlertCircle,
   AtSign,
@@ -43,6 +84,7 @@ import {
   Gamepad2,
   MessageCircle,
   MessageSquare,
+  Mail,
   Music2,
   Orbit,
   Radio,
@@ -53,6 +95,7 @@ import {
   Settings,
   Smile,
   Sparkles,
+  PenLine,
   Unlink,
   Unplug,
   Users,
@@ -72,7 +115,8 @@ const TOPIC_ICON: Record<Topic, LucideIcon> = {
   community: Users,
 };
 
-type View = "dashboard" | "room" | "global" | "stations" | "eye" | "account" | "linking" | "preferences" | "updates";
+type View = "dashboard" | "desk" | "room" | "global" | "stations" | "eye" | "account" | "linking" | "preferences" | "updates";
+const VIEWS: View[] = ["dashboard", "desk", "room", "global", "stations", "eye", "account", "linking", "preferences", "updates"];
 type XUser = { id: string; name: string; username: string; profileImageUrl?: string };
 type Post = { id: string; text: string; url: string; createdAt: string };
 type DayCount = { replies: number; drafts: number; posts: number };
@@ -88,7 +132,6 @@ type Track = {
   isPlaying: boolean;
 };
 type RecentTrack = { title: string; artists: string; art?: string; url: string; playedAt: string };
-type WatchedStation = { id: string; title: string; group: string; kind: string };
 type Status = {
   grok: boolean;
   grokSource: "saved" | "environment" | null;
@@ -99,6 +142,8 @@ type Status = {
   spotifySource: "saved" | "environment" | null;
   spotifyConnected: boolean;
   spotifyUser: { id: string; name: string; image?: string } | null;
+  googleConnected: boolean;
+  googleUser: { sub: string; email: string; name: string; picture?: string; linkedAt: string } | null;
   user: XUser | null;
   posts: Post[];
   stats: Stats;
@@ -112,21 +157,27 @@ type Status = {
   savedKeys: Record<string, boolean>;
   callbackUrl: string;
   spotifyCallbackUrl: string;
+  googleCallbackUrl: string;
+  grokBotConfigured?: boolean;
+  mcpEnabled?: boolean;
+  mcpUrl?: string;
 };
 
 const NAV: { id: View; label: string; short: string; icon: LucideIcon }[] = [
   { id: "dashboard", label: "Dashboard", short: "Home", icon: LayoutDashboard },
+  { id: "desk", label: "Studio", short: "Studio", icon: PenLine },
   { id: "room", label: "Inbox", short: "Inbox", icon: MessageCircle },
   { id: "global", label: "Global chat", short: "Global", icon: Globe },
   { id: "stations", label: "Live Streams", short: "Live", icon: Radio },
   { id: "eye", label: "Sola Skimer", short: "Sky", icon: Orbit },
   { id: "account", label: "Profile", short: "You", icon: User },
+  { id: "preferences", label: "Preferences", short: "Prefs", icon: Settings },
   { id: "linking", label: "Account linking", short: "Links", icon: Unplug },
-  { id: "updates", label: "Updates", short: "Updates", icon: RefreshCw },
+  { id: "updates", label: "About", short: "About", icon: RefreshCw },
 ];
 
 const ERRORS: Record<string, string> = {
-  x_client: "Add an X client ID before connecting.",
+  x_client: "This copy of Smooth Orion does not have an X app yet. You can still preview and share posts.",
   x_denied: "X authorization was cancelled.",
   x_state: "That login could not be verified. Connect again.",
   x_token: "X did not finish signing you in.",
@@ -134,6 +185,10 @@ const ERRORS: Record<string, string> = {
   spotify_denied: "Spotify authorization was cancelled.",
   spotify_state: "That Spotify login could not be verified. Connect again.",
   spotify_token: "Spotify did not finish signing you in.",
+  google_client: "This copy of Smooth Orion does not have a Google client ID yet.",
+  google_denied: "Google authorization was cancelled.",
+  google_state: "That Google login could not be verified. Link again.",
+  google_token: "Google did not finish signing you in.",
 };
 
 export default function Studio({ shell = "web" }: { shell?: "web" | "android" | "desktop" }) {
@@ -142,7 +197,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [view, setView] = useState<View>("dashboard");
   const [tvOn, setTvOn] = useState(false);
   const [floatTv, setFloatTv] = useState(false);
-  const [roomOpen, setRoomOpen] = useState(true);
+  const [roomOpen, setRoomOpen] = useState(false);
   const [onlineFriends, setOnlineFriends] = useState<string[]>([]);
   const [portrait, setPortrait] = useState("");
   const [syncNames, setSyncNames] = useState(false);
@@ -150,28 +205,16 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [watched, setWatched] = useState<WatchedStation[]>([]);
   const [friendOpen, setFriendOpen] = useState<{ room: string; token: number } | null>(null);
   const [shareRooms, setShareRooms] = useState({ public: false, private: false });
-  const [liveChat, setLiveChat] = useState<{
-    lines: { id: string; name: string; text: string; self: boolean; at: number }[];
-    ready: boolean;
-    held: boolean;
-    gifs: Record<string, string>;
-  }>({ lines: [], ready: false, held: false, gifs: {} });
   const [stationOffer, setStationOffer] = useState<{ id: string; from: string } | null>(null);
   const [liveStation, setLiveStation] = useState("");
   const [playToken, setPlayToken] = useState(0);
   const [livePlay, setLivePlay] = useState<{ stream: string; title: string; kind: "tv" | "radio"; group: string } | null>(null);
   const [policy, setPolicy] = useState<"unknown" | "yes" | "no">("unknown");
+  const [aboutTab, setAboutTab] = useState<"overview" | "policy" | "licences">("overview");
   const [mainLang, setMainLang] = useState("en");
   const [needLang, setNeedLang] = useState(false);
   const [smon, setSmon] = useState("");
-  const [updateInfo, setUpdateInfo] = useState<{
-    current: string;
-    updateAvailable: boolean;
-    scheme?: string;
-    error?: string;
-    latest: { tag: string; name: string; notes: string; url: string; publishedAt?: string } | null;
-    releases?: { tag: string; name: string; notes: string; url: string; publishedAt?: string }[];
-  } | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateSnapshot | null>(null);
   const [applying, setApplying] = useState(false);
   const [checking, setChecking] = useState(false);
   const [autoOn, setAutoOn] = useState(false);
@@ -180,6 +223,10 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [updateProgress, setUpdateProgress] = useState(0);
   const [updateLogs, setUpdateLogs] = useState<{ id: number; text: string; tone: "info" | "good" | "bad"; at: number }[]>([]);
   const [eyeOpen, setEyeOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(false);
+  const [paletteHeadlines, setPaletteHeadlines] = useState<Headline[]>([]);
+  const [skyJump, setSkyJump] = useState<{ box: string; lat: number; lon: number; label: string } | null>(null);
   const [aside, setAside] = useState(false);
   const [railWidth, setRailWidth] = useState(300);
   const [postsUnread, setPostsUnread] = useState(0);
@@ -193,7 +240,13 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [providerKey, setProviderKey] = useState("");
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
-  const [model, setModel] = useState("");
+  const [grokUrl, setGrokUrl] = useState("");
+  const [grokToken, setGrokToken] = useState("");
+  const [grokNote, setGrokNote] = useState("");
+  const [mcpToken, setMcpToken] = useState("");
+  const [linkBusy, setLinkBusy] = useState<"" | "x" | "spotify" | "google" | "grok" | "model">("");
+  const [modelNote, setModelNote] = useState("");
+  const [model, setModel] = useState("grok-4.7");
   const [showSecret, setShowSecret] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [showSpotify, setShowSpotify] = useState(false);
@@ -231,9 +284,9 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const nextView = params.get("view");
-    if (nextView === "dashboard" || nextView === "room" || nextView === "stations" || nextView === "eye" || nextView === "account" || nextView === "linking" || nextView === "preferences" || nextView === "updates") {
-      setView(nextView);
-      if (nextView === "room") setRoomOpen(true);
+    if (nextView && VIEWS.includes(nextView as View)) {
+      setView(nextView as View);
+      if (nextView === "room" || nextView === "global") setRoomOpen(true);
       if (nextView === "eye") setEyeOpen(true);
     }
     const code = params.get("error");
@@ -241,7 +294,16 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     if (code) setNotice({ tone: "bad", text: detail || ERRORS[code] || "Something went wrong." });
     if (params.get("connected") === "1") setNotice({ tone: "good", text: "X is connected." });
     if (params.get("spotify") === "1") setNotice({ tone: "good", text: "Spotify is with you. The studio will follow the song." });
-    if (params.toString()) window.history.replaceState({}, "", "/");
+    if (params.get("google") === "1") setNotice({ tone: "good", text: "Google account linked on this device." });
+    const keep = new URLSearchParams();
+    if (nextView && VIEWS.includes(nextView as View) && nextView !== "dashboard") keep.set("view", nextView);
+    if (nextView === "eye") {
+      for (const key of ["depth", "body", "cam"]) {
+        const value = params.get(key);
+        if (value) keep.set(key, value);
+      }
+    }
+    window.history.replaceState({}, "", keep.size ? `/?${keep}` : "/");
 
     const interrupted = window.sessionStorage.getItem("smooth-orion-install");
     if (interrupted) {
@@ -263,9 +325,38 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   }, []);
 
   useEffect(() => {
+    applyAppearance(readAppearance());
     bindActivityAutosave();
-    bindActivityCapture();
+    bindNetworkCapture();
+    bindErrorCapture();
+    const onPalette = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onPalette);
+    const onBrief = () => setBriefOpen(true);
+    window.addEventListener("orion-open-brief", onBrief);
+    const onSky = (event: Event) => {
+      const place = (event as CustomEvent<{ box: string; lat: number; lon: number; label: string }>).detail;
+      if (!place?.box) return;
+      setSkyJump(place);
+      setEyeOpen(true);
+      go("eye");
+    };
+    window.addEventListener("orion-sky-jump", onSky);
+    const localOnly = window.localStorage.getItem("smooth-orion-local-only") === "on";
+    void fetch("/api/news", { cache: "no-store", headers: localOnly ? { "x-orion-local-only": "1" } : undefined }).then(async (response) => {
+      const body = response.ok ? await response.json().catch(() => null) as { headlines?: Headline[] } | null : null;
+      if (Array.isArray(body?.headlines)) setPaletteHeadlines(body.headlines);
+    }).catch(() => undefined);
     noteActivity({ kind: "session", dir: "local", text: "App opened", detail: "This device started Smooth Orion" });
+    return () => {
+      window.removeEventListener("keydown", onPalette);
+      window.removeEventListener("orion-sky-jump", onSky);
+      window.removeEventListener("orion-open-brief", onBrief);
+    };
   }, []);
 
   useEffect(() => {
@@ -363,9 +454,17 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     };
   }, []);
 
+  const statusFault = useRef(false);
   async function loadStatus() {
     const response = await fetch("/api/session", { cache: "no-store" });
-    if (!response.ok) return;
+    if (!response.ok) {
+      if (!statusFault.current) {
+        statusFault.current = true;
+        setNotice({ tone: "bad", text: "Could not load account state on this device." });
+      }
+      return;
+    }
+    statusFault.current = false;
     const next = (await response.json()) as Status;
     setStatus(next);
     const incoming = next.model || "grok-4.7";
@@ -393,12 +492,14 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
       if (document.visibilityState === "hidden") return;
       void loadStatus();
     };
-    const timer = window.setInterval(pull, 3000);
+    const timer = window.setInterval(pull, 12000);
     window.addEventListener("focus", pull);
+    window.addEventListener("orion-session-refresh", pull);
     document.addEventListener("visibilitychange", pull);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("focus", pull);
+      window.removeEventListener("orion-session-refresh", pull);
       document.removeEventListener("visibilitychange", pull);
     };
   }, []);
@@ -439,7 +540,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   useEffect(() => {
     if (!status || credsReady.current) return;
     credsReady.current = true;
-    setShowXCreds(!status.xConfigured);
+    setShowXCreds(false);
     setShowSpotifyCreds(!status.spotifyConfigured);
   }, [status]);
 
@@ -501,16 +602,28 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   }
 
   async function connectSpotify() {
+    setNotice(null);
+    setLinkBusy("spotify");
+    if (!status?.spotifyConfigured && (!spotifyId.trim() || !spotifySecret.trim())) {
+      setShowSpotifyCreds(true);
+      setNotice({ tone: "bad", text: "Add the Spotify Client ID and secret in this card, then link again." });
+      window.setTimeout(() => document.getElementById("spotify-id")?.focus(), 0);
+      setLinkBusy("");
+      return;
+    }
     if (providerKey || clientId || clientSecret || spotifyId || spotifySecret || (model && model !== status?.model) || (status && provider !== status.provider)) {
       const saved = await saveSettings();
-      if (!saved) return;
+      if (!saved) {
+        setLinkBusy("");
+        return;
+      }
     }
     window.location.href = "/api/spotify/connect";
   }
 
   async function openWatched(id: string) {
     const station = stationById(id);
-    if (station?.stream?.startsWith("https://") && (station.kind === "tv" || station.kind === "radio")) {
+    if (station && (station.kind === "camera" || (station.stream?.startsWith("https://") && (station.kind === "tv" || station.kind === "radio")))) {
       setLivePlay(null);
       setLiveStation(station.id);
       setPlayToken((value) => value + 1);
@@ -540,9 +653,21 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   }
 
   async function connectX() {
+    setNotice(null);
+    setLinkBusy("x");
+    if (!status?.xConfigured && !clientId.trim()) {
+      setShowXCreds(true);
+      setNotice({ tone: "bad", text: "Add the X Client ID in this card, save it, then connect." });
+      window.setTimeout(() => document.getElementById("client")?.focus(), 0);
+      setLinkBusy("");
+      return;
+    }
     if (providerKey || clientId || clientSecret || spotifyId || spotifySecret || (model && model !== status?.model) || (status && provider !== status.provider)) {
       const saved = await saveSettings();
-      if (!saved) return;
+      if (!saved) {
+        setLinkBusy("");
+        return;
+      }
     }
     window.location.href = "/api/x/connect";
   }
@@ -553,6 +678,65 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
       setStatus(await response.json());
       setNotice({ tone: "good", text: "Disconnected from X." });
     }
+  }
+
+  async function connectGoogle() {
+    setNotice(null);
+    setLinkBusy("google");
+    window.location.href = "/api/google/connect";
+  }
+
+  async function disconnectGoogle() {
+    const response = await fetch("/api/google/logout", { method: "POST" });
+    if (response.ok) {
+      setStatus(await response.json());
+      setNotice({ tone: "good", text: "Google account unlinked." });
+    }
+  }
+
+  async function grokAction(action: "save" | "clear" | "test" | "mcp-on" | "mcp-off") {
+    setGrokNote("");
+    setLinkBusy("grok");
+    const response = await fetch("/api/grok-bot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(action === "save" ? { action, url: grokUrl, token: grokToken || undefined } : { action }),
+    });
+    const payload = await response.json().catch(() => null) as (Status & { mcpToken?: string; error?: string; ok?: boolean }) | null;
+    if (!response.ok) {
+      setGrokNote(payload?.error || "That Grok Bot request failed.");
+      setLinkBusy("");
+      return false;
+    }
+    if (payload && "xConfigured" in payload) setStatus(payload);
+    if (action === "save") {
+      setGrokUrl("");
+      setGrokToken("");
+      setGrokNote("Grok Bot webhook saved on this device.");
+    } else if (action === "test") {
+      setGrokNote("Grok Bot accepted the test. Check the Bot chat for the run.");
+    } else if (action === "mcp-on" && payload?.mcpToken) {
+      setMcpToken(payload.mcpToken);
+      setGrokNote("MCP bridge is on. Copy the token now. It is not shown again.");
+    } else if (action === "mcp-off") {
+      setMcpToken("");
+      setGrokNote("MCP bridge is off.");
+    } else if (action === "clear") {
+      setGrokNote("Grok Bot webhook removed.");
+    }
+    setLinkBusy("");
+    return true;
+  }
+
+  function testModel() {
+    if (status?.llm) {
+      setModelNote(`${status.modelLabel || "The model"} is linked on this device.`);
+      setNotice({ tone: "good", text: `${status.modelLabel || "The model"} is linked on this device.` });
+      return;
+    }
+    setModelNote("Paste a model key and save it. The key stays encrypted on this device.");
+    setNotice({ tone: "bad", text: "Paste a model key and save it. The key stays encrypted on this device." });
+    document.getElementById("provider-key")?.focus();
   }
 
   function pushLog(text: string, tone: "info" | "good" | "bad" = "info") {
@@ -566,14 +750,17 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     freshTimer.current = window.setTimeout(() => setFresh(false), 2000);
   }
 
-  async function checkForUpdates() {
+  async function checkForUpdates(force = false) {
+    if (!force && updateMemo && shouldSkipAutoUpdateCheck()) {
+      setUpdateInfo(updateMemo);
+      return;
+    }
     const seq = ++checkSeq.current;
     setChecking(true);
     setFresh(false);
     window.clearTimeout(freshTimer.current);
     try {
-      const response = await fetch("/api/update", { cache: "no-store" });
-      const body = (await response.json()) as NonNullable<typeof updateInfo>;
+      const body = await loadUpdateSnapshot(force);
       if (seq !== checkSeq.current) return;
       setUpdateInfo(body);
       if (body.error) pushLog(body.error, "bad");
@@ -737,6 +924,11 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
       title: "Dashboard",
       lede: "",
     },
+    desk: {
+      kicker: "Studio",
+      title: "Studio",
+      lede: "Think with the linked model, then draft and publish to X.",
+    },
     room: {
       kicker: "Community",
       title: "Inbox",
@@ -750,7 +942,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     stations: {
       kicker: "Public",
       title: "Live Streams",
-      lede: "Free public television and radio.",
+      lede: "Free public television, radio, and cameras.",
     },
     eye: {
       kicker: "System",
@@ -765,7 +957,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     linking: {
       kicker: "Account",
       title: "Account linking",
-      lede: "Connect the model, X, and Spotify to this studio.",
+      lede: "Optional connections for writing, posting, Google, music, and Grok Bot. The rest of the app works without them.",
     },
     preferences: {
       kicker: "Preferences",
@@ -775,12 +967,12 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     updates: {
       kicker: "Settings",
       title: "About",
-      lede: "",
+      lede: "Version, releases, policy, and licences.",
     },
   };
   const heading = titles[view];
   const hello = clock ? `${greetingFor(clock)}, ${smon ? smonHandle(smon) : "guest"}` : "Welcome";
-  const checkLabel = checking ? "Checking" : fresh ? "up to date" : "Check for updates";
+  const checkLabel = checking ? "Checking" : fresh ? "up to date" : "Check now";
 
   useEffect(() => {
     setRailWidth(readPane("smooth-orion-rail", 220, 420, 300));
@@ -812,18 +1004,27 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   }, []);
 
   function go(next: View) {
-    if (next !== view) noteActivity({ kind: "navigation", dir: "local", text: `Opened ${NAV.find((item) => item.id === next)?.label || next}`, detail: `From ${NAV.find((item) => item.id === view)?.label || view}` });
     if (shell !== "android" && next !== "stations" && view === "stations" && tvOn) setFloatTv(true);
     if (next === "stations") setFloatTv(false);
     setView(next);
     if (next === "room" || next === "global") setRoomOpen(true);
     if (next === "eye") setEyeOpen(true);
+    const keep = new URLSearchParams();
+    if (next !== "dashboard") keep.set("view", next);
+    if (next === "eye") {
+      const current = new URLSearchParams(window.location.search);
+      for (const key of ["depth", "body", "cam"]) {
+        const value = current.get(key);
+        if (value) keep.set(key, value);
+      }
+    }
+    window.history.replaceState({}, "", keep.size ? `/?${keep}` : "/");
   }
 
   useEffect(() => {
     const onOpen = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
-      if (id === "dashboard" || id === "account" || id === "linking" || id === "preferences" || id === "stations" || id === "eye" || id === "updates" || id === "room" || id === "global") go(id);
+      if (id && VIEWS.includes(id as View)) go(id as View);
     };
     window.addEventListener("orion-open", onOpen);
     return () => window.removeEventListener("orion-open", onOpen);
@@ -949,6 +1150,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   return (
     <div
       className={`app${phone ? " shell-android" : ""}${aside ? " rail-aside" : ""}${planet ? " observing" : ""}${view === "global" ? " view-global" : ""}${view === "dashboard" ? " view-dashboard" : ""}${view === "dashboard" || view === "eye" || view === "room" || view === "global" ? " fill" : ""}`}
+      data-view={view}
       style={!phone && !planet && !aside ? { ["--rail" as string]: `${railWidth}px` } : undefined}
     >
       <aside className="rail">
@@ -966,6 +1168,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               key={item.id}
               type="button"
               data-active={view === item.id}
+              aria-current={view === item.id ? "page" : undefined}
               aria-label={
                 item.id === "room" && dmUnread > 0
                   ? `${item.label}, ${dmUnread} unread`
@@ -977,7 +1180,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             >
               <span className="nav-label">
                 <span className="nav-icon">
-                  <item.icon size={18} strokeWidth={1.75} />
+                  <OrionIcon name={NAV_ICON[item.id] ?? "dashboard"} size={18} />
                   {item.id === "room" && dmUnread > 0 ? <i className="nav-badge">{dmUnread > 99 ? "99+" : dmUnread}</i> : null}
                   {item.id === "global" && postsUnread > 0 ? <i className="nav-badge">{postsUnread > 99 ? "99+" : postsUnread}</i> : null}
                 </span>
@@ -987,7 +1190,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             </button>
           ))}
         </nav>
-        <div className="rail-foot">
+          <div className="rail-foot">
           <div className="status">
             <Sparkles size={16} strokeWidth={1.75} className={status?.llm ? "status-icon on" : "status-icon"} />
             {status?.llm ? `${voice} on` : "Model off"}
@@ -996,7 +1199,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             {portrait ? <img className="rail-portrait" src={portrait} alt="" /> : <Smile size={16} strokeWidth={1.75} className="status-icon on" />}
             <span>
               <strong>{smon ? smonHandle(smon) : "guest"}</strong>
-              <small>{shareRooms.public || shareRooms.private ? "Online" : "Offline"}</small>
+              <small>{shareRooms.public || shareRooms.private ? "Online" : "Ready"}</small>
             </span>
             <button className="rail-gear" type="button" aria-label="Preferences" title="Preferences" onClick={() => go("preferences")}>
               <Settings size={16} strokeWidth={1.75} />
@@ -1066,6 +1269,13 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
       </aside>
 
       <main className={view === "stations" ? "stage stage-scroll" : "stage"}>
+        <div className="stage-status" aria-label="Studio status">
+          <span>{status?.llm ? `${voice} on` : "Model off"}</span>
+          <span>{shareRooms.public ? `Global ${network.peers}` : "Global off"}</span>
+          <span>{network.privateNet ? "Private on" : "Private off"}</span>
+          {now ? <span>{now.title}</span> : null}
+          <button type="button" onClick={() => go("preferences")}>Preferences</button>
+        </div>
         <header className="stage-bar">
           <div>
             <p className="greet">{hello}</p>
@@ -1078,11 +1288,10 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
           </div>
           <div className="stage-actions">
             <div className="update-check" data-auto={autoOn ? "on" : "off"}>
+              <GlassBox />
+              <button className="ghost" type="button" onClick={() => setPaletteOpen(true)}>Search</button>
+              <button className="ghost" type="button" onClick={() => setBriefOpen(true)}>Brief</button>
               <span>Version <strong>{version}</strong></span>
-              <button className="ghost" type="button" aria-label="Open updates" data-fresh={fresh ? "true" : "false"} disabled={checking} onClick={() => { go("updates"); void checkForUpdates(); }}>
-                <RefreshCw size={16} strokeWidth={1.75} className={checking ? "spin" : ""} />
-                {checkLabel}
-              </button>
             </div>
           </div>
         </header>
@@ -1111,7 +1320,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 setNotice({ tone: "bad", text: "Add a caption before posting this stream." });
                 return;
               }
-              window.dispatchEvent(new CustomEvent("orion-share-station", { detail: { id: sharePost.id, where: "public", caption, topic: "broadcast" } }));
+              window.dispatchEvent(new CustomEvent("orion-share-station", { detail: { id: sharePost.id, where: "public", caption, topic: sharePost.topic } }));
               setSharePost(null);
               setRoomOpen(true);
               go("global");
@@ -1119,7 +1328,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             }}
           >
             <strong>Post this stream to Global Chat</strong>
-            <p>Add a caption. The stream posts to Broadcast, and people in Global Chat can play it without accepting.</p>
+            <p>Add a caption and pick a topic. People in Global Chat can play the stream without accepting.</p>
             <label>
               Caption
               <input value={sharePost.caption} maxLength={120} aria-label="Stream caption" onChange={(event) => setSharePost({ ...sharePost, caption: event.target.value })} />
@@ -1148,6 +1357,14 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 void (async () => {
                   const station = stationById(next);
                   let play: { stream: string; title: string; kind: "tv" | "radio"; group: string } | null = null;
+                  if (station?.kind === "camera") {
+                    setLivePlay(null);
+                    setLiveStation(next);
+                    setPlayToken((value) => value + 1);
+                    go("stations");
+                    setStationOffer(null);
+                    return;
+                  }
                   if (station?.stream?.startsWith("https://") && (station.kind === "tv" || station.kind === "radio")) {
                     play = { stream: station.stream, title: station.title, kind: station.kind, group: station.credit };
                   } else {
@@ -1208,8 +1425,16 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
         {view === "dashboard" ? (
           <Dashboard
             name={smon ? smonHandle(smon) : "guest"}
+            named={Boolean(keptHandle())}
             network={network}
             updateInfo={updateInfo}
+            watched={watched}
+            recentTracks={recentTracks}
+            nowPlaying={now ? `${now.title} · ${now.artists}` : ""}
+            modelReady={Boolean(status?.llm)}
+            xConnected={Boolean(status?.xConnected)}
+            grokReady={Boolean(status?.grokBotConfigured)}
+            onWatch={(id) => void openWatched(id)}
             onOpen={(next) => go(next)}
             onFriend={(room) => {
               setRoomOpen(true);
@@ -1235,7 +1460,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
           />
         ) : null}
 
-        {roomOpen || view === "stations" || view === "global" ? (
+        {policy === "yes" && !needLang && (roomOpen || view === "stations" || view === "global") ? (
           <div className="room-slot" hidden={view !== "room" && view !== "global"}>
             <Room
               autoPeer
@@ -1244,7 +1469,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               onOpenDirect={() => go("room")}
               onName={setSmon}
               onRooms={setShareRooms}
-              onLiveChat={setLiveChat}
               onStation={(id, from) => setStationOffer({ id, from })}
               modelReady={Boolean(status?.llm)}
               syncNames={syncNames}
@@ -1258,12 +1482,11 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
         {view === "stations" || floatTv ? (
           <section className="stations" data-float={floatTv ? (view === "stations" ? "dock" : "away") : "off"}>
             <Broadcast
-              kinds={["tv", "radio"]}
+              kinds={["tv", "radio", "camera"]}
               liveId={liveStation}
               playToken={playToken}
               livePlay={livePlay}
               rooms={shareRooms}
-              liveChat={liveChat}
               floating={phone ? false : floatTv}
               onAir={setTvOn}
               onFloat={phone ? undefined : setFloatTv}
@@ -1292,12 +1515,57 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
 
         {eyeOpen ? (
           <div className="room-slot" hidden={view !== "eye"}>
-            <EyeView planet={planet} onPlanet={watchPlanet} />
+            <EyeView planet={planet} onPlanet={watchPlanet} jump={skyJump} />
           </div>
         ) : null}
 
         {view === "updates" ? (
           <section className="update-screen" aria-label="About">
+            <div className="about-tabs" role="tablist" aria-label="About sections">
+              {([
+                ["overview", "Overview"],
+                ["policy", "Policy"],
+                ["licences", "Licences"],
+              ] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  id={`about-tab-${id}`}
+                  aria-selected={aboutTab === id}
+                  aria-controls={`about-panel-${id}`}
+                  tabIndex={aboutTab === id ? 0 : -1}
+                  onClick={() => setAboutTab(id)}
+                  onKeyDown={(event) => {
+                    const order = ["overview", "policy", "licences"] as const;
+                    const index = order.indexOf(aboutTab);
+                    let next: (typeof order)[number] | null = null;
+                    if (event.key === "ArrowRight") next = order[(index + 1) % order.length];
+                    else if (event.key === "ArrowLeft") next = order[(index + order.length - 1) % order.length];
+                    else if (event.key === "Home") next = order[0];
+                    else if (event.key === "End") next = order[order.length - 1];
+                    if (!next) return;
+                    event.preventDefault();
+                    setAboutTab(next);
+                    window.setTimeout(() => document.getElementById(`about-tab-${next}`)?.focus(), 0);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {aboutTab === "policy" ? (
+              <div id="about-panel-policy" role="tabpanel" aria-labelledby="about-tab-policy">
+                <AboutPolicy />
+              </div>
+            ) : null}
+            {aboutTab === "licences" ? (
+              <div id="about-panel-licences" role="tabpanel" aria-labelledby="about-tab-licences">
+                <OssLicences />
+              </div>
+            ) : null}
+            {aboutTab === "overview" ? (
+            <div id="about-panel-overview" role="tabpanel" aria-labelledby="about-tab-overview">
             <article className="card update-status" data-phase={installPhase}>
               <h2>
                 <RefreshCw size={22} strokeWidth={1.75} className={checking || installPhase === "installing" ? "spin" : ""} />
@@ -1318,13 +1586,12 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               {(androidInstall || windowsInstall) && (callOn || liveStation) && (installPhase === "ready" || (androidInstall && installPhase === "confirm")) ? <p className="update-now" data-tone="bad">A call or a live stream is open. {androidInstall ? "Installing" : "Restarting"} will disconnect it.</p> : null}
               {updateLogs.length ? <p className="update-now" data-tone={updateLogs[updateLogs.length - 1].tone}>{updateLogs[updateLogs.length - 1].text}</p> : null}
               {(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes ? (
-                <details className="release-notes">
-                  <summary>Release notes</summary>
+                <Fold title="Release notes" summary="What changed in the latest published release.">
                   <p>{(updateInfo?.latest ?? updateInfo?.releases?.[0])?.notes}</p>
-                </details>
+                </Fold>
               ) : null}
               <div className="row">
-                <button className="secondary" type="button" aria-label="Check for updates" data-fresh={fresh ? "true" : "false"} disabled={checking || applying} onClick={() => void checkForUpdates()}>
+                <button className="secondary" type="button" aria-label="Check now" data-fresh={fresh ? "true" : "false"} disabled={checking || applying} onClick={() => void checkForUpdates(true)}>
                   {checkLabel}
                 </button>
                 {installPhase === "failed" && updateInfo?.latest ? (
@@ -1360,23 +1627,15 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             {(updateInfo?.releases || []).length ? (
               <article className="card">
                 <h2>Releases</h2>
-                <ul className="release-list">
+                <div className="fold-stack">
                   {(updateInfo?.releases || []).map((item) => (
-                    <li key={item.tag}>
-                      <strong>{item.name || item.tag}</strong>
-                      <span>{item.tag}{releaseWhen(item.publishedAt) ? ` · ${releaseWhen(item.publishedAt)}` : ""}</span>
-                      {item.notes ? (
-                        <details className="release-notes">
-                          <summary>Release notes</summary>
-                          <p>{item.notes}</p>
-                        </details>
-                      ) : null}
-                    </li>
+                    <Fold key={item.tag} title={item.name || item.tag} summary={`${item.tag}${releaseWhen(item.publishedAt) ? ` · ${releaseWhen(item.publishedAt)}` : ""}`}>
+                      {item.notes ? <p>{item.notes}</p> : <p>No notes were published for this release.</p>}
+                    </Fold>
                   ))}
-                </ul>
+                </div>
               </article>
             ) : null}
-            <OssLicences />
             <article className="card">
               <h2>Log</h2>
               <ol className="update-log" ref={updateLogRef}>
@@ -1389,12 +1648,17 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 )) : <li data-tone="info">No update activity yet.</li>}
               </ol>
             </article>
+            </div>
+            ) : null}
           </section>
         ) : null}
 
 
         {view === "preferences" ? (
           <section className="account" aria-label="Preferences">
+            <div className="card appearance-card">
+              <AppearanceControls />
+            </div>
             <p className="account-kicker">Chat</p>
             <ChatSettings />
             <p className="account-kicker">Privacy</p>
@@ -1414,7 +1678,12 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               <button className="link-tile" type="button" data-on={status?.xConnected ? "1" : status?.xConfigured ? "wait" : "0"} onClick={() => document.getElementById("x-setup")?.scrollIntoView({ block: "start" })}>
                 <AtSign size={18} strokeWidth={1.75} />
                 <strong>X</strong>
-                <em>{status?.xConnected ? "Connected" : status?.xConfigured ? "Ready to sign in" : "Add the app"}</em>
+                <em>{status?.xConnected ? "Connected" : status?.xConfigured ? "Ready to sign in" : "Share without signing in"}</em>
+              </button>
+              <button className="link-tile" type="button" data-on={status?.googleConnected ? "1" : "wait"} onClick={() => document.getElementById("google-setup")?.scrollIntoView({ block: "start" })}>
+                <Mail size={18} strokeWidth={1.75} />
+                <strong>Google</strong>
+                <em>{status?.googleConnected ? "Connected" : "Ready to link"}</em>
               </button>
               <button className="link-tile" type="button" data-on={status?.spotifyConnected ? "1" : status?.spotifyConfigured ? "wait" : "0"} onClick={() => document.getElementById("spotify-setup")?.scrollIntoView({ block: "start" })}>
                 <Music2 size={18} strokeWidth={1.75} />
@@ -1539,12 +1808,16 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                   {saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} strokeWidth={1.75} />}
                   {saving ? "Saving" : "Save"}
                 </button>
+                <button className="secondary" type="button" onClick={testModel}>
+                  Test model
+                </button>
                 {status?.savedKeys?.[provider] ? (
                   <button className="texty" type="button" onClick={() => clearKey("provider")}>
                     Remove saved key
                   </button>
                 ) : null}
               </div>
+              {modelNote ? <p className="field-hint" role="status">{modelNote}</p> : null}
             </form>
 
             <div className="card setup-card" id="x-setup">
@@ -1554,10 +1827,10 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                   X
                 </h2>
                 <span className="link-state" data-on={status?.xConnected ? "1" : status?.xConfigured ? "wait" : "0"}>
-                  {status?.xConnected ? "Connected" : status?.xConfigured ? "Ready to sign in" : "Add the app"}
+                  {status?.xConnected ? "Connected" : status?.xConfigured ? "Ready to sign in" : "Share without signing in"}
                 </span>
               </div>
-              <p className="setup-lead">Sign in to post from the studio. The app credentials stay on this phone.</p>
+              <p className="setup-lead">Connect X only if you want to publish from Studio. You can preview and share a draft without connecting.</p>
               {status?.xConnected && status.user ? (
                 <>
                   <div className="profile">
@@ -1580,27 +1853,19 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               {status?.xConfigured ? (
                 <div className="pill">{status.xSource === "environment" ? "Client from environment" : "Client saved"}</div>
               ) : null}
-              {status?.callbackUrl ? (
-                <div className="field-block">
-                  <p className="uri-label">Callback address</p>
-                  <p className="field-hint">Paste this into the X app under User authentication settings.</p>
-                  <div className="code">
-                    <code>{status.callbackUrl}</code>
-                    <button className="ghost" type="button" onClick={() => copyUri("x", status.callbackUrl!)}>
-                      {copied === "x" ? <Check size={16} strokeWidth={1.75} /> : <Copy size={16} strokeWidth={1.75} />}
-                      {copied === "x" ? "Copied" : "Copy"}
-                    </button>
-                  </div>
-                </div>
+              <p className="field-hint">Sign-in uses X OAuth 2.0 with PKCE. The app asks for ongoing access and keeps the tokens encrypted on this device. No client secret is stored in the app.</p>
+              {!status?.xConfigured ? (
+                <p className="field-hint">This build can preview and share posts now. Connect X turns on after the publisher Client ID is included.</p>
               ) : null}
               <button className="fold-toggle" type="button" aria-expanded={showXCreds} onClick={() => setShowXCreds((value) => !value)}>
-                App credentials
+                Publisher Client ID
                 <span>{showXCreds ? "Hide" : "Show"}</span>
               </button>
               {showXCreds ? (
                 <div className="fold-body reveal">
                   <div className="field-block">
                     <label htmlFor="client">Client ID</label>
+                    <p className="field-hint">Only the publisher fills this in. Leave it blank to keep the current ID.</p>
                     <input
                       id="client"
                       className="field"
@@ -1608,43 +1873,21 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}
-                      placeholder={status?.xConfigured ? "Leave blank to keep the current ID" : "From the X developer portal"}
+                      placeholder={status?.xConfigured ? "Leave blank to keep the current ID" : "Publisher Client ID"}
                       value={clientId}
                       onChange={(event) => setClientId(event.target.value)}
                     />
-                  </div>
-                  <div className="field-block">
-                    <label htmlFor="secret">Client secret</label>
-                    <p className="field-hint">Required for a confidential web app.</p>
-                    <div className="secret-wrap">
-                      <input
-                        id="secret"
-                        className="field"
-                        type={showSecret ? "text" : "password"}
-                        autoComplete="off"
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        placeholder="Required for confidential web apps"
-                        value={clientSecret}
-                        onChange={(event) => setClientSecret(event.target.value)}
-                      />
-                      <button className="ghost" type="button" onClick={() => setShowSecret((value) => !value)} aria-pressed={showSecret}>
-                        {showSecret ? <EyeOff size={16} strokeWidth={1.75} /> : <Eye size={16} strokeWidth={1.75} />}
-                        {showSecret ? "Hide" : "Show"}
-                      </button>
-                    </div>
                   </div>
                 </div>
               ) : null}
               <div className="row setup-actions">
                 <button className="secondary" type="button" onClick={() => void saveSettings()}>
                   <Check size={16} strokeWidth={1.75} />
-                  Save X app
+                  Save Client ID
                 </button>
-                <button className="primary" type="button" onClick={() => void connectX()}>
-                  <Link2 size={16} strokeWidth={1.75} />
-                  Connect X
+                <button className="primary" type="button" onClick={() => void connectX()} disabled={linkBusy === "x"}>
+                  {linkBusy === "x" ? <LoaderCircle size={16} className="spin" /> : <Link2 size={16} strokeWidth={1.75} />}
+                  {linkBusy === "x" ? "Connecting" : "Connect X"}
                 </button>
               </div>
               {status?.xSource === "saved" ? (
@@ -1652,6 +1895,130 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                   Remove saved client
                 </button>
               ) : null}
+            </div>
+
+            <div className="card setup-card" id="google-setup">
+              <div className="setup-head">
+                <h2>
+                  <Mail size={22} strokeWidth={1.75} />
+                  Google
+                </h2>
+                <span className="link-state" data-on={status?.googleConnected ? "1" : "wait"}>
+                  {status?.googleConnected ? "Connected" : "Ready to link"}
+                </span>
+              </div>
+              <p className="setup-lead">Link a Google account for this studio. Sign-in stays on this device.</p>
+              {status?.googleConnected && status.googleUser ? (
+                <>
+                  <div className="profile">
+                    {status.googleUser.picture ? (
+                      <img src={status.googleUser.picture} alt="" />
+                    ) : (
+                      <span className="avatar-fallback">{status.googleUser.name.slice(0, 1)}</span>
+                    )}
+                    <div>
+                      <strong>{status.googleUser.name}</strong>
+                      <span>{status.googleUser.email}</span>
+                    </div>
+                  </div>
+                  <button className="ghost account-danger" type="button" onClick={() => void disconnectGoogle()}>
+                    <Unlink size={16} strokeWidth={1.75} />
+                    Disconnect
+                  </button>
+                </>
+              ) : (
+                <div className="row setup-actions">
+                  <button className="primary" type="button" onClick={() => void connectGoogle()} disabled={linkBusy === "google"}>
+                    {linkBusy === "google" ? <LoaderCircle size={16} className="spin" /> : <Link2 size={16} strokeWidth={1.75} />}
+                    {linkBusy === "google" ? "Connecting" : "Link Google account"}
+                  </button>
+                </div>
+              )}
+              <p className="field-hint">Direct OAuth 2.0 + PKCE · no Google SDKs or telemetry</p>
+              {status?.googleCallbackUrl ? (
+                <p className="field-hint">Loopback callback: {status.googleCallbackUrl}</p>
+              ) : null}
+            </div>
+
+            <div className="card setup-card" id="grok-setup">
+              <div className="setup-head">
+                <h2>Grok Bot</h2>
+                <span className="link-state" data-on={status?.grokBotConfigured ? "1" : "0"}>
+                  {status?.grokBotConfigured ? "Webhook saved" : "Not linked"}
+                </span>
+              </div>
+              <p className="setup-lead">Send a draft, summary, or task to a Grok Bot webhook routine. Paste the routine URL and bearer token. Both stay encrypted on this device.</p>
+              <div className="field-block">
+                <label htmlFor="grok-url">Webhook URL</label>
+                <input
+                  id="grok-url"
+                  className="field"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder={status?.grokBotConfigured ? "Leave blank to keep the saved URL" : "https:// webhook URL from the routine"}
+                  value={grokUrl}
+                  onChange={(event) => setGrokUrl(event.target.value)}
+                />
+              </div>
+              <div className="field-block">
+                <label htmlFor="grok-token">Bearer token</label>
+                <input
+                  id="grok-token"
+                  className="field"
+                  type="password"
+                  autoComplete="off"
+                  placeholder={status?.grokBotConfigured ? "Leave blank to keep the saved token" : "Routine bearer token"}
+                  value={grokToken}
+                  onChange={(event) => setGrokToken(event.target.value)}
+                />
+              </div>
+              <div className="row setup-actions">
+                <button className="secondary" type="button" onClick={() => void grokAction("save")} disabled={linkBusy === "grok"}>
+                  {linkBusy === "grok" ? "Saving" : "Save Grok Bot"}
+                </button>
+                <button className="primary" type="button" onClick={() => {
+                  setNotice(null);
+                  if (!status?.grokBotConfigured && (!grokUrl.trim() || !grokToken.trim())) {
+                    setGrokNote("Paste the webhook URL and bearer token, then test the connection.");
+                    document.getElementById("grok-url")?.focus();
+                    return;
+                  }
+                  if (!status?.grokBotConfigured) {
+                    void grokAction("save").then((saved) => { if (saved) void grokAction("test"); });
+                    return;
+                  }
+                  void grokAction("test");
+                }} disabled={linkBusy === "grok"}>
+                  {linkBusy === "grok" ? "Testing" : "Test connection"}
+                </button>
+              </div>
+              {status?.grokBotConfigured ? (
+                <button className="texty" type="button" onClick={() => void grokAction("clear")}>Remove webhook</button>
+              ) : null}
+              <h3>Let Grok Bot read this studio</h3>
+              <p className="field-hint">Turn on the MCP bridge only if you want your Bot to read studio status, preview public posts, and save a note. Every call needs the scoped token. The bridge stays off until you turn it on.</p>
+              <div className="row setup-actions">
+                <button className="secondary" type="button" onClick={() => void grokAction(status?.mcpEnabled ? "mcp-off" : "mcp-on")}>
+                  {status?.mcpEnabled ? "Turn off MCP bridge" : "Turn on MCP bridge"}
+                </button>
+              </div>
+              {status?.mcpEnabled && status.mcpUrl ? (
+                <div className="field-block">
+                  <p className="uri-label">MCP address</p>
+                  <div className="code"><code>{status.mcpUrl}</code></div>
+                  <p className="field-hint">Ask your Grok Bot to add this MCP server with header Authorization: Bearer and the token below. A Bot in the cloud can reach this address only when this computer is available at that HTTPS host. The local helper is scripts/orion-mcp.mjs with ORION_MCP_URL and ORION_MCP_TOKEN.</p>
+                  {mcpToken ? (
+                    <>
+                      <p className="uri-label">Scoped token</p>
+                      <div className="code"><code>{mcpToken}</code></div>
+                    </>
+                  ) : (
+                    <p className="field-hint">The token was shown when the bridge was turned on. Turn the bridge off and on to make a new token.</p>
+                  )}
+                </div>
+              ) : null}
+              {grokNote ? <p className="grok-card-note" role="status">{grokNote}</p> : null}
             </div>
 
             <div className="card setup-card" id="spotify-setup">
@@ -1747,9 +2114,9 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                   <Check size={16} strokeWidth={1.75} />
                   Save Spotify app
                 </button>
-                <button className="primary" type="button" onClick={() => void connectSpotify()}>
-                  <Music2 size={16} strokeWidth={1.75} />
-                  Link Spotify
+                <button className="primary" type="button" onClick={() => void connectSpotify()} disabled={linkBusy === "spotify"}>
+                  {linkBusy === "spotify" ? <LoaderCircle size={16} className="spin" /> : <Music2 size={16} strokeWidth={1.75} />}
+                  {linkBusy === "spotify" ? "Connecting" : "Link Spotify"}
                 </button>
               </div>
               {status?.spotifySource === "saved" ? (
@@ -1759,6 +2126,18 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               ) : null}
             </div>
           </section>
+        ) : null}
+
+        {view === "desk" ? (
+          <StudioDesk
+            modelReady={Boolean(status?.llm)}
+            modelLabel={status?.modelLabel || voice}
+            xConnected={Boolean(status?.xConnected)}
+            xHandle={status?.user?.username || ""}
+            grokReady={Boolean(status?.grokBotConfigured)}
+            posts={status?.posts || []}
+            onNeedLink={() => go("linking")}
+          />
         ) : null}
 
         {view === "account" ? (
@@ -1776,26 +2155,63 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
           <span>{year ? `© ${year} Smooth Orion` : "© Smooth Orion"}</span>
         </footer>
       </main>
+      <CommandPalette
+        open={paletteOpen}
+        headlines={paletteHeadlines}
+        views={NAV.map((item) => ({ id: item.id, label: item.label }))}
+        onClose={() => setPaletteOpen(false)}
+        onOpenView={(id) => go(id as View)}
+        onBrief={() => setBriefOpen(true)}
+        onMap={(box, lat, lon, label) => {
+          setSkyJump({ box, lat, lon, label });
+          setEyeOpen(true);
+          go("eye");
+        }}
+      />
+      <SituationBrief
+        open={briefOpen}
+        grokReady={Boolean(status?.grokBotConfigured)}
+        onClose={() => setBriefOpen(false)}
+        onNeedLink={() => go("linking")}
+        onStudio={(text) => {
+          window.sessionStorage.setItem("smooth-orion-studio-idea", text);
+          setBriefOpen(false);
+          go("desk");
+        }}
+        onOpen={(pin: BriefPin) => {
+          setBriefOpen(false);
+          if (pin.kind === "sky") {
+            setEyeOpen(true);
+            go("eye");
+          } else if (pin.kind === "stream") go("stations");
+          else if (pin.href) window.open(pin.href, "_blank", "noreferrer");
+        }}
+      />
       {policy === "no" || (policy === "yes" && needLang) ? (
         <div className="policy-gate">
-          <article className="card policy-card">
-            {policy === "no" ? (
-              <>
-                <p className="eyebrow">Before you continue</p>
-                <h2>How this studio may be used</h2>
+          <article className="card policy-card welcome-card">
+            <p className="eyebrow">Welcome</p>
+            <h2>Your studio stays on this device</h2>
+            <p className="welcome-lead">Smooth Orion works immediately with no account. Chats, notes, and the activity log stay here. Signing in is not required.</p>
+            <div className="welcome-split">
+              <section>
+                <h3>Works now</h3>
                 <ul>
-                  <li>Smooth Orion is intended for good use.</li>
-                  <li>Misuse is a violation of this policy.</li>
-                  <li>You are liable for the consequences of how you use the app.</li>
-                  <li>The developers are not responsible for how the app is used, and they are not responsible in any way for misuse or what follows from it.</li>
+                  <li>Dashboard, world headlines, and live streams</li>
+                  <li>Sola Skimer sky picture</li>
+                  <li>A guest name created on this device</li>
                 </ul>
-              </>
-            ) : (
-              <>
-                <p className="eyebrow">Language</p>
-                <h2>Choose your main language</h2>
-              </>
-            )}
+              </section>
+              <section>
+                <h3>Optional later</h3>
+                <ul>
+                  <li>A permanent name on Profile</li>
+                  <li>Global Chat and private Inbox</li>
+                  <li>A model, X, or Spotify connection</li>
+                </ul>
+              </section>
+            </div>
+            <p className="field-hint">Use the app for good. You are responsible for what you send. The developers are not responsible for misuse.</p>
             <label>
               Main language
               <select aria-label="Main language" value={mainLang} onChange={(event) => setMainLang(event.target.value)}>
@@ -1815,7 +2231,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               }}
             >
               <Check size={16} strokeWidth={1.75} />
-              {policy === "no" ? "I understand and accept" : "Use this language"}
+              Enter Smooth Orion
             </button>
           </article>
         </div>
@@ -1824,20 +2240,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   );
 }
 
-
-function readWatched(): WatchedStation[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem("smooth-orion-recent") || "[]");
-    if (!Array.isArray(parsed)) return [];
-    return parsed.flatMap((item) => {
-      if (!item || typeof item.id !== "string" || typeof item.title !== "string") return [];
-      return [{ id: item.id, title: item.title, group: typeof item.group === "string" ? item.group : "", kind: typeof item.kind === "string" ? item.kind : "" }];
-    }).slice(0, 6);
-  } catch {
-    return [];
-  }
-}
 
 function greetingFor(date: Date) {
   const hour = date.getHours();

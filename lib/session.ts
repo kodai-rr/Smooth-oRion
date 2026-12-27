@@ -1,7 +1,8 @@
 import { randomBytes } from "crypto";
 import { cookies } from "next/headers";
 import { readSession, removeSession, writeSession } from "./store";
-import type { PublicSession, SessionData } from "./types";
+import type { GoogleAccount, PublicSession, SessionData } from "./types";
+import { googleCallbackPath } from "./google-oauth";
 import { emptyStats } from "./stats";
 import { envKeyName, modelLabel, modelTier, PROVIDER_IDS, safeModel, safeProvider, type ProviderId } from "./models";
 import { rememberClient } from "./pqc-keyring";
@@ -105,11 +106,26 @@ export function present(data: SessionData, origin: string): PublicSession {
     spotifySource: savedSpotify ? "saved" : creds.spotifyClientId ? "environment" : null,
     spotifyConnected: Boolean(data.spotify?.accessToken && data.spotify.user),
     spotifyUser: data.spotify?.user ?? null,
+    googleConnected: Boolean(data.google?.sub && data.google.email),
+    googleUser: data.google
+      ? {
+          sub: data.google.sub,
+          email: data.google.email,
+          name: data.google.name,
+          picture: data.google.picture,
+          linkedAt: data.google.linkedAt,
+        } satisfies GoogleAccount
+      : null,
     user: data.x?.user ?? null,
     posts: data.posts ?? [],
     stats: data.stats ?? emptyStats(),
     callbackUrl: `${origin}/api/x/callback`,
     spotifyCallbackUrl: `${origin}/api/spotify/callback`,
+    googleCallbackUrl: `${origin}${googleCallbackPath()}`,
+    grokBotConfigured: Boolean(data.grokWebhookUrl && data.grokWebhookToken),
+    mcpEnabled: Boolean(data.mcpEnabled && data.mcpToken),
+    mcpUrl: `${origin}/api/mcp`,
+    notes: data.notes ?? [],
   };
 }
 

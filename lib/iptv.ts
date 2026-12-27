@@ -197,9 +197,20 @@ async function load(source: CatalogSource) {
     return channels;
   }
   if (source !== "free" && source !== "org" && source !== "radio") return [];
-  const response = await fetch(SOURCES[source], { cache: "no-store" });
-  if (!response.ok) return hit?.channels ?? [];
-  const channels = parsePlaylist(await response.text(), source);
+  const { publicFeeds } = await import("./feed-engine");
+  let text = "";
+  try {
+    text = await publicFeeds.readText({
+      id: `stations:${source}`,
+      url: SOURCES[source],
+      timeoutMs: 8000,
+      ttlMs: TTL,
+      staleMs: 45 * 60_000,
+    });
+  } catch {
+    return hit?.channels ?? [];
+  }
+  const channels = parsePlaylist(text, source);
   if (source === "org") {
     const extra = await poolChannels();
     const ids = new Set(channels.map((item) => item.id));
@@ -215,10 +226,19 @@ let radioCountryCache: { at: number; rows: RadioCountry[] } | null = null;
 const radioStationCache = new Map<string, { at: number; channels: CatalogChannel[] }>();
 
 async function radioGet(path: string) {
-  const response = await fetch(`${RADIO_API}${path}`, { headers: { "User-Agent": "SmoothOrion/1.0" } });
-  if (!response.ok) return [];
-  const body = await response.json();
-  return Array.isArray(body) ? body as Record<string, unknown>[] : [];
+  try {
+    const { publicFeeds } = await import("./feed-engine");
+    const body = await publicFeeds.readJson({
+      id: `radio:${path}`,
+      url: `${RADIO_API}${path}`,
+      timeoutMs: 8000,
+      ttlMs: TTL,
+      staleMs: 45 * 60_000,
+    });
+    return Array.isArray(body) ? body as Record<string, unknown>[] : [];
+  } catch {
+    return [];
+  }
 }
 
 function radioChannel(row: Record<string, unknown>): CatalogChannel | null {

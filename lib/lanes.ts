@@ -86,10 +86,11 @@ export function laneMarkers() {
       id: lane.id,
       layer: "lane" as const,
       title: lane.title,
-      detail: "Shipping lane",
+      detail: "Shipping lane · 18 kt",
       lat: point.lat,
       lon: point.lon,
       heading: course(previous, point),
+      speed: 9.26,
     };
   });
 }

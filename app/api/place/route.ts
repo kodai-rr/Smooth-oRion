@@ -53,6 +53,8 @@ async function fromNominatim(query: string) {
 }
 
 export async function GET(request: Request) {
+  const { wantsLocalOnly } = await import("@/lib/airgap");
+  if (wantsLocalOnly(request)) return NextResponse.json({ places: [], paused: true });
   if (limited("place", 40, 60_000)) return NextResponse.json({ places: [] }, { status: 429 });
   const query = new URL(request.url).searchParams.get("q")?.trim().slice(0, 80) ?? "";
   if (query.length < 2) return NextResponse.json({ places: [] });
@@ -60,8 +62,19 @@ export async function GET(request: Request) {
   const saved = memory.get(key);
   if (saved && Date.now() - saved.at < 6 * 60 * 60 * 1000) return NextResponse.json({ places: saved.places });
   try {
-    const photon = await fromPhoton(query);
-    const places = photon.length ? photon : await fromNominatim(query);
+    const { publicFeeds } = await import("@/lib/feed-engine");
+    const packed = await publicFeeds.load({
+      id: `place:${key}`,
+      ttlMs: 6 * 60 * 60 * 1000,
+      staleMs: 12 * 60 * 60 * 1000,
+      timeoutMs: 8000,
+      fallback: saved?.places ?? [],
+      load: async () => {
+        const photon = await fromPhoton(query);
+        return photon.length ? photon : await fromNominatim(query);
+      },
+    });
+    const places = packed.value;
     remember(key, places);
     return NextResponse.json({ places }, { headers: { "Cache-Control": "public, max-age=3600" } });
   } catch {

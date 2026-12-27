@@ -3,5 +3,50 @@
     "status": "separate",
     "licence": "LGPL-3.0-or-later",
     "note": "Ships under LGPL-3.0-or-later beside the Apache-2.0 application. It is not relicensed and not treated as part of the Apache grant."
+  },
+  "@img/sharp-libvips-darwin-x64": {
+    "status": "separate",
+    "licence": "LGPL-3.0-or-later",
+    "note": "Ships under LGPL-3.0-or-later beside the Apache-2.0 application. It is not relicensed and not treated as part of the Apache grant."
+  },
+  "@img/sharp-libvips-linux-arm": {
+    "status": "separate",
+    "licence": "LGPL-3.0-or-later",
+    "note": "Ships under LGPL-3.0-or-later beside the Apache-2.0 application. It is not relicensed and not treated as part of the Apache grant."
+  },
+  "@img/sharp-libvips-linux-arm64": {
+    "status": "separate",
+    "licence": "LGPL-3.0-or-later",
+    "note": "Ships under LGPL-3.0-or-later beside the Apache-2.0 application. It is not relicensed and not treated as part of the Apache grant."
+  },
+  "@img/sharp-libvips-linux-ppc64": {
+    "status": "separate",
+    "licence": "LGPL-3.0-or-later",
+    "note": "Ships under LGPL-3.0-or-later beside the Apache-2.0 application. It is not relicensed and not treated as part of the Apache grant."
+  },
+  "@img/sharp-libvips-linux-riscv64": {
+    "status": "separate",
+    "licence": "LGPL-3.0-or-later",
+    "note": "Ships under LGPL-3.0-or-later beside the Apache-2.0 application. It is not relicensed and not treated as part of the Apache grant."
+  },
+  "@img/sharp-libvips-linux-s390x": {
+    "status": "separate",
+    "licence": "LGPL-3.0-or-later",
+    "note": "Ships under LGPL-3.0-or-later beside the Apache-2.0 application. It is not relicensed and not treated as part of the Apache grant."
+  },
+  "@img/sharp-libvips-linux-x64": {
+    "status": "separate",
+    "licence": "LGPL-3.0-or-later",
+    "note": "Ships under LGPL-3.0-or-later beside the Apache-2.0 application. It is not relicensed and not treated as part of the Apache grant."
+  },
+  "@img/sharp-libvips-linuxmusl-arm64": {
+    "status": "separate",
+    "licence": "LGPL-3.0-or-later",
+    "note": "Ships under LGPL-3.0-or-later beside the Apache-2.0 application. It is not relicensed and not treated as part of the Apache grant."
+  },
+  "@img/sharp-libvips-linuxmusl-x64": {
+    "status": "separate",
+    "licence": "LGPL-3.0-or-later",
+    "note": "Ships under LGPL-3.0-or-later beside the Apache-2.0 application. It is not relicensed and not treated as part of the Apache grant."
   }
 }
