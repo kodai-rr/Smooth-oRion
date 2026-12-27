@@ -426,9 +426,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   useEffect(() => {
     const enabled = window.localStorage.getItem("smooth-orion-auto-update") !== "off";
     setAutoOn(enabled);
-    if (!enabled) return;
-    // The check itself does not block startup, and it does not restart the app.
-    void checkForUpdates();
+    void checkForUpdates(true);
     const timer = window.setInterval(() => void checkForUpdates(), 15 * 60 * 1000);
     const onVisible = () => {
       if (document.visibilityState === "visible") void checkForUpdates();
