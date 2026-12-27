@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Globe, Orbit, PanelLeft, PanelLeftClose } from "lucide-react";
+import { PanelLeft, PanelLeftClose } from "lucide-react";
 import { cameraMarkers, cameraStillUrl } from "@/lib/broadcast";
 import { EYE_BOXES, EYE_LAYERS, type EyePicture, type Marker, type SignalLayer } from "@/lib/eye";
 import { altitudeBand, appendTrail, headingPoint, type FlightRoute, type TrackPoint } from "@/lib/flight-track";
@@ -10,7 +10,21 @@ import { SEA_LANES, laneMarkers } from "@/lib/lanes";
 import { cometLoop, cometPlace, span as orbitSpan } from "@/lib/kepler";
 import { helioPoint, DOSSIER, WORLDS, solarReading, type WorldId } from "@/lib/solar";
 import { parseSolaQuery, solaSearch, type SolaCam, type SolaDepth } from "@/lib/sola-view";
-import { playZoneCue, safetySoundOn, setSafetySoundOn, unlockSafetyAudio } from "@/lib/safety-audio";
+import { playNuclearCue, playZoneCue, safetySoundOn, setSafetySoundOn, unlockSafetyAudio } from "@/lib/safety-audio";
+import {
+  BUNKER_INK,
+  NUCLEAR_MODEL_LABEL,
+  baselineNuclearPicture,
+  bunkerById,
+  bunkerKindLabel,
+  cueForNuclear,
+  nuclearById,
+  nuclearColor,
+  tierLabel,
+  type Bunker,
+  type NuclearPicture,
+  type NuclearZone,
+} from "@/lib/nuclear-risk";
 import {
   alertExpired,
   alertFromZone,
@@ -29,6 +43,7 @@ import {
 import type { SkyFeed } from "@/lib/sky";
 import EyeMap, { formatFix, type MapMode } from "./eye-map";
 import { LAYER_INK } from "./eye-icons";
+import { LAYER_ICON, OrionIcon } from "./orion-icons";
 import { PlanetIcon } from "./planet-icon";
 import SolarMap from "./solar-map";
 
@@ -93,6 +108,12 @@ export default function Eye({
   const [safetyOn, setSafetyOn] = useState(true);
   const [safetyPicture, setSafetyPicture] = useState<SafetyPicture>(() => baselinePicture());
   const [pickedSafety, setPickedSafety] = useState<SafetyZone | null>(null);
+  const [nuclearOn, setNuclearOn] = useState(true);
+  const [bunkersOn, setBunkersOn] = useState(true);
+  const [nuclearPicture, setNuclearPicture] = useState<NuclearPicture>(() => baselineNuclearPicture());
+  const [pickedNuclear, setPickedNuclear] = useState<NuclearZone | null>(null);
+  const [pickedBunker, setPickedBunker] = useState<Bunker | null>(null);
+  const viewRef = useRef({ zoom: 5, west: -80, south: 20, east: 10, north: 65 });
   const [safetyAlert, setSafetyAlert] = useState<SafetyAlert | null>(null);
   const [soundOn, setSoundOn] = useState(true);
   const seenLive = useRef(new Set<string>());
@@ -168,6 +189,45 @@ export default function Eye({
       window.clearInterval(timer);
     };
   }, [scope]);
+
+  useEffect(() => {
+    if (scope !== "ground") return;
+    let cancelled = false;
+    const pull = async (enrich = false) => {
+      try {
+        const view = viewRef.current;
+        const query = enrich && view.zoom >= 6
+          ? `?south=${view.south.toFixed(3)}&west=${view.west.toFixed(3)}&north=${view.north.toFixed(3)}&east=${view.east.toFixed(3)}`
+          : "";
+        const localOnly = window.localStorage.getItem("smooth-orion-local-only") === "on";
+        const response = await fetch(`/api/nuclear${query}`, {
+          cache: "no-store",
+          headers: localOnly ? { "x-orion-local-only": "1" } : undefined,
+        });
+        if (!response.ok && response.status !== 429) return;
+        const next = (await response.json()) as NuclearPicture;
+        if (cancelled || !Array.isArray(next.zones) || !Array.isArray(next.bunkers)) return;
+        setNuclearPicture(next);
+        setPickedNuclear((current) => (current ? next.zones.find((zone) => zone.id === current.id) ?? current : current));
+        setPickedBunker((current) => (current ? next.bunkers.find((item) => item.id === current.id) ?? current : current));
+      } catch {
+        /* Built-in nuclear zones and bunkers already render if enrichment is late. */
+      }
+    };
+    void pull(false);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "hidden" || !bunkersOn) return;
+      void pull(true);
+    }, 90_000);
+    const enrich = window.setTimeout(() => {
+      if (bunkersOn) void pull(true);
+    }, 1600);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.clearTimeout(enrich);
+    };
+  }, [scope, bunkersOn]);
 
   useEffect(() => {
     if (!safetyAlert) return;
@@ -380,6 +440,8 @@ export default function Eye({
     unlockSafetyAudio();
     playZoneCue(zone);
     setPickedSafety(zone);
+    setPickedNuclear(null);
+    setPickedBunker(null);
     setPicked(null);
     setFix(null);
     setAim({ lat: zone.lat, lon: zone.lon, zoom: zone.live ? 5 : 4 });
@@ -390,8 +452,44 @@ export default function Eye({
     if (shouldShowAlert(zone)) setSafetyAlert(alertFromZone(zone));
   };
 
+  const selectNuclear = (id: string) => {
+    const zone = nuclearById(nuclearPicture.zones, id);
+    if (!zone) return;
+    unlockSafetyAudio();
+    playNuclearCue(cueForNuclear(zone.tier));
+    setPickedNuclear(zone);
+    setPickedBunker(null);
+    setPickedSafety(null);
+    setPicked(null);
+    setFix(null);
+    setAim({ lat: zone.lat, lon: zone.lon, zoom: 4 });
+    setCameraTick((value) => value + 1);
+    setSheet("track");
+    setPane("inspector");
+    setPanels(true);
+  };
+
+  const selectBunker = (id: string) => {
+    const bunker = bunkerById(nuclearPicture.bunkers, id);
+    if (!bunker) return;
+    unlockSafetyAudio();
+    playNuclearCue("bunker");
+    setPickedBunker(bunker);
+    setPickedNuclear(null);
+    setPickedSafety(null);
+    setPicked(null);
+    setFix(null);
+    setAim({ lat: bunker.lat, lon: bunker.lon, zoom: 8 });
+    setCameraTick((value) => value + 1);
+    setSheet("track");
+    setPane("inspector");
+    setPanels(true);
+  };
+
   const selectMarker = (marker: Marker) => {
     setPickedSafety(null);
+    setPickedNuclear(null);
+    setPickedBunker(null);
     setPicked(marker);
     setFix(null);
     setAim({ lat: marker.lat, lon: marker.lon, zoom: focusZoom(marker.layer) });
@@ -548,10 +646,25 @@ export default function Eye({
           }}
           onSelectZone={selectSafety}
           onDismissAlert={() => setSafetyAlert(null)}
+          nuclearOn={nuclearOn}
+          nuclearZones={nuclearPicture.zones}
+          bunkersOn={bunkersOn}
+          bunkers={nuclearPicture.bunkers}
+          selectedNuclearId={pickedNuclear?.id ?? null}
+          selectedBunkerId={pickedBunker?.id ?? null}
+          onToggleNuclear={() => setNuclearOn((value) => !value)}
+          onToggleBunkers={() => setBunkersOn((value) => !value)}
+          onSelectNuclear={selectNuclear}
+          onSelectBunker={selectBunker}
+          onView={(next) => {
+            viewRef.current = next;
+          }}
           onFix={(lat, lon) => {
             setFix({ lat, lon });
             setPicked(null);
             setPickedSafety(null);
+            setPickedNuclear(null);
+            setPickedBunker(null);
             setSheet("track");
             setPane("inspector");
             setPanels(true);
@@ -590,11 +703,11 @@ export default function Eye({
           <div className="tracker-top">
             <div className="segment" role="group" aria-label="View">
               <button type="button" data-active={depth !== "ground"} onClick={openSystem}>
-                <Orbit size={15} strokeWidth={1.75} />
+                <OrionIcon name="sola" size={15} />
                 System
               </button>
               <button type="button" data-active={scope === "ground"} onClick={() => { setDepth("ground"); setWorld("Earth"); }}>
-                <Globe size={15} strokeWidth={1.75} />
+                <OrionIcon name="globe" size={15} />
                 Ground
               </button>
             </div>
@@ -636,7 +749,7 @@ export default function Eye({
                     style={{ ["--chip" as string]: LAYER_INK[layer] }}
                     onClick={() => toggle(layer)}
                   >
-                    <i className="chip-dot" />
+                    <OrionIcon name={LAYER_ICON[layer] ?? "event"} size={12} />
                     {LAYER_LABEL[layer]}
                   </button>
                 ))}
@@ -648,8 +761,30 @@ export default function Eye({
                   style={{ ["--chip" as string]: LAYER_INK.safety }}
                   onClick={() => setSafetyOn((value) => !value)}
                 >
-                  <i className="chip-dot" />
+                  <OrionIcon name="safety" size={12} />
                   Safety Zones
+                </button>
+                <button
+                  type="button"
+                  className="ghost layer-chip"
+                  data-layer="nuclear"
+                  data-active={nuclearOn}
+                  style={{ ["--chip" as string]: LAYER_INK.nuclear }}
+                  onClick={() => setNuclearOn((value) => !value)}
+                >
+                  <OrionIcon name="nuclear" size={12} />
+                  Nuclear Risk
+                </button>
+                <button
+                  type="button"
+                  className="ghost layer-chip"
+                  data-layer="bunker"
+                  data-active={bunkersOn}
+                  style={{ ["--chip" as string]: LAYER_INK.bunker }}
+                  onClick={() => setBunkersOn((value) => !value)}
+                >
+                  <OrionIcon name="bunker" size={12} />
+                  Bunkers
                 </button>
               </div>
             ) : null}
@@ -689,6 +824,39 @@ export default function Eye({
                   <em>{causeLabel(zone.cause)}</em>
                 </button>
               )) : null}
+              {nuclearOn ? nuclearPicture.zones.filter((zone) => zone.tier !== "refuge").slice(0, 5).map((zone) => (
+                <button
+                  key={zone.id}
+                  type="button"
+                  className="track-card"
+                  data-layer="nuclear"
+                  data-level={zone.tier}
+                  data-active={pickedNuclear?.id === zone.id}
+                  style={{ ["--chip" as string]: nuclearColor(zone.tier) }}
+                  onClick={() => selectNuclear(zone.id)}
+                >
+                  <small className="cat-pill">{tierLabel(zone.tier)}</small>
+                  <strong>{zone.name}</strong>
+                  <span className="track-route" aria-hidden="true"><i style={{ background: nuclearColor(zone.tier) }} /><b /></span>
+                  <em>{NUCLEAR_MODEL_LABEL}</em>
+                </button>
+              )) : null}
+              {bunkersOn ? nuclearPicture.bunkers.slice(0, 4).map((bunker) => (
+                <button
+                  key={bunker.id}
+                  type="button"
+                  className="track-card"
+                  data-layer="bunker"
+                  data-active={pickedBunker?.id === bunker.id}
+                  style={{ ["--chip" as string]: BUNKER_INK }}
+                  onClick={() => selectBunker(bunker.id)}
+                >
+                  <small className="cat-pill">{bunkerKindLabel(bunker.kind)}</small>
+                  <strong>{bunker.name}</strong>
+                  <span className="track-route" aria-hidden="true"><i style={{ background: BUNKER_INK }} /><b /></span>
+                  <em>{bunker.region}</em>
+                </button>
+              )) : null}
               {listed.length ? listed.map((marker) => (
                 <button
                   key={marker.id}
@@ -723,14 +891,18 @@ export default function Eye({
           ) : (
           <aside
             className="tracker-sheet"
-            data-layer={pickedSafety ? "safety" : picked?.layer ?? ""}
-            data-level={pickedSafety?.level ?? ""}
+            data-layer={pickedBunker ? "bunker" : pickedNuclear ? "nuclear" : pickedSafety ? "safety" : picked?.layer ?? ""}
+            data-level={pickedNuclear?.tier ?? pickedSafety?.level ?? ""}
             style={{
-              ["--chip" as string]: pickedSafety
-                ? dangerColor(pickedSafety.level)
-                : picked
-                  ? LAYER_INK[picked.layer]
-                  : "var(--accent)",
+              ["--chip" as string]: pickedBunker
+                ? BUNKER_INK
+                : pickedNuclear
+                  ? nuclearColor(pickedNuclear.tier)
+                  : pickedSafety
+                    ? dangerColor(pickedSafety.level)
+                    : picked
+                      ? LAYER_INK[picked.layer]
+                      : "var(--accent)",
             }}
           >
             <div className="tracker-inspect-bar">
@@ -763,6 +935,36 @@ export default function Eye({
                     <div><dt>Orbit</dt><dd>{reading.periodDays ? `${reading.periodDays.toFixed(1)} d` : "Reference"}</dd></div>
                   </dl>
                   <SkyWatch sky={sky} comets={cometMarks} satellites={frame?.counts.satellite ?? 0} />
+                </>
+              ) : pickedBunker ? (
+                <>
+                  <p className="eyebrow">Public bunker</p>
+                  <p className="inspect-icon" style={{ color: BUNKER_INK }}><OrionIcon name="bunker" size={28} /></p>
+                  <h2>{pickedBunker.name}</h2>
+                  <p className="safety-badge" data-level="refuge">{bunkerKindLabel(pickedBunker.kind)}</p>
+                  <dl className="fix">
+                    <div><dt>Bunker type</dt><dd>{bunkerKindLabel(pickedBunker.kind)}</dd></div>
+                    <div><dt>Region</dt><dd>{pickedBunker.region}</dd></div>
+                    <div><dt>Estimated capacity / notes</dt><dd>{pickedBunker.capacity}</dd></div>
+                    <div><dt>Public source</dt><dd>{pickedBunker.source}</dd></div>
+                  </dl>
+                  <p>{pickedBunker.notes}</p>
+                  <p className="note">Public civil-defense and OpenStreetMap shelter data. This is not a live occupancy or access list.</p>
+                </>
+              ) : pickedNuclear ? (
+                <>
+                  <p className="eyebrow">{NUCLEAR_MODEL_LABEL}</p>
+                  <p className="inspect-icon" style={{ color: nuclearColor(pickedNuclear.tier) }}><OrionIcon name="nuclear" size={28} /></p>
+                  <h2>{pickedNuclear.name}</h2>
+                  <p className="safety-badge" data-level={pickedNuclear.tier === "strategic" ? "danger" : pickedNuclear.tier === "fallout" ? "caution" : "safe"}>{tierLabel(pickedNuclear.tier)}</p>
+                  <dl className="fix">
+                    <div><dt>Risk tier</dt><dd>{tierLabel(pickedNuclear.tier)}</dd></div>
+                    <div><dt>Region</dt><dd>{pickedNuclear.region}</dd></div>
+                    <div><dt>Cause / rationale</dt><dd>{pickedNuclear.rationale}</dd></div>
+                    <div><dt>Public source</dt><dd>{pickedNuclear.source}</dd></div>
+                  </dl>
+                  <p>{pickedNuclear.summary}</p>
+                  <p className="note">{NUCLEAR_MODEL_LABEL}. This overlay does not claim real-time live missile tracking and is not official government advice.</p>
                 </>
               ) : pickedSafety ? (
                 <>
@@ -856,7 +1058,7 @@ export default function Eye({
                           style={{ ["--chip" as string]: LAYER_INK[layer] }}
                           onClick={() => toggle(layer)}
                         >
-                          <i className="chip-dot" />
+                          <OrionIcon name={LAYER_ICON[layer] ?? "event"} size={12} />
                           {LAYER_LABEL[layer]}
                         </button>
                       ))}
@@ -950,7 +1152,7 @@ export default function Eye({
                 </>
               )
             ) : null}
-            {!focus && !pickedSafety && sheet === "track" && scope === "ground" ? <p className="note">Select a signal, safety zone, or map pin to inspect it.</p> : null}
+            {!focus && !pickedSafety && !pickedNuclear && !pickedBunker && sheet === "track" && scope === "ground" ? <p className="note">Select a signal, safety zone, nuclear-risk region, bunker, or map pin to inspect it.</p> : null}
           </aside>
           )}
           </div>

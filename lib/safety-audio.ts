@@ -96,3 +96,35 @@ export function playSafetyCue(cue: SafetyCue) {
 export function playZoneCue(zone: Pick<SafetyZone, "cause" | "level">) {
   playSafetyCue(cueForZone(zone));
 }
+
+function geiger(ctx: AudioContext, start: number) {
+  for (let tick = 0; tick < 5; tick += 1) {
+    const when = start + tick * 0.055 + (tick % 2) * 0.012;
+    tone(ctx, 1680 + tick * 40, when, 0.028, 0.035, "square");
+  }
+}
+
+export function playNuclearCue(kind: "strategic" | "fallout" | "refuge" | "bunker") {
+  if (typeof window === "undefined" || muted || !safetySoundOn()) return;
+  const ctx = audioContext();
+  if (!ctx || !unlocked) return;
+  const now = ctx.currentTime;
+  if (kind === "strategic") {
+    geiger(ctx, now);
+    tone(ctx, 196, now + 0.28, 0.22, 0.04, "triangle");
+    return;
+  }
+  if (kind === "fallout") {
+    tone(ctx, 311, now, 0.18, 0.04, "sawtooth");
+    tone(ctx, 247, now + 0.12, 0.22, 0.03, "triangle");
+    return;
+  }
+  if (kind === "bunker") {
+    tone(ctx, 392, now, 0.16, 0.045, "sine");
+    tone(ctx, 523, now + 0.14, 0.18, 0.04, "sine");
+    tone(ctx, 659, now + 0.28, 0.22, 0.035, "triangle");
+    return;
+  }
+  tone(ctx, 587, now, 0.16, 0.035, "sine");
+  tone(ctx, 740, now + 0.12, 0.2, 0.03, "sine");
+}

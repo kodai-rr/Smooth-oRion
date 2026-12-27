@@ -62,6 +62,7 @@ import { TRANSLATE_LANGS } from "@/lib/live-translation/languages";
 import Dashboard from "./dashboard";
 import StudioDesk from "./studio-desk";
 import AppearanceControls from "./appearance-controls";
+import { NAV_ICON, OrionIcon } from "./orion-icons";
 import { applyAppearance, readAppearance } from "@/lib/appearance";
 import { readWatched, type WatchedStation } from "@/lib/watched";
 import {
@@ -1184,7 +1185,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             >
               <span className="nav-label">
                 <span className="nav-icon">
-                  <item.icon size={18} strokeWidth={1.75} />
+                  <OrionIcon name={NAV_ICON[item.id] ?? "dashboard"} size={18} />
                   {item.id === "room" && dmUnread > 0 ? <i className="nav-badge">{dmUnread > 99 ? "99+" : dmUnread}</i> : null}
                   {item.id === "global" && postsUnread > 0 ? <i className="nav-badge">{postsUnread > 99 ? "99+" : postsUnread}</i> : null}
                 </span>

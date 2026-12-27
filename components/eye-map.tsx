@@ -23,8 +23,11 @@ import {
 } from "@/lib/map-tiles";
 import { groundMaxPitch, groundMinZoom, groundProjection, groundSky } from "@/lib/sola-ground";
 import { causeLabel, dangerColor, zonesToGeoJSON, type SafetyAlert, type SafetyZone } from "@/lib/safety-zones";
+import { BUNKER_INK, nuclearColor, nuclearToGeoJSON, type Bunker, type NuclearZone } from "@/lib/nuclear-risk";
 import type { SolaCam, SolaDepth } from "@/lib/sola-view";
-import { LEGEND, LegendMark, drawFa, iconFor, iconTurn, inkFor } from "./eye-icons";
+import { LEGEND, drawFa, iconFor, iconTurn, inkFor } from "./eye-icons";
+import { NuclearOverlay } from "./nuclear-overlay";
+import { LAYER_ICON, OrionIcon, pinSvgMarkup } from "./orion-icons";
 import { SafetyOverlay } from "./safety-overlay";
 import { SolaCrumb } from "./sola-crumb";
 
@@ -177,6 +180,44 @@ function ensureOverlays(map: MapLibreMap) {
       paint: { "line-color": ["get", "color"], "line-width": 2.1, "line-opacity": 0.96 },
     });
   }
+  if (!map.getSource("sola-nuclear")) {
+    map.addSource("sola-nuclear", { type: "geojson", data: empty });
+    map.addLayer({
+      id: "sola-nuclear-halo",
+      type: "fill",
+      source: "sola-nuclear",
+      filter: ["==", ["get", "band"], "halo"],
+      paint: { "fill-color": ["get", "color"], "fill-opacity": 0.16 },
+    });
+    map.addLayer({
+      id: "sola-nuclear-fill",
+      type: "fill",
+      source: "sola-nuclear",
+      filter: ["==", ["get", "band"], "aura"],
+      paint: { "fill-color": ["get", "color"], "fill-opacity": 0.3 },
+    });
+    map.addLayer({
+      id: "sola-nuclear-core",
+      type: "fill",
+      source: "sola-nuclear",
+      filter: ["==", ["get", "band"], "core"],
+      paint: { "fill-color": ["get", "color"], "fill-opacity": 0.5 },
+    });
+    map.addLayer({
+      id: "sola-nuclear-glow",
+      type: "line",
+      source: "sola-nuclear",
+      filter: ["==", ["get", "band"], "aura"],
+      paint: { "line-color": ["get", "color"], "line-width": 12, "line-opacity": 0.55, "line-blur": 3.2 },
+    });
+    map.addLayer({
+      id: "sola-nuclear-line",
+      type: "line",
+      source: "sola-nuclear",
+      filter: ["==", ["get", "band"], "aura"],
+      paint: { "line-color": ["get", "color"], "line-width": 2.2, "line-opacity": 0.96 },
+    });
+  }
   if (map.getSource("sola-routes")) return;
   map.addSource("sola-routes", { type: "geojson", data: empty });
   map.addSource("sola-trails", { type: "geojson", data: empty });
@@ -266,20 +307,15 @@ async function loadVectorStyle(style: MapStyle) {
 }
 
 function pinIcon(marker: Marker) {
-  const icon = iconFor(marker);
-  const [width, height, , , path] = icon.icon;
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  svg.setAttribute("aria-hidden", "true");
-  svg.style.width = "16px";
-  svg.style.height = "16px";
-  const turn = (iconTurn(marker) * 180) / Math.PI;
-  if (turn) svg.style.transform = `rotate(${turn}deg)`;
-  const shape = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  shape.setAttribute("d", String(path));
-  shape.setAttribute("fill", "currentColor");
-  svg.appendChild(shape);
-  return svg;
+  const wrap = document.createElement("span");
+  wrap.innerHTML = pinSvgMarkup(marker.layer, (iconTurn(marker) * 180) / Math.PI);
+  return wrap.firstElementChild ?? wrap;
+}
+
+function bunkerIcon() {
+  const wrap = document.createElement("span");
+  wrap.innerHTML = pinSvgMarkup("bunker");
+  return wrap.firstElementChild ?? wrap;
 }
 
 export default function EyeMap({
@@ -321,6 +357,17 @@ export default function EyeMap({
   onToggleSound,
   onSelectZone,
   onDismissAlert,
+  nuclearOn = false,
+  nuclearZones = [],
+  bunkersOn = false,
+  bunkers = [],
+  selectedNuclearId = null,
+  selectedBunkerId = null,
+  onToggleNuclear,
+  onToggleBunkers,
+  onSelectNuclear,
+  onSelectBunker,
+  onView,
 }: {
   mode: MapMode;
   center: { lat: number; lon: number; zoom?: number };
@@ -361,11 +408,23 @@ export default function EyeMap({
   onToggleSound?: () => void;
   onSelectZone?: (id: string) => void;
   onDismissAlert?: () => void;
+  nuclearOn?: boolean;
+  nuclearZones?: NuclearZone[];
+  bunkersOn?: boolean;
+  bunkers?: Bunker[];
+  selectedNuclearId?: string | null;
+  selectedBunkerId?: string | null;
+  onToggleNuclear?: () => void;
+  onToggleBunkers?: () => void;
+  onSelectNuclear?: (id: string) => void;
+  onSelectBunker?: (id: string) => void;
+  onView?: (view: { lat: number; lon: number; zoom: number; west: number; south: number; east: number; north: number }) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const canvasHost = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const markerBook = useRef(new Map<string, MapLibreMarker>());
+  const bunkerBook = useRef(new Map<string, MapLibreMarker>());
   const MarkerCtor = useRef<typeof MapLibreMarker | null>(null);
   const [ready, setReady] = useState(false);
   const [size, setSize] = useState({ width: 640, height: 420 });
@@ -388,9 +447,15 @@ export default function EyeMap({
   const onFollowReleaseRef = useRef(onFollowRelease);
   const safetyOnRef = useRef(safetyOn);
   const onSelectZoneRef = useRef(onSelectZone);
+  const nuclearOnRef = useRef(nuclearOn);
+  const onSelectNuclearRef = useRef(onSelectNuclear);
+  const onViewRef = useRef(onView);
   followRef.current = follow;
   safetyOnRef.current = safetyOn;
   onSelectZoneRef.current = onSelectZone;
+  nuclearOnRef.current = nuclearOn;
+  onSelectNuclearRef.current = onSelectNuclear;
+  onViewRef.current = onView;
   styleRef.current = mapStyle;
   camRef.current = solaCam;
   centerRef.current = center;
@@ -495,6 +560,16 @@ export default function EyeMap({
         const bearing = map.getBearing();
         setView({ lat: next.lat, lon: wrapLon(next.lng), zoom, bearing });
         saveCamera({ lat: next.lat, lon: wrapLon(next.lng), zoom, bearing });
+        const bounds = map.getBounds();
+        onViewRef.current?.({
+          lat: next.lat,
+          lon: wrapLon(next.lng),
+          zoom,
+          west: bounds.getWest(),
+          south: bounds.getSouth(),
+          east: bounds.getEast(),
+          north: bounds.getNorth(),
+        });
       };
       const placePop = () => {
         const open = cameraOpenRef.current;
@@ -533,6 +608,19 @@ export default function EyeMap({
       map.on("click", (event) => {
         const target = event.originalEvent.target;
         if (target instanceof Element && target.closest(".pin, .camera-pop, .map-toolbar, .eye-zoom, .eye-legend, .sola-crumb, .sola-pill, .sola-display, .sola-display-toggle, .safety-alert, .safety-sound")) return;
+        if (nuclearOnRef.current && map?.getLayer("sola-nuclear-fill")) {
+          const layers = ["sola-nuclear-core", "sola-nuclear-fill", "sola-nuclear-halo"].filter((id) => map?.getLayer(id));
+          const hits = map.queryRenderedFeatures(event.point, { layers });
+          const ranked = [...hits].sort((left, right) => {
+            const rank = (value: unknown) => (value === "strategic" ? 2 : value === "fallout" ? 1 : 0);
+            return rank(right.properties?.tier) - rank(left.properties?.tier);
+          });
+          const id = ranked[0]?.properties?.id;
+          if (typeof id === "string") {
+            onSelectNuclearRef.current?.(id);
+            return;
+          }
+        }
         if (safetyOnRef.current && map?.getLayer("sola-safety-fill")) {
           const layers = ["sola-safety-core", "sola-safety-fill"].filter((id) => map?.getLayer(id));
           const hits = map.queryRenderedFeatures(event.point, { layers });
@@ -554,6 +642,8 @@ export default function EyeMap({
       cancelled = true;
       for (const marker of pins.values()) marker.remove();
       pins.clear();
+      for (const marker of bunkerBook.current.values()) marker.remove();
+      bunkerBook.current.clear();
       map?.remove();
       mapRef.current = null;
       MarkerCtor.current = null;
@@ -593,7 +683,13 @@ export default function EyeMap({
       map.setLayoutProperty("sola-safety-glow", "visibility", safetyOn ? "visible" : "none");
       map.setLayoutProperty("sola-safety-line", "visibility", safetyOn ? "visible" : "none");
     }
-  }, [ready, routes, trails, vectors, showGrid, mode, view.zoom, safetyOn, safetyZones]);
+    (map.getSource("sola-nuclear") as GeoJSONSource | undefined)?.setData(nuclearOn ? nuclearToGeoJSON(nuclearZones) : { type: "FeatureCollection", features: [] });
+    if (map.getLayer("sola-nuclear-fill")) {
+      for (const id of ["sola-nuclear-halo", "sola-nuclear-fill", "sola-nuclear-core", "sola-nuclear-glow", "sola-nuclear-line"]) {
+        if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", nuclearOn ? "visible" : "none");
+      }
+    }
+  }, [ready, routes, trails, vectors, showGrid, mode, view.zoom, safetyOn, safetyZones, nuclearOn, nuclearZones]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -660,6 +756,50 @@ export default function EyeMap({
 
   useEffect(() => {
     const map = mapRef.current;
+    const Marker = MarkerCtor.current;
+    if (!map || !Marker || !ready) return;
+    const keep = new Set<string>();
+    if (bunkersOn) {
+      for (const bunker of bunkers) {
+        keep.add(bunker.id);
+        let handle = bunkerBook.current.get(bunker.id);
+        const wrap = (handle?.getElement() as HTMLDivElement | undefined) ?? document.createElement("div");
+        wrap.classList.add("sola-marker");
+        const element = (wrap.querySelector("button") as HTMLButtonElement | null) ?? document.createElement("button");
+        if (!element.parentElement) wrap.append(element);
+        element.type = "button";
+        element.className = `pin bunker${selectedBunkerId === bunker.id ? " on" : ""}`;
+        element.title = `${bunker.name} · ${bunker.region}`;
+        element.setAttribute("aria-label", `${bunker.name}, public bunker`);
+        element.replaceChildren();
+        element.append(bunkerIcon());
+        if (!atlas || selectedBunkerId === bunker.id) {
+          const label = document.createElement("span");
+          label.textContent = bunker.name;
+          element.append(label);
+        }
+        element.onpointerdown = (event) => event.stopPropagation();
+        element.onclick = (event) => {
+          event.stopPropagation();
+          onSelectBunker?.(bunker.id);
+        };
+        if (!handle) {
+          handle = new Marker({ element: wrap, anchor: "center" }).setLngLat([bunker.lon, bunker.lat]).addTo(map);
+          bunkerBook.current.set(bunker.id, handle);
+        } else {
+          handle.setLngLat([bunker.lon, bunker.lat]);
+        }
+      }
+    }
+    for (const [id, handle] of bunkerBook.current) {
+      if (keep.has(id)) continue;
+      handle.remove();
+      bunkerBook.current.delete(id);
+    }
+  }, [bunkers, bunkersOn, selectedBunkerId, ready, atlas, onSelectBunker]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !ready || cameraTick === flown.current) return;
     flown.current = cameraTick;
     const zoom = typeof center.zoom === "number" ? center.zoom : follow ? map.getZoom() : Math.max(map.getZoom(), 4);
@@ -705,9 +845,14 @@ export default function EyeMap({
       data-projection={groundProjection(solaCam)}
       data-safety={safetyOn ? "1" : "0"}
       data-safety-zone={selectedSafetyId ?? ""}
+      data-nuclear={nuclearOn ? "1" : "0"}
+      data-bunkers={bunkersOn ? "1" : "0"}
+      data-nuclear-zone={selectedNuclearId ?? ""}
+      data-bunker={selectedBunkerId ?? ""}
     >
       <div ref={canvasHost} className="eye-map-canvas" />
       <SafetyOverlay map={ready ? mapRef.current : null} zones={safetyZones} active={Boolean(safetyOn && ready)} />
+      <NuclearOverlay map={ready ? mapRef.current : null} zones={nuclearZones} bunkers={bunkers} nuclearOn={Boolean(nuclearOn && ready)} bunkersOn={Boolean(bunkersOn && ready)} />
       {onSolaBack && onSolaDepth ? (
         <SolaCrumb depth="ground" world="Earth" onBack={onSolaBack} onDepth={onSolaDepth} showPill={false} />
       ) : null}
@@ -721,7 +866,7 @@ export default function EyeMap({
       <ul className="eye-legend">
         {LEGEND.map((item) => (
           <li key={item.label}>
-            <span style={{ color: item.color }}><LegendMark icon={item.icon} /></span>
+            <span style={{ color: item.color }}><OrionIcon name={LAYER_ICON[item.layer] ?? "event"} size={12} /></span>
             {item.label}
           </li>
         ))}
@@ -732,13 +877,24 @@ export default function EyeMap({
             <li><i className="safety-swatch" style={{ background: dangerColor("danger") }} /> Danger</li>
           </>
         ) : null}
+        {nuclearOn ? (
+          <>
+            <li><i className="safety-swatch" style={{ background: nuclearColor("strategic") }} /> Strategic risk</li>
+            <li><i className="safety-swatch" style={{ background: nuclearColor("fallout") }} /> Fallout caution</li>
+            <li><i className="safety-swatch" style={{ background: nuclearColor("refuge") }} /> Refuge</li>
+            <li className="legend-note">Public informational risk model</li>
+          </>
+        ) : null}
+        {bunkersOn ? <li><span style={{ color: BUNKER_INK }}><OrionIcon name="bunker" size={12} /></span> Bunker</li> : null}
       </ul>
       <div className="map-toolbar" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()}>
         {onToggleFlights || onToggleCameras ? (
           <div className="map-layers" role="group" aria-label="Map layers">
-            {onToggleFlights ? <button type="button" className="layer-chip" data-layer="flight" data-active={flightsOn} onClick={onToggleFlights}><i className="chip-dot" />Flights</button> : null}
-            {onToggleCameras ? <button type="button" className="layer-chip" data-layer="camera" data-active={camerasOn} onClick={onToggleCameras}><i className="chip-dot" />Cameras</button> : null}
-            {onToggleSafety ? <button type="button" className="layer-chip" data-layer="safety" data-active={safetyOn} onClick={onToggleSafety}><i className="chip-dot" />Safety Zones</button> : null}
+            {onToggleFlights ? <button type="button" className="layer-chip" data-layer="flight" data-active={flightsOn} onClick={onToggleFlights}><OrionIcon name="flight" size={12} />Flights</button> : null}
+            {onToggleCameras ? <button type="button" className="layer-chip" data-layer="camera" data-active={camerasOn} onClick={onToggleCameras}><OrionIcon name="camera" size={12} />Cameras</button> : null}
+            {onToggleSafety ? <button type="button" className="layer-chip" data-layer="safety" data-active={safetyOn} onClick={onToggleSafety}><OrionIcon name="safety" size={12} />Safety Zones</button> : null}
+            {onToggleNuclear ? <button type="button" className="layer-chip" data-layer="nuclear" data-active={nuclearOn} onClick={onToggleNuclear}><OrionIcon name="nuclear" size={12} />Nuclear Risk</button> : null}
+            {onToggleBunkers ? <button type="button" className="layer-chip" data-layer="bunker" data-active={bunkersOn} onClick={onToggleBunkers}><OrionIcon name="bunker" size={12} />Bunkers</button> : null}
           </div>
         ) : null}
         {onToggleSound ? (
@@ -1218,7 +1374,7 @@ function Globe({
       <ul className="eye-legend">
         {LEGEND.map((item) => (
           <li key={item.label}>
-            <span style={{ color: item.color }}><LegendMark icon={item.icon} /></span>
+            <span style={{ color: item.color }}><OrionIcon name={LAYER_ICON[item.layer] ?? "event"} size={12} /></span>
             {item.label}
           </li>
         ))}

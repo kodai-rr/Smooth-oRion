@@ -15,6 +15,7 @@ import { TOPIC_LABEL, loadDiscussions, loadFollowed, loadGone, loadHidden, loadP
 import { loadFollowedPeople } from "@/lib/follow-people";
 import { measureLiveNetwork, probeNat, type LiveRoom, type QualityRank } from "@/lib/net-measure";
 import OrionMark from "./orion-mark";
+import { OrionIcon } from "./orion-icons";
 import GrokSend from "./grok-send";
 import GlassBox from "./glass-box";
 
@@ -379,10 +380,10 @@ export default function Dashboard({
             <h2>Welcome back, {name}</h2>
             <p>{connected ? "Connected on this device." : "Not connected from this device."} Figures here are local, not the whole network.</p>
             <div className="ops-actions">
-              <button type="button" className="ops-primary" onClick={() => onDash("dm")}><MessageCircle size={16} /> Start a New Chat</button>
-              <button type="button" onClick={() => onOpen("desk")}><PenLine size={16} /> Open Studio</button>
-              <button type="button" onClick={() => onOpen("global")}><Globe size={16} /> Explore Global Chat</button>
-              <button type="button" onClick={() => onOpen("stations")}><Radio size={16} /> Open Live Streams</button>
+              <button type="button" className="ops-primary" onClick={() => onDash("dm")}><OrionIcon name="chat" size={16} /> Start a New Chat</button>
+              <button type="button" onClick={() => onOpen("desk")}><OrionIcon name="pen" size={16} /> Open Studio</button>
+              <button type="button" onClick={() => onOpen("global")}><OrionIcon name="globe" size={16} /> Explore Global Chat</button>
+              <button type="button" onClick={() => onOpen("stations")}><OrionIcon name="radio" size={16} /> Open Live Streams</button>
             </div>
           </div>
           <OrionMark className="ops-logo" />
@@ -409,31 +410,31 @@ export default function Dashboard({
 
         <div className="ops-stats">
           <article>
-            <i><Users size={16} /></i>
+            <i><OrionIcon name="users" size={16} /></i>
             <span>Connected peers</span>
             <strong>{network.on ? network.peers : "—"}</strong>
             <em>{network.on ? "Seen from this device" : "Global chat is off"}</em>
           </article>
           <article>
-            <i><MessageSquare size={16} /></i>
+            <i><OrionIcon name="chat" size={16} /></i>
             <span>Active chats</span>
             <strong>{directCount + groupCount}</strong>
             <em>{directCount} direct · {groupCount} groups saved</em>
           </article>
           <article>
-            <i><Users size={16} /></i>
+            <i><OrionIcon name="users" size={16} /></i>
             <span>Followed peers</span>
             <strong>{followedPeers}</strong>
             <em>People followed in Global Chat</em>
           </article>
           <article>
-            <i><Globe size={16} /></i>
+            <i><OrionIcon name="globe" size={16} /></i>
             <span>Followed topics</span>
             <strong>{followed}</strong>
             <em>Topics followed in Global Chat</em>
           </article>
           <article>
-            <i><Bell size={16} /></i>
+            <i><OrionIcon name="bell" size={16} /></i>
             <span>New updates</span>
             <strong>{updateCount === null ? "—" : updateCount}</strong>
             <em>{updateInfo?.updateAvailable ? "Release available" : updateInfo?.error ? "Check unavailable" : "App and network"}</em>
@@ -443,7 +444,7 @@ export default function Dashboard({
         <div className="ops-split">
           <article className="ops-card">
             <header>
-              <h2><MessageSquare size={16} /> Recent conversations</h2>
+              <h2><OrionIcon name="chat" size={16} /> Recent conversations</h2>
               <button type="button" onClick={() => onOpen("room")}>View all</button>
             </header>
             {conversations.length ? (
@@ -470,7 +471,7 @@ export default function Dashboard({
           </article>
           <article className="ops-card">
             <header>
-              <h2><Globe size={16} /> Global Chat highlights</h2>
+              <h2><OrionIcon name="globe" size={16} /> Global Chat highlights</h2>
               <button type="button" onClick={() => onOpen("global")}>View all</button>
             </header>
             {highlights.length ? (
@@ -502,14 +503,14 @@ export default function Dashboard({
 
         <article className="ops-card watch-shelf">
           <header>
-            <h2><Radio size={16} /> Continue watching</h2>
+            <h2><OrionIcon name="radio" size={16} /> Continue watching</h2>
             <button type="button" onClick={() => onOpen("stations")}>Browse</button>
           </header>
           {watched.length ? (
             <div className="watch-rail">
               {watched.map((item) => (
                 <button key={item.id} type="button" className="watch-card" onClick={() => onWatch(item.id)}>
-                  <span className="watch-art" aria-hidden="true"><Radio size={18} /></span>
+                  <span className="watch-art" aria-hidden="true"><OrionIcon name="radio" size={18} /></span>
                   <span className="ops-row-copy">
                     <strong>{item.title}</strong>
                     <em>{item.group || item.kind || "Live stream"}</em>
@@ -542,7 +543,7 @@ export default function Dashboard({
 
         <article className="ops-card ops-log" data-matrix={matrix ? "on" : "off"}>
           <header>
-            <h2><Activity size={16} /> Activity log</h2>
+            <h2><OrionIcon name="activity" size={16} /> Activity log</h2>
             <div className="ops-log-actions">
               <button
                 type="button"
@@ -649,33 +650,33 @@ export default function Dashboard({
         </article>
 
         <article className="ops-card ops-quick-card">
-          <header><h2><Zap size={16} /> Quick actions</h2></header>
+          <header><h2><OrionIcon name="zap" size={16} /> Quick actions</h2></header>
           <div className="ops-quick">
-            <button type="button" onClick={() => onDash("dm")}><MessageCircle size={18} /> New direct message</button>
-            <button type="button" onClick={() => onDash("group")}><Users size={18} /> Create group</button>
-            <button type="button" onClick={() => onOpen("stations")}><Plus size={18} /> Browse live streams</button>
-            <button type="button" onClick={() => onOpen("desk")}><PenLine size={18} /> Write in Studio</button>
+            <button type="button" onClick={() => onDash("dm")}><OrionIcon name="chat" size={18} /> New direct message</button>
+            <button type="button" onClick={() => onDash("group")}><OrionIcon name="users" size={18} /> Create group</button>
+            <button type="button" onClick={() => onOpen("stations")}><OrionIcon name="radio" size={18} /> Browse live streams</button>
+            <button type="button" onClick={() => onOpen("desk")}><OrionIcon name="pen" size={18} /> Write in Studio</button>
             <GrokSend ready={grokReady} kind="summary" title="Dashboard" text={`Smooth Orion dashboard for ${name}. Model ${modelReady ? "ready" : "not linked"}. X ${xConnected ? "connected" : "not connected"}.`} onNeedLink={() => onOpen("linking")} />
-            <button type="button" onClick={() => onOpen("preferences")}><Settings size={18} /> App settings</button>
+            <button type="button" onClick={() => onOpen("preferences")}><OrionIcon name="settings" size={18} /> App settings</button>
           </div>
         </article>
       </div>
 
       <aside className="ops-side">
         <article className="ops-card">
-          <header><h2><Radio size={16} /> Network status</h2></header>
+          <header><h2><OrionIcon name="radio" size={16} /> Network status</h2></header>
           <p className={connected ? "ops-good" : "ops-muted"}>{network.on ? "Global chat connected" : "Global chat disconnected"} · {network.privateNet ? "Private chats on" : "Private chats off"}</p>
           <PeerChart samples={samples} />
           <p className="ops-note">{latestSample ? `${latestSample.peers} peers now, saved on this device` : "No peer history yet"}</p>
           <dl>
-            <div><dt><Users size={14} /> Peers seen here</dt><dd>{network.on ? network.peers : "—"}</dd></div>
-            <div className="ops-quality"><dt><Activity size={14} /> Network quality</dt><dd data-rank={qualityTone}>{quality}</dd></div>
-            <div><dt><Shield size={14} /> NAT</dt><dd>{nat}</dd></div>
+            <div><dt><OrionIcon name="users" size={14} /> Peers seen here</dt><dd>{network.on ? network.peers : "—"}</dd></div>
+            <div className="ops-quality"><dt><OrionIcon name="activity" size={14} /> Network quality</dt><dd data-rank={qualityTone}>{quality}</dd></div>
+            <div><dt><OrionIcon name="shield" size={14} /> NAT</dt><dd>{nat}</dd></div>
           </dl>
           <button type="button" className="ops-primary" onClick={() => onDash("connect")}>{network.on ? "Reconnect" : "Connect"}</button>
         </article>
         <article className="ops-card">
-          <header><h2><Activity size={16} /> Recent activity</h2></header>
+          <header><h2><OrionIcon name="activity" size={16} /> Recent activity</h2></header>
           {log.length ? (
             <ul className="ops-activity">
               {log.slice().reverse().filter((item) => isDiagnosticEntry(item)).slice(0, 6).map((item) => (
@@ -691,7 +692,7 @@ export default function Dashboard({
           ) : <p className="ops-note">No local events stored yet.</p>}
         </article>
         <article className="ops-card">
-          <header><h2><Rocket size={16} /> Updates and announcements</h2></header>
+          <header><h2><OrionIcon name="rocket" size={16} /> Updates and announcements</h2></header>
           {updateInfo?.latest ? (
             <p><strong>{updateInfo.latest.name || updateInfo.latest.tag}</strong> {updateInfo.updateAvailable ? "is available." : "is the current release."}</p>
           ) : <p className="ops-note">{updateInfo?.error || (updateInfo ? `This device is on ${updateInfo.current}.` : "Checking this release.")}</p>}

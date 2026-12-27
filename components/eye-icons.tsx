@@ -29,6 +29,8 @@ export const LAYER_INK: Record<string, string> = {
   lane: "#fb923c",
   camera: "#2dd4bf",
   safety: "#22c55e",
+  nuclear: "#f43f5e",
+  bunker: "#14b8a6",
 };
 
 const LAYER_ICON: Record<string, IconDefinition> = {
@@ -43,17 +45,17 @@ const LAYER_ICON: Record<string, IconDefinition> = {
   camera: faCamera,
 };
 
-export const LEGEND: { label: string; icon: IconDefinition; color: string }[] = [
-  { label: "Plane", icon: faPlane, color: LAYER_INK.flight },
-  { label: "Military", icon: faHelicopter, color: LAYER_INK.military },
-  { label: "Ship", icon: faShip, color: LAYER_INK.lane },
-  { label: "Storm", icon: faHurricane, color: LAYER_INK.storm },
-  { label: "Wind", icon: faWind, color: "#d8f6ff" },
-  { label: "Rocket", icon: faRocket, color: LAYER_INK.launch },
-  { label: "Satellite", icon: faSatellite, color: LAYER_INK.satellite },
-  { label: "Quake", icon: faHouseCrack, color: LAYER_INK.quake },
-  { label: "Earth", icon: faFire, color: LAYER_INK.event },
-  { label: "Camera", icon: faCamera, color: LAYER_INK.camera },
+export const LEGEND: { label: string; icon: IconDefinition; color: string; layer: string }[] = [
+  { label: "Plane", icon: faPlane, color: LAYER_INK.flight, layer: "flight" },
+  { label: "Military", icon: faHelicopter, color: LAYER_INK.military, layer: "military" },
+  { label: "Ship", icon: faShip, color: LAYER_INK.lane, layer: "lane" },
+  { label: "Storm", icon: faHurricane, color: LAYER_INK.storm, layer: "storm" },
+  { label: "Wind", icon: faWind, color: "#d8f6ff", layer: "storm" },
+  { label: "Rocket", icon: faRocket, color: LAYER_INK.launch, layer: "launch" },
+  { label: "Satellite", icon: faSatellite, color: LAYER_INK.satellite, layer: "satellite" },
+  { label: "Quake", icon: faHouseCrack, color: LAYER_INK.quake, layer: "quake" },
+  { label: "Earth", icon: faFire, color: LAYER_INK.event, layer: "event" },
+  { label: "Camera", icon: faCamera, color: LAYER_INK.camera, layer: "camera" },
 ];
 
 export function iconFor(marker: Pick<Marker, "layer" | "title" | "detail">) {
