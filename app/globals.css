@@ -9375,10 +9375,14 @@ html[data-theme="daylight"] .air-chat header button {
   max-height: min(48vh, 520px);
   overflow-x: hidden;
   overflow-y: auto;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
   padding-right: 4px;
   scrollbar-width: thin;
+}
+.news-scroll > * {
+  flex: none;
 }
 .news-hero { min-width: 0; }
 .news-hero-shot { min-height: 168px; max-height: 220px; }

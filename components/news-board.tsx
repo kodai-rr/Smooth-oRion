@@ -82,32 +82,6 @@ export default function NewsBoard({
         ))}
       </div>
       <div className="news-scroll">
-      {clusters.length ? (
-        <div className="news-compare">
-          <h3>Same story, different framing</h3>
-          {clusters.slice(0, 4).map((cluster) => (
-            <section key={cluster.id}>
-              <button type="button" aria-expanded={open === cluster.id} onClick={() => setOpen((value) => value === cluster.id ? "" : cluster.id)}>
-                {cluster.title}
-              </button>
-              {open === cluster.id ? (
-                <div className="news-compare-grid">
-                  {cluster.items.map((item) => (
-                    <a key={item.id} href={item.url} target="_blank" rel="noreferrer">
-                      <span className="news-compare-shot">
-                        <StoryShot src={item.image} source={item.source} />
-                      </span>
-                      <b data-lean={item.leaning}>{leanLabel(item.leaning)}</b>
-                      <strong>{item.source}</strong>
-                      <span>{item.title}</span>
-                    </a>
-                  ))}
-                </div>
-              ) : null}
-            </section>
-          ))}
-        </div>
-      ) : null}
       {lead ? (
         <>
           <a className="news-hero" href={lead.url} target="_blank" rel="noreferrer">
@@ -147,6 +121,32 @@ export default function NewsBoard({
           ) : null}
         </>
       ) : <p className="ops-note">{paused ? "Local-only mode is on. Headlines stay paused until you turn it off in Glass Box." : "Headlines appear here when the news feeds can be reached."}</p>}
+      {clusters.length ? (
+        <div className="news-compare">
+          <h3>Same story, different framing</h3>
+          {clusters.slice(0, 4).map((cluster) => (
+            <section key={cluster.id}>
+              <button type="button" aria-expanded={open === cluster.id} onClick={() => setOpen((value) => value === cluster.id ? "" : cluster.id)}>
+                {cluster.title}
+              </button>
+              {open === cluster.id ? (
+                <div className="news-compare-grid">
+                  {cluster.items.map((item) => (
+                    <a key={item.id} href={item.url} target="_blank" rel="noreferrer">
+                      <span className="news-compare-shot">
+                        <StoryShot src={item.image} source={item.source} />
+                      </span>
+                      <b data-lean={item.leaning}>{leanLabel(item.leaning)}</b>
+                      <strong>{item.source}</strong>
+                      <span>{item.title}</span>
+                    </a>
+                  ))}
+                </div>
+              ) : null}
+            </section>
+          ))}
+        </div>
+      ) : null}
       </div>
       {filtered.length > 7 ? (
         <button type="button" className="news-more" onClick={() => setShowAll((value) => !value)}>
