@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { loadActivityLog } from "@/lib/activity-log";
+import { isDiagnosticEntry, loadActivityLog } from "@/lib/activity-log";
 import { loadBrief, pinBrief, type BriefPin } from "@/lib/mission-brief";
 import type { Headline } from "@/lib/news";
 import { placeForHeadline } from "@/lib/headline-place";
@@ -64,7 +64,7 @@ export default function CommandPalette({
         },
       });
     }
-    for (const item of loadActivityLog().slice(-30).reverse()) {
+    for (const item of loadActivityLog().filter((entry) => isDiagnosticEntry(entry)).slice(-30).reverse()) {
       rows.push({
         id: `log-${item.id}`,
         label: item.text,

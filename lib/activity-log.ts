@@ -56,8 +56,16 @@ const KINDS = new Set<ActivityKind>([
 let session: ActivityEntry[] = [];
 let loaded = false;
 let bound = false;
-let captured = false;
-const typed = new Map<string, number>();
+
+const DIAGNOSTIC_KINDS = new Set<ActivityKind>(["network", "session", "update", "connection", "peer"]);
+
+export function isDiagnosticEntry(item: Pick<ActivityEntry, "kind" | "text" | "status">) {
+  if (item.kind === "click" || item.kind === "input" || item.kind === "setting" || item.kind === "navigation") return false;
+  if (item.text.startsWith("Clicked ") || item.text.startsWith("Typed in ") || item.text.startsWith("Opened ")) return false;
+  if (DIAGNOSTIC_KINDS.has(item.kind)) return true;
+  if (item.status === 0 || (typeof item.status === "number" && item.status >= 400)) return true;
+  return false;
+}
 
 function canStore() {
   return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
@@ -82,6 +90,7 @@ function readSaved(): ActivityEntry[] {
       if (typeof row.id !== "string" || typeof row.at !== "number" || typeof row.text !== "string") return [];
       if (!isKind(row.kind)) return [];
       if (row.dir !== "in" && row.dir !== "out" && row.dir !== "local") return [];
+      if (!isDiagnosticEntry({ kind: row.kind, text: row.text, status: typeof row.status === "number" ? row.status : undefined })) return [];
       return [{
         id: row.id,
         at: row.at,
@@ -117,44 +126,6 @@ function ensureLoaded() {
   session = readSaved();
 }
 
-function secretField(el: Element | null) {
-  if (!(el instanceof HTMLElement)) return false;
-  if (el instanceof HTMLInputElement && (el.type === "password" || el.type === "hidden")) return true;
-  const label = `${el.getAttribute("aria-label") || ""} ${el.getAttribute("name") || ""} ${el.id || ""}`.toLowerCase();
-  return /password|secret|token|recovery|credential|api key|passphrase/.test(label);
-}
-
-function nearbyLabel(el: HTMLElement) {
-  if (el.id) {
-    const named = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-    if (named?.textContent) return named.textContent;
-  }
-  const wrapped = el.closest("label");
-  if (wrapped?.textContent) return wrapped.textContent;
-  const parent = el.parentElement;
-  const sibling = parent?.querySelector("span, strong, b, p");
-  return sibling?.textContent || parent?.textContent || "";
-}
-
-function controlLabel(el: Element) {
-  const node = el instanceof HTMLElement ? el : null;
-  if (!node) return "";
-  return clean(
-    node.getAttribute("aria-label")
-      || node.getAttribute("title")
-      || node.getAttribute("placeholder")
-      || (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement ? node.name : "")
-      || nearbyLabel(node)
-      || node.innerText
-      || "",
-    80,
-  );
-}
-
-function fieldName(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) {
-  return controlLabel(el) || el.tagName.toLowerCase();
-}
-
 export function activityAutosaveOn() {
   if (!canStore()) return true;
   return window.localStorage.getItem(ACTIVITY_AUTOSAVE_KEY) !== "off";
@@ -181,6 +152,7 @@ export function noteActivity(input: { kind: ActivityKind; dir: ActivityDir; text
   ensureLoaded();
   const text = clean(input.text, 180);
   if (!text) return session.slice();
+  if (!isDiagnosticEntry({ kind: input.kind, text, status: input.status })) return session.slice();
   const detail = clean(input.detail || "", 240);
   const last = session.at(-1);
   if (last && last.kind === input.kind && last.dir === input.dir && last.text === text && last.detail === detail && Date.now() - last.at < 1500) {
@@ -412,86 +384,10 @@ export async function pullServerTraces() {
   }
 }
 
-export function bindActivityCapture() {
-  if (typeof document === "undefined" || captured) return;
-  captured = true;
-  document.addEventListener("click", (event) => {
-    const target = event.target;
-    if (!(target instanceof Element)) return;
-    const control = target.closest("button, a, [role='button'], summary, label");
-    if (!control) return;
-    const label = controlLabel(control);
-    if (!label) return;
-    noteActivity({ kind: "click", dir: "local", text: `Clicked ${label}`, detail: control.tagName.toLowerCase() });
-  }, true);
-  document.addEventListener("input", (event) => {
-    const target = event.target;
-    if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
-    if (secretField(target) || target.type === "file" || target.type === "checkbox" || target.type === "radio" || target.type === "range") return;
-    const name = fieldName(target);
-    const key = `${target.tagName}:${name}`;
-    const prior = typed.get(key);
-    if (prior) window.clearTimeout(prior);
-    typed.set(key, window.setTimeout(() => {
-      typed.delete(key);
-      noteActivity({
-        kind: "input",
-        dir: "local",
-        text: `Typed in ${name}`,
-        detail: `${target.value.length} character${target.value.length === 1 ? "" : "s"}`,
-      });
-    }, 500));
-  }, true);
-  document.addEventListener("change", (event) => {
-    const target = event.target;
-    if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement)) return;
-    if (secretField(target)) {
-      noteActivity({ kind: "setting", dir: "local", text: `Changed ${fieldName(target)}`, detail: "Value hidden" });
-      return;
-    }
-    if (target instanceof HTMLInputElement && target.type === "file") {
-      const files = [...(target.files || [])];
-      if (!files.length) return;
-      const bytes = files.reduce((sum, file) => sum + file.size, 0);
-      noteActivity({
-        kind: "upload",
-        dir: "out",
-        text: `Chose ${files.length} file${files.length === 1 ? "" : "s"}`,
-        detail: `${files.map((file) => file.name).join(", ").slice(0, 80)} · ${bytes} bytes`,
-      });
-      return;
-    }
-    if (target instanceof HTMLInputElement && (target.type === "checkbox" || target.type === "radio")) {
-      noteActivity({
-        kind: "setting",
-        dir: "local",
-        text: `${target.checked ? "Turned on" : "Turned off"} ${fieldName(target)}`,
-      });
-      return;
-    }
-    if (target instanceof HTMLSelectElement || (target instanceof HTMLInputElement && target.type === "range")) {
-      noteActivity({
-        kind: "setting",
-        dir: "local",
-        text: `Changed ${fieldName(target)}`,
-        detail: target instanceof HTMLSelectElement ? target.value : String(target.value),
-      });
-    }
-  }, true);
-  document.addEventListener("submit", (event) => {
-    const form = event.target;
-    if (!(form instanceof HTMLFormElement)) return;
-    const label = controlLabel(form) || form.getAttribute("aria-label") || "form";
-    noteActivity({ kind: "input", dir: "out", text: `Submitted ${clean(label, 80)}` });
-  }, true);
-}
-
 export function resetActivityLogForTests() {
   session = [];
   loaded = false;
   bound = false;
-  captured = false;
   networked = false;
   seenTraces.clear();
-  typed.clear();
 }

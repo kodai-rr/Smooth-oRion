@@ -9,7 +9,7 @@ import { binOverLimit, clearTempAndCache, formatStore, measureAppStorage, STORAG
 import { loadFriends, loadGroups, loadPortraits, readChat, type KeptFriend, type KeptGroup } from "@/lib/chat-keep";
 import { smonHandle } from "@/lib/smon";
 import { loadDashEvents, loadPeerSamples, noteDashEvent, type DashEvent, type PeerSample } from "@/lib/dash-live";
-import { ACTIVITY_EVENT, activityAutosaveOn, downloadActivityCsv, downloadActivityLog, isFrameworkNoise, loadActivityLog, pullServerTraces, setActivityAutosave, type ActivityEntry } from "@/lib/activity-log";
+import { ACTIVITY_EVENT, activityAutosaveOn, downloadActivityCsv, downloadActivityLog, isDiagnosticEntry, isFrameworkNoise, loadActivityLog, pullServerTraces, setActivityAutosave, type ActivityEntry } from "@/lib/activity-log";
 import { TOPIC_LABEL, loadDiscussions, loadFollowed, loadGone, loadHidden, loadPrivacy, type Discussion, type Topic } from "@/lib/global-chat";
 import { loadFollowedPeople } from "@/lib/follow-people";
 import { measureLiveNetwork, probeNat, type LiveRoom, type QualityRank } from "@/lib/net-measure";
@@ -532,16 +532,16 @@ export default function Dashboard({
               </button>
             </div>
           </header>
-          <p className="ops-note">This device records navigation, clicks, and the network calls it can see: host, resolved IP when the server made the call, method, route, status, and duration. Tokens and secret fields stay hidden.</p>
+          <p className="ops-note">This device records outbound network calls, integration and webhook results, errors, and key session or update events. Each network row keeps host, resolved IP when the server made the call, method, route, status, and latency. Clicks and typing are not recorded. Tokens and secret fields stay hidden.</p>
           <div className="ops-log-tools">
             <input value={logQuery} placeholder="Search host, route, or text" aria-label="Search activity log" onChange={(event) => setLogQuery(event.target.value)} />
             <select value={logKind} aria-label="Filter activity category" onChange={(event) => setLogKind(event.target.value)}>
               <option value="all">All categories</option>
               <option value="network">Network</option>
-              <option value="peer">Peers</option>
+              <option value="session">Session</option>
+              <option value="update">Updates</option>
               <option value="connection">Connections</option>
-              <option value="click">Clicks</option>
-              <option value="navigation">Navigation</option>
+              <option value="peer">Peers</option>
             </select>
             <select value={logStatus} aria-label="Filter activity status" onChange={(event) => setLogStatus(event.target.value)}>
               <option value="all">All statuses</option>
@@ -552,6 +552,7 @@ export default function Dashboard({
           {log.length ? (
             <ol className="ops-log-list">
               {log.slice().reverse().filter((item) => {
+                if (!isDiagnosticEntry(item)) return false;
                 if (isFrameworkNoise(item.route || "", `${item.text} ${item.detail}`)) return false;
                 const hay = `${item.text} ${item.detail} ${item.host || ""} ${item.route || ""} ${item.ip || ""}`.toLowerCase();
                 if (logQuery.trim() && !hay.includes(logQuery.trim().toLowerCase())) return false;
@@ -636,7 +637,7 @@ export default function Dashboard({
           <header><h2><Activity size={16} /> Recent activity</h2></header>
           {log.length ? (
             <ul className="ops-activity">
-              {log.slice().reverse().filter((item) => !item.text.startsWith("Clicked ")).slice(0, 6).map((item) => (
+              {log.slice().reverse().filter((item) => isDiagnosticEntry(item)).slice(0, 6).map((item) => (
                 <li key={item.id}><span>{item.text}</span><time>{stamp(item.at)}</time></li>
               ))}
             </ul>

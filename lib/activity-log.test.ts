@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   activityAutosaveOn,
   activityLogDownload,
+  isDiagnosticEntry,
   isFrameworkNoise,
   loadActivityLog,
   noteActivity,
@@ -31,12 +32,12 @@ test("the activity log keeps real events and autosaves them on request", () => {
   store.clear();
   resetActivityLogForTests();
   setActivityAutosave(true);
-  noteActivity({ kind: "post", dir: "out", text: "Posted Account alert", detail: "Global Chat" });
+  noteActivity({ kind: "session", dir: "local", text: "App opened", detail: "This device started Smooth Orion" });
   assert.equal(loadActivityLog().length, 1);
   assert.equal(store.has("smooth-orion-activity-log"), false);
   assert.equal(saveActivityLog(), true);
   resetActivityLogForTests();
-  assert.equal(loadActivityLog()[0]?.text, "Posted Account alert");
+  assert.equal(loadActivityLog()[0]?.text, "App opened");
 });
 
 test("turning autosave off keeps the choice and skips the close save", () => {
@@ -56,18 +57,21 @@ test("turning autosave off keeps the choice and skips the close save", () => {
   assert.equal(saved[0]?.text, "Global Chat connected");
 });
 
-test("small observed actions stay in the log and the download includes saved rows", () => {
+test("click, typing, and navigation noise stay out of the activity log", () => {
   store.clear();
   resetActivityLogForTests();
   setActivityAutosave(true);
   noteActivity({ kind: "click", dir: "local", text: "Clicked Dashboard" });
   noteActivity({ kind: "navigation", dir: "local", text: "Opened Dashboard" });
   noteActivity({ kind: "input", dir: "local", text: "Typed in Search", detail: "4 characters" });
+  noteActivity({ kind: "session", dir: "local", text: "App opened", detail: "This device started Smooth Orion" });
   saveActivityLog();
   const file = activityLogDownload();
-  assert.equal(file.saved.length, 3);
-  assert.equal(file.session.some((item) => item.kind === "click"), true);
-  assert.equal(file.saved[2]?.text, "Typed in Search");
+  assert.equal(loadActivityLog().some((item) => item.kind === "click" || item.text.startsWith("Clicked ")), false);
+  assert.equal(file.saved.length, 1);
+  assert.equal(file.saved[0]?.text, "App opened");
+  assert.equal(isDiagnosticEntry({ kind: "click", text: "Clicked Check now" }), false);
+  assert.equal(isDiagnosticEntry({ kind: "network", text: "GET localhost/api/news", status: 200 }), true);
 });
 
 test("network rows keep host, status, and duration without a secret", () => {

@@ -19,7 +19,7 @@ import { shellPlatform } from "@/lib/shell-host";
 import { smonHandle } from "@/lib/smon";
 import { dragPane, keepPane, readPane } from "@/lib/pane-resize";
 import { noteDashEvent, recordPeers } from "@/lib/dash-live";
-import { bindActivityAutosave, bindActivityCapture, bindNetworkCapture, noteActivity } from "@/lib/activity-log";
+import { bindActivityAutosave, bindNetworkCapture, noteActivity } from "@/lib/activity-log";
 import { markAutoUpdateCheck, shouldSkipAutoUpdateCheck } from "@/lib/update-check";
 import CommandPalette from "./command-palette";
 import SituationBrief from "./situation-brief";
@@ -314,7 +314,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   useEffect(() => {
     applyAppearance(readAppearance());
     bindActivityAutosave();
-    bindActivityCapture();
     bindNetworkCapture();
     const onPalette = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
@@ -977,7 +976,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   }, []);
 
   function go(next: View) {
-    if (next !== view) noteActivity({ kind: "navigation", dir: "local", text: `Opened ${NAV.find((item) => item.id === next)?.label || next}`, detail: `From ${NAV.find((item) => item.id === view)?.label || view}` });
     if (shell !== "android" && next !== "stations" && view === "stations" && tvOn) setFloatTv(true);
     if (next === "stations") setFloatTv(false);
     setView(next);
