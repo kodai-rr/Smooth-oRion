@@ -302,6 +302,12 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     if (params.get("google") === "1") setNotice({ tone: "good", text: "Google account linked on this device." });
     const keep = new URLSearchParams();
     if (nextView && VIEWS.includes(nextView as View) && nextView !== "dashboard") keep.set("view", nextView);
+    if (nextView === "eye") {
+      for (const key of ["depth", "body", "cam"]) {
+        const value = params.get(key);
+        if (value) keep.set(key, value);
+      }
+    }
     window.history.replaceState({}, "", keep.size ? `/?${keep}` : "/");
 
     const interrupted = window.sessionStorage.getItem("smooth-orion-install");
@@ -1010,6 +1016,13 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     if (next === "eye") setEyeOpen(true);
     const keep = new URLSearchParams();
     if (next !== "dashboard") keep.set("view", next);
+    if (next === "eye") {
+      const current = new URLSearchParams(window.location.search);
+      for (const key of ["depth", "body", "cam"]) {
+        const value = current.get(key);
+        if (value) keep.set(key, value);
+      }
+    }
     window.history.replaceState({}, "", keep.size ? `/?${keep}` : "/");
   }
 

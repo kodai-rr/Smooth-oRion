@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
-import type { GeoJSONSource, Map as MapLibreMap, Marker as MapLibreMarker, RasterTileSource, StyleSpecification } from "maplibre-gl";
+import type { GeoJSONSource, Map as MapLibreMap, Marker as MapLibreMarker, RasterTileSource, SkySpecification, StyleSpecification } from "maplibre-gl";
 import { cameraStillUrl } from "@/lib/broadcast";
 import { satelliteFix, type Marker } from "@/lib/eye";
 import { COUNTRY_LABELS, LAND_RINGS } from "@/lib/land";
@@ -21,10 +21,12 @@ import {
   type MapStyle,
   type MapStyleJson,
 } from "@/lib/map-tiles";
+import { groundMaxPitch, groundMinZoom, groundProjection, groundSky } from "@/lib/sola-ground";
+import type { SolaCam, SolaDepth } from "@/lib/sola-view";
 import { LEGEND, LegendMark, drawFa, iconFor, iconTurn, inkFor } from "./eye-icons";
+import { SolaCrumb } from "./sola-crumb";
 
 const CAMERA_POP = { width: 260, height: 292 };
-const MIN_ZOOM = 2;
 const MAX_ZOOM = 18;
 
 function cameraPopPlace(point: { x: number; y: number }, size: { width: number; height: number }) {
@@ -204,6 +206,21 @@ function applyLook(map: MapLibreMap, style: MapStyle) {
   }
 }
 
+function applyGroundCam(map: MapLibreMap, cam: SolaCam, animate: boolean) {
+  map.setMinZoom(groundMinZoom(cam));
+  map.setMaxPitch(groundMaxPitch(cam));
+  map.setProjection({ type: groundProjection(cam) });
+  try {
+    map.setSky(groundSky(cam) as SkySpecification);
+  } catch {
+    // Sky is optional; globe still draws if a style rejects atmosphere.
+  }
+  const pitch = cam === "3d" ? 34 : 0;
+  if (Math.abs(map.getPitch() - pitch) < 1 && cam === "3d") return;
+  if (!animate || reduceMotion()) map.setPitch(pitch);
+  else map.easeTo({ pitch, duration: 420, essential: true });
+}
+
 async function loadVectorStyle(style: MapStyle) {
   const [darkResponse, lightResponse] = await Promise.all([
     fetch(VECTOR_DARK_STYLE),
@@ -258,6 +275,10 @@ export default function EyeMap({
   onToggleFlights,
   onFollowRelease,
   onFullView,
+  solaCam = "3d",
+  onSolaCam,
+  onSolaBack,
+  onSolaDepth,
 }: {
   mode: MapMode;
   center: { lat: number; lon: number; zoom?: number };
@@ -285,6 +306,10 @@ export default function EyeMap({
   onToggleFlights?: () => void;
   onFollowRelease?: () => void;
   onFullView?: (next: boolean) => void;
+  solaCam?: SolaCam;
+  onSolaCam?: (next: SolaCam) => void;
+  onSolaBack?: () => void;
+  onSolaDepth?: (next: SolaDepth) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const canvasHost = useRef<HTMLDivElement>(null);
@@ -302,6 +327,8 @@ export default function EyeMap({
   const flown = useRef(0);
   const followRef = useRef(follow);
   const styleRef = useRef(mapStyle);
+  const camRef = useRef(solaCam);
+  const [displayOpen, setDisplayOpen] = useState(false);
   const centerRef = useRef(center);
   const markersRef = useRef(markers);
   const selectedRef = useRef(selectedId);
@@ -311,6 +338,7 @@ export default function EyeMap({
   const onFollowReleaseRef = useRef(onFollowRelease);
   followRef.current = follow;
   styleRef.current = mapStyle;
+  camRef.current = solaCam;
   centerRef.current = center;
   markersRef.current = markers;
   selectedRef.current = selectedId;
@@ -382,9 +410,10 @@ export default function EyeMap({
         center: saved ? [saved.lon, saved.lat] : [centerRef.current.lon, centerRef.current.lat],
         zoom: saved?.zoom ?? centerRef.current.zoom ?? 5,
         bearing: saved?.bearing ?? 0,
-        minZoom: MIN_ZOOM,
+        minZoom: groundMinZoom(camRef.current),
         maxZoom: MAX_ZOOM,
-        maxPitch: 0,
+        maxPitch: groundMaxPitch(camRef.current),
+        pitch: camRef.current === "3d" ? 34 : 0,
         attributionControl: false,
         maplibreLogo: false,
         dragRotate: true,
@@ -427,6 +456,7 @@ export default function EyeMap({
         if (!map) return;
         ensureOverlays(map);
         applyLook(map, styleRef.current);
+        applyGroundCam(map, camRef.current, false);
         syncView();
         setReady(true);
         host.current?.setAttribute("data-map-ready", "1");
@@ -448,7 +478,7 @@ export default function EyeMap({
       map.on("mouseout", () => setCursor(null));
       map.on("click", (event) => {
         const target = event.originalEvent.target;
-        if (target instanceof Element && target.closest(".pin, .camera-pop, .map-toolbar, .eye-zoom, .eye-legend")) return;
+        if (target instanceof Element && target.closest(".pin, .camera-pop, .map-toolbar, .eye-zoom, .eye-legend, .sola-crumb, .sola-pill, .sola-display, .sola-display-toggle")) return;
         onFixRef.current(event.lngLat.lat, wrapLon(event.lngLat.lng));
       });
     })();
@@ -470,7 +500,16 @@ export default function EyeMap({
     const map = mapRef.current;
     if (!map || !ready) return;
     applyLook(map, mapStyle);
+    applyGroundCam(map, camRef.current, false);
   }, [mapStyle, ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    applyGroundCam(map, solaCam, true);
+    host.current?.setAttribute("data-cam", solaCam);
+    host.current?.setAttribute("data-projection", groundProjection(solaCam));
+  }, [solaCam, ready]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -561,7 +600,7 @@ export default function EyeMap({
   function zoomBy(delta: number) {
     const map = mapRef.current;
     if (!map) return;
-    map.easeTo({ zoom: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, map.getZoom() + delta)), duration: reduceMotion() ? 0 : 240, essential: true });
+    map.easeTo({ zoom: Math.min(MAX_ZOOM, Math.max(groundMinZoom(camRef.current), map.getZoom() + delta)), duration: reduceMotion() ? 0 : 240, essential: true });
   }
 
   function recenter() {
@@ -588,8 +627,13 @@ export default function EyeMap({
       data-style={mapStyle}
       data-zoom={view.zoom.toFixed(2)}
       data-follow={follow ? "1" : "0"}
+      data-cam={solaCam}
+      data-projection={groundProjection(solaCam)}
     >
       <div ref={canvasHost} className="eye-map-canvas" />
+      {onSolaBack && onSolaDepth ? (
+        <SolaCrumb depth="ground" world="Earth" onBack={onSolaBack} onDepth={onSolaDepth} />
+      ) : null}
       {showRings ? (
         <svg className="eye-rings" viewBox={`0 0 ${size.width} ${size.height}`} aria-hidden="true">
           {[0.18, 0.32, 0.46].map((share) => (
@@ -645,6 +689,21 @@ export default function EyeMap({
         <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => zoomBy(1)}>+</button>
         <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(-1)}>−</button>
       </div>
+      {onSolaCam ? (
+        <div className="sola-display ground-display" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()}>
+          {displayOpen ? (
+            <div className="sola-display-card" role="dialog" aria-label="Display">
+              <div className="sola-display-row" role="group" aria-label="Camera">
+                <button type="button" data-active={solaCam === "3d"} onClick={() => onSolaCam("3d")}>3D</button>
+                <button type="button" data-active={solaCam === "2d"} onClick={() => onSolaCam("2d")}>2D</button>
+              </div>
+            </div>
+          ) : null}
+          <button type="button" className="sola-display-toggle" data-active={displayOpen} onClick={() => setDisplayOpen((value) => !value)}>
+            Display
+          </button>
+        </div>
+      ) : null}
       <p className="map-credit">{tileCredit(mapStyle)}</p>
       {atlas ? null : (
         <div className="eye-hud">

@@ -9,9 +9,9 @@ import { MAP_STYLES, focusZoom, type MapStyle } from "@/lib/map-tiles";
 import { SEA_LANES, laneMarkers } from "@/lib/lanes";
 import { cometLoop, cometPlace, span as orbitSpan } from "@/lib/kepler";
 import { helioPoint, DOSSIER, WORLDS, solarReading, type WorldId } from "@/lib/solar";
+import { parseSolaQuery, solaSearch, type SolaCam, type SolaDepth } from "@/lib/sola-view";
 import type { SkyFeed } from "@/lib/sky";
 import EyeMap, { formatFix, type MapMode } from "./eye-map";
-import PlanetGlobe from "./planet-globe";
 import { PlanetIcon } from "./planet-icon";
 import SolarMap from "./solar-map";
 
@@ -50,13 +50,16 @@ export default function Eye({
   const [fix, setFix] = useState<{ lat: number; lon: number } | null>(null);
   const [mode, setMode] = useState<MapMode>("map");
   const [sphere, setSphere] = useState(false);
-  const [scope, setScope] = useState<"system" | "ground">("ground");
+  const [depth, setDepth] = useState<SolaDepth>("ground");
   const [world, setWorld] = useState<WorldId>("Earth");
+  const [cam, setCam] = useState<SolaCam>("3d");
   const [when, setWhen] = useState(0);
   const [tick, setTick] = useState(() => Date.now());
   const [trails, setTrails] = useState(true);
   const [nameLabels, setNameLabels] = useState(true);
-  const [trueScale, setTrueScale] = useState(false);
+  const [moonOrbits, setMoonOrbits] = useState(true);
+  const [orbitSpeed, setOrbitSpeed] = useState(1);
+  const scope = depth === "ground" ? "ground" : "system";
   const [query, setQuery] = useState("");
   const [panels, setPanels] = useState(true);
   const [flightTrails, setFlightTrails] = useState(true);
@@ -89,7 +92,8 @@ export default function Eye({
     setBox(jump.box);
     setAim({ lat: jump.lat, lon: jump.lon, zoom: 6 });
     setCameraTick((value) => value + 1);
-    setScope("ground");
+    setDepth("ground");
+    setWorld("Earth");
   }, [jump]);
   const boxReady = useRef(false);
   useEffect(() => {
@@ -306,9 +310,60 @@ export default function Eye({
     setPanels(true);
   };
 
+  useEffect(() => {
+    const parsed = parseSolaQuery(window.location.search);
+    setDepth(parsed.depth);
+    setWorld(parsed.body);
+    setCam(parsed.cam);
+    const onPop = () => {
+      const next = parseSolaQuery(window.location.search);
+      setDepth(next.depth);
+      setWorld(next.body);
+      setCam(next.cam);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("view") !== "eye") return;
+    const next = solaSearch({ depth, body: world, cam }, window.location.search);
+    const href = `/?${next}`;
+    if (`${window.location.pathname}${window.location.search}` !== href) window.history.replaceState({}, "", href);
+  }, [depth, world, cam]);
+
+  const openSystem = () => {
+    setDepth("system");
+    setWorld("Sun");
+    setWhen(0);
+  };
+
+  const focusBody = (id: WorldId) => {
+    if (id === "Sun") {
+      openSystem();
+      return;
+    }
+    setDepth("obj");
+    setWorld(id);
+    setWhen(0);
+    setSheet("track");
+  };
+
+  const goBack = () => {
+    if (depth === "ground") {
+      setDepth("obj");
+      setWorld("Earth");
+      return;
+    }
+    if (depth === "obj") {
+      openSystem();
+      return;
+    }
+  };
+
   const openPlace = (spot: { name: string; detail: string; lat: number; lon: number }) => {
     const marker: Marker = { id: `place:${spot.lat.toFixed(4)}:${spot.lon.toFixed(4)}`, layer: "event", title: spot.name, detail: spot.detail, lat: spot.lat, lon: spot.lon };
-    setScope("ground");
+    setDepth("ground");
     setWorld("Earth");
     setPicked(marker);
     setFix(null);
@@ -322,30 +377,40 @@ export default function Eye({
 
   return (
     <section className="talk eye tracker-screen">
-      <div className={`eye-stage tracker${panels ? "" : " bare"}`}>
+      <div className={`eye-stage tracker${panels && scope === "ground" ? "" : " bare"}`} data-sola-depth={depth}>
         {scope === "system" ? (
-          world === "Sun" ? (
           <SolarMap
+            depth={depth}
             world={world}
             date={skyDate}
+            cam={cam}
             trails={trails}
             labels={nameLabels}
-            trueScale={trueScale}
+            moonOrbits={moonOrbits}
+            orbitSpeed={orbitSpeed}
+            satellites={frame?.counts.satellite ?? 0}
             comets={cometMarks}
-            onSelect={(id) => {
-              setWorld(id);
-              setWhen(0);
-              setSheet("track");
+            onCam={setCam}
+            onTrails={setTrails}
+            onLabels={setNameLabels}
+            onMoonOrbits={setMoonOrbits}
+            onOrbitSpeed={setOrbitSpeed}
+            onSelect={focusBody}
+            onBack={goBack}
+            onDepth={(next) => {
+              if (next === "system") openSystem();
+              else if (next === "ground") {
+                setDepth("ground");
+                setWorld("Earth");
+                setMode("map");
+              } else focusBody(world === "Sun" ? "Earth" : world);
+            }}
+            onDropGround={() => {
+              setDepth("ground");
+              setWorld("Earth");
+              setMode("map");
             }}
           />
-          ) : (
-          <PlanetGlobe
-            world={world}
-            date={skyDate}
-            onImagery={world === "Earth" ? () => { setScope("ground"); setMode("map"); } : undefined}
-            onStreet={world === "Earth" ? () => { setScope("ground"); setMode("street"); } : undefined}
-          />
-          )
         ) : null}
         <div className="eye-map-keep" hidden={scope !== "ground"}>
         <EyeMap
@@ -387,9 +452,20 @@ export default function Eye({
             setPane("inspector");
             setPanels(true);
           }}
+          solaCam={cam}
+          onSolaCam={setCam}
+          onSolaBack={goBack}
+          onSolaDepth={(next) => {
+            if (next === "system") openSystem();
+            else if (next === "obj") focusBody("Earth");
+            else {
+              setDepth("ground");
+              setWorld("Earth");
+            }
+          }}
         />
         </div>
-        {panels ? (
+        {panels && scope === "ground" ? (
         <div className="tracker-side">
           <header className="tracker-side-head">
             <div>
@@ -409,11 +485,11 @@ export default function Eye({
           </header>
           <div className="tracker-top">
             <div className="segment" role="group" aria-label="View">
-              <button type="button" data-active={scope === "system"} onClick={() => setScope("system")}>
+              <button type="button" data-active={depth !== "ground"} onClick={openSystem}>
                 <Orbit size={15} strokeWidth={1.75} />
                 System
               </button>
-              <button type="button" data-active={scope === "ground"} onClick={() => { setScope("ground"); setWorld("Earth"); }}>
+              <button type="button" data-active={scope === "ground"} onClick={() => { setDepth("ground"); setWorld("Earth"); }}>
                 <Globe size={15} strokeWidth={1.75} />
                 Ground
               </button>
@@ -487,7 +563,7 @@ export default function Eye({
                 type="button"
                 className="track-card"
                 data-active={world === item.id}
-                onClick={() => { setScope("system"); setWorld(item.id); setWhen(0); setSheet("track"); setPane("inspector"); }}
+                onClick={() => { focusBody(item.id); setPane("inspector"); }}
               >
                 <small>{item.kind}</small>
                 <strong>{item.label}</strong>
@@ -506,7 +582,7 @@ export default function Eye({
               </div>
             </div>
             {sheet === "track" ? (
-              scope === "system" ? (
+              depth !== "ground" ? (
                 <>
                   <p className="eyebrow">{reading.kind}</p>
                   <h2>{reading.label}</h2>
@@ -634,7 +710,7 @@ export default function Eye({
                           data-active={world === item.id}
                           title={item.label}
                           aria-label={item.label}
-                          onClick={() => { setWorld(item.id); setWhen(0); }}
+                          onClick={() => { focusBody(item.id); }}
                         >
                           <PlanetIcon id={item.id} />
                         </button>
@@ -642,14 +718,13 @@ export default function Eye({
                     </div>
                     {world === "Sun" ? (
                       <div className="tracker-pills">
-                        <button type="button" className="ghost" data-active={trails} onClick={() => setTrails((value) => !value)}>Trajectories</button>
-                        <button type="button" className="ghost" data-active={nameLabels} onClick={() => setNameLabels((value) => !value)}>Names</button>
-                        <button type="button" className="ghost" data-active={trueScale} onClick={() => setTrueScale((value) => !value)}>True scale</button>
+                        <button type="button" className="ghost" data-active={trails} onClick={() => setTrails((value) => !value)}>Orbit rings</button>
+                        <button type="button" className="ghost" data-active={nameLabels} onClick={() => setNameLabels((value) => !value)}>Labels</button>
                       </div>
                     ) : world === "Earth" ? (
                       <div className="tracker-pills">
-                        <button type="button" className="ghost" onClick={() => { setScope("ground"); setMode("map"); }}>Map</button>
-                        <button type="button" className="ghost" onClick={() => { setScope("ground"); setMode("street"); }}>Street level</button>
+                        <button type="button" className="ghost" onClick={() => { setDepth("ground"); setMode("map"); }}>Map</button>
+                        <button type="button" className="ghost" onClick={() => { setDepth("ground"); setMode("street"); }}>Street level</button>
                       </div>
                     ) : null}
                     <label className="when">
@@ -662,7 +737,7 @@ export default function Eye({
               </>
             ) : null}
             {sheet === "facts" ? (
-              scope === "system" ? (
+              depth !== "ground" ? (
                 <>
                   <dl className="fix">
                     <div><dt>Atmosphere</dt><dd>{DOSSIER[world].atmosphere}</dd></div>
@@ -696,7 +771,7 @@ export default function Eye({
           )}
           </div>
         </div>
-        ) : (
+        ) : scope === "ground" ? (
         <button
           type="button"
           className="tracker-toggle map-toggle"
@@ -707,7 +782,7 @@ export default function Eye({
         >
           <PanelLeft size={18} strokeWidth={1.75} />
         </button>
-        )}
+        ) : null}
       </div>
     </section>
   );
