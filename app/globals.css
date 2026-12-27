@@ -9,6 +9,7 @@
   --cinnabar-deep: #ffb0a6;
   --gold: #7fd7ff;
   --accent: #5ce1ff;
+  --on-accent: #042028;
   --moss: #c8f5dc;
   --moss-soft: rgba(40, 110, 82, 0.35);
   --muted: #93a8b8;
@@ -19,11 +20,21 @@
   --display: var(--font-display), "Iowan Old Style", "Palatino Linotype", Palatino, serif;
   --radius-btn: 8px;
   --rail: 280px;
+  --input-bg: #071820;
+  --input-text: #f4fbff;
+  --btn-bg: #102838;
+  --btn-border: rgba(126, 214, 255, 0.22);
+  --placeholder: #9eb6c6;
+  --rail-bg: #050d14;
+  --rail-text: #f4fbff;
+  --card-bg: rgba(10, 26, 40, 0.78);
+  --glow: rgba(92, 225, 255, 0.16);
+  --scheme: dark;
 }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
-html { color-scheme: dark; }
+html { color-scheme: var(--scheme); }
 body {
   min-height: 100dvh;
   color: var(--text);
@@ -31,8 +42,8 @@ body {
   font-size: 15px;
   line-height: 1.45;
   background:
-    radial-gradient(900px 420px at 0% -10%, rgba(92, 225, 255, 0.16), transparent 55%),
-    radial-gradient(700px 380px at 100% 0%, rgba(120, 140, 255, 0.16), transparent 48%),
+    radial-gradient(900px 420px at 0% -10%, var(--glow), transparent 55%),
+    radial-gradient(700px 380px at 100% 0%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 48%),
     var(--cream);
 }
 body::before {
@@ -50,13 +61,13 @@ body::before {
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 input, textarea, select {
-  color: var(--text);
+  color: var(--input-text);
   caret-color: var(--accent);
-  background-color: #071820;
-  color-scheme: dark;
+  background-color: var(--input-bg);
+  color-scheme: var(--scheme);
 }
 input::placeholder, textarea::placeholder {
-  color: #9eb6c6;
+  color: var(--placeholder);
   opacity: 1;
 }
 input:focus, textarea:focus, select:focus {
@@ -71,19 +82,19 @@ input:-webkit-autofill:hover,
 input:-webkit-autofill:focus,
 textarea:-webkit-autofill,
 select:-webkit-autofill {
-  -webkit-text-fill-color: #f4fbff;
-  caret-color: #5ce1ff;
-  box-shadow: 0 0 0 1000px #071820 inset;
+  -webkit-text-fill-color: var(--input-text);
+  caret-color: var(--accent);
+  box-shadow: 0 0 0 1000px var(--input-bg) inset;
   transition: background-color 9999s ease-out;
 }
 select option, select optgroup {
-  color: #f4fbff;
-  background: #071820;
+  color: var(--input-text);
+  background: var(--input-bg);
 }
 button {
   color: var(--text);
-  background-color: #102838;
-  border: 1px solid rgba(126, 214, 255, 0.22);
+  background-color: var(--btn-bg);
+  border: 1px solid var(--btn-border);
 }
 ::selection { background: rgba(92, 225, 255, 0.35); }
 :focus-visible {
@@ -151,10 +162,10 @@ button {
   display: flex;
   flex-direction: column;
   gap: 28px;
-  color: #f4fbff;
+  color: var(--rail-text);
   background:
-    linear-gradient(180deg, rgba(92, 225, 255, 0.14), transparent 32%),
-    #050d14;
+    linear-gradient(180deg, var(--glow), transparent 32%),
+    var(--rail-bg);
   border-right: 1px solid var(--line);
 }
 .brand {
@@ -752,7 +763,7 @@ select.field option, select.field optgroup { color: #f4fbff; background: #071820
   gap: 8px;
 }
 a.primary, a.secondary { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
-.primary { background: var(--accent); color: #042028; font-weight: 600; }
+.primary { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .primary:hover { background: #9aefff; }
 .secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
 .secondary:hover { border-color: var(--accent); background: rgba(92, 225, 255, 0.08); }
@@ -4951,14 +4962,14 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .app.view-dashboard:not(.shell-android):not(.rail-aside):not(.observing) { --rail: 284px; }
 .app.view-dashboard .stage { background: #06141f; }
 .ops {
-  --dashboard-bg: #06141f;
-  --dashboard-sidebar: #071824;
-  --dashboard-card: #0c2433;
-  --dashboard-card-hover: #123044;
-  --dashboard-border: rgba(126, 214, 255, 0.16);
-  --dashboard-accent: #3eecff;
-  --dashboard-text: #f3fbff;
-  --dashboard-muted: #9eb6c6;
+  --dashboard-bg: var(--cream);
+  --dashboard-sidebar: var(--cream-2);
+  --dashboard-card: var(--card-bg);
+  --dashboard-card-hover: var(--btn-bg);
+  --dashboard-border: var(--line);
+  --dashboard-accent: var(--accent);
+  --dashboard-text: var(--text);
+  --dashboard-muted: var(--muted);
   flex: 1;
   min-height: 0;
   display: grid;
@@ -8518,4 +8529,813 @@ html[data-motion="reduced"] .fold-panel,
 html[data-motion="reduced"] .ops-log-list li[data-fresh="1"] {
   animation: none !important;
   transition: none !important;
+}
+
+.theme-picker { display: grid; gap: 8px; }
+.theme-swatches { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.theme-picker.compact .theme-swatches { grid-template-columns: 1fr; }
+.theme-swatch {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  min-height: 72px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--btn-bg);
+  color: var(--text);
+  text-align: left;
+}
+.theme-swatch[data-active="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.theme-swatch strong { font-size: 0.86rem; }
+.theme-swatch em { color: var(--muted); font-style: normal; font-size: 0.74rem; }
+.theme-swatch-colors { display: inline-flex; gap: 4px; }
+.theme-swatch-colors i {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--text) 28%, transparent);
+  display: block;
+}
+.theme-switcher { position: relative; }
+.theme-switcher > button { display: inline-flex; align-items: center; gap: 8px; }
+.theme-switcher-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 20;
+  width: min(280px, 80vw);
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card-bg);
+  box-shadow: var(--shadow);
+}
+.theme-switcher-menu button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.theme-switcher-menu button[data-active="true"],
+.theme-switcher-menu button:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.theme-switcher-menu strong { display: block; font-size: 0.84rem; }
+.theme-switcher-menu em { display: block; color: var(--muted); font-style: normal; font-size: 0.72rem; }
+
+html[data-theme="orion"] {
+  --scheme: dark;
+}
+
+html[data-theme="matrix"] {
+  --ink: #050806;
+  --ink-2: #d8ffe8;
+  --cream: #050806;
+  --cream-2: #0b1610;
+  --paper: rgba(8, 18, 12, 0.88);
+  --text: #d8ffe8;
+  --gold: #7dffb0;
+  --accent: #3eff9a;
+  --on-accent: #04140c;
+  --muted: #8fdbb0;
+  --line: rgba(62, 255, 154, 0.28);
+  --input-bg: #07110c;
+  --input-text: #d8ffe8;
+  --btn-bg: #0b1610;
+  --btn-border: rgba(62, 255, 154, 0.35);
+  --placeholder: #8fdbb0;
+  --rail-bg: #040705;
+  --rail-text: #d8ffe8;
+  --card-bg: #0b1610;
+  --glow: rgba(62, 255, 154, 0.14);
+  --scheme: dark;
+  --shadow: 0 0 24px rgba(16, 80, 42, 0.28);
+}
+html[data-theme="matrix"] body::before {
+  opacity: 0.28;
+  background-image:
+    linear-gradient(rgba(62, 255, 154, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(62, 255, 154, 0.07) 1px, transparent 1px);
+}
+html[data-theme="matrix"] .ops-log,
+html[data-theme="matrix"] .ops-stats,
+html[data-theme="matrix"] .flight-hud,
+html[data-theme="matrix"] .about-versions,
+html[data-theme="matrix"] .ops-log-tools,
+html[data-theme="matrix"] .licence-text {
+  font-family: var(--font-mono), "IBM Plex Mono", ui-monospace, monospace;
+}
+html[data-theme="matrix"] .card,
+html[data-theme="matrix"] .ops-card,
+html[data-theme="matrix"] .panel {
+  box-shadow: 0 0 0 1px rgba(62, 255, 154, 0.08), 0 0 18px rgba(16, 80, 42, 0.18);
+}
+
+html[data-theme="cockpit"] {
+  --ink: #16120c;
+  --ink-2: #fff4dc;
+  --cream: #16120c;
+  --cream-2: #241c12;
+  --paper: rgba(28, 22, 14, 0.9);
+  --text: #fff4dc;
+  --gold: #ffd18a;
+  --accent: #ffc46b;
+  --on-accent: #2a1c08;
+  --muted: #d2b48a;
+  --line: rgba(255, 196, 107, 0.28);
+  --input-bg: #1c160e;
+  --input-text: #fff4dc;
+  --btn-bg: #241c12;
+  --btn-border: rgba(255, 196, 107, 0.32);
+  --placeholder: #d2b48a;
+  --rail-bg: #100d09;
+  --rail-text: #fff4dc;
+  --card-bg: #1c160e;
+  --glow: rgba(255, 196, 107, 0.14);
+  --scheme: dark;
+}
+
+html[data-theme="crimson"] {
+  --ink: #141416;
+  --ink-2: #f6ecec;
+  --cream: #141416;
+  --cream-2: #1e1c1f;
+  --paper: rgba(24, 22, 24, 0.92);
+  --text: #f6ecec;
+  --gold: #ffb0a6;
+  --accent: #ff6b6b;
+  --on-accent: #2a0c0c;
+  --muted: #c9b4b4;
+  --line: rgba(255, 107, 107, 0.26);
+  --input-bg: #1b191c;
+  --input-text: #f6ecec;
+  --btn-bg: #221f22;
+  --btn-border: rgba(255, 107, 107, 0.3);
+  --placeholder: #c9b4b4;
+  --rail-bg: #101012;
+  --rail-text: #f6ecec;
+  --card-bg: #1b191c;
+  --glow: rgba(255, 107, 107, 0.12);
+  --scheme: dark;
+}
+
+html[data-theme="daylight"] {
+  --ink: #12202b;
+  --ink-2: #243646;
+  --cream: #e8eef3;
+  --cream-2: #f4f7fa;
+  --paper: #ffffff;
+  --text: #12202b;
+  --cinnabar: #b42318;
+  --cinnabar-deep: #8f1d16;
+  --gold: #0b6f86;
+  --accent: #0b6f86;
+  --on-accent: #f4fbff;
+  --muted: #3d5160;
+  --line: rgba(18, 32, 43, 0.18);
+  --danger-soft: rgba(180, 35, 24, 0.12);
+  --shadow: 0 18px 40px rgba(18, 32, 43, 0.12);
+  --input-bg: #ffffff;
+  --input-text: #12202b;
+  --btn-bg: #f4f7fa;
+  --btn-border: rgba(18, 32, 43, 0.22);
+  --placeholder: #4d6270;
+  --rail-bg: #f7fafc;
+  --rail-text: #12202b;
+  --card-bg: #ffffff;
+  --glow: rgba(11, 111, 134, 0.1);
+  --scheme: light;
+}
+html[data-theme="daylight"] body::before {
+  opacity: 0.35;
+  background-image:
+    linear-gradient(rgba(18, 32, 43, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(18, 32, 43, 0.05) 1px, transparent 1px);
+}
+html[data-theme="daylight"] .rail,
+html[data-theme="daylight"] .nav button,
+html[data-theme="daylight"] .brand em,
+html[data-theme="daylight"] .stage-bar,
+html[data-theme="daylight"] .card,
+html[data-theme="daylight"] .panel,
+html[data-theme="daylight"] .account,
+html[data-theme="daylight"] .ops,
+html[data-theme="daylight"] .ops-card,
+html[data-theme="daylight"] .ops-side,
+html[data-theme="daylight"] .gc-rail,
+html[data-theme="daylight"] .gc-side,
+html[data-theme="daylight"] .gc-feed,
+html[data-theme="daylight"] .gc-compose,
+html[data-theme="daylight"] .gc-modal-card,
+html[data-theme="daylight"] .palette-card,
+html[data-theme="daylight"] .brief-card,
+html[data-theme="daylight"] .policy-card,
+html[data-theme="daylight"] .welcome-card,
+html[data-theme="daylight"] .tracker-sheet,
+html[data-theme="daylight"] .desk,
+html[data-theme="daylight"] .room,
+html[data-theme="daylight"] .stations {
+  color: var(--text);
+}
+html[data-theme="daylight"] .rail {
+  background: var(--rail-bg);
+  border-right-color: var(--line);
+}
+html[data-theme="daylight"] .nav button { color: #243646; }
+html[data-theme="daylight"] .nav button:hover { background: rgba(11, 111, 134, 0.08); }
+html[data-theme="daylight"] .brand em { color: #4d6270; }
+html[data-theme="daylight"] .stage-bar {
+  background: linear-gradient(180deg, #e8eef3 70%, rgba(232, 238, 243, 0.92));
+}
+html[data-theme="daylight"] .card,
+html[data-theme="daylight"] .panel,
+html[data-theme="daylight"] .ops-card,
+html[data-theme="daylight"] .ops-welcome,
+html[data-theme="daylight"] .palette-card,
+html[data-theme="daylight"] .brief-card,
+html[data-theme="daylight"] .gc-modal-card,
+html[data-theme="daylight"] .theme-switcher-menu,
+html[data-theme="daylight"] .account > .card,
+html[data-theme="daylight"] .account > form.card {
+  background: #ffffff;
+  color: #12202b;
+  border-color: var(--line);
+}
+html[data-theme="daylight"] .account-kicker { color: #3d5160; }
+html[data-theme="daylight"] .field,
+html[data-theme="daylight"] .secret,
+html[data-theme="daylight"] select.field,
+html[data-theme="daylight"] .ops-log-tools input,
+html[data-theme="daylight"] .ops-log-tools select,
+html[data-theme="daylight"] .palette-card input,
+html[data-theme="daylight"] .gc-compose input,
+html[data-theme="daylight"] .gc-compose textarea,
+html[data-theme="daylight"] .gc-search,
+html[data-theme="daylight"] .gc-thread-reply-row input {
+  background: #ffffff;
+  color: #12202b;
+  border-color: #8aa0b0;
+}
+html[data-theme="daylight"] .ops-tools > button,
+html[data-theme="daylight"] .ops-log-save,
+html[data-theme="daylight"] .ghost,
+html[data-theme="daylight"] .secondary,
+html[data-theme="daylight"] .tracker-pills .ghost {
+  background: #f4f7fa;
+  color: #12202b;
+  border-color: #8aa0b0;
+}
+html[data-theme="daylight"] .gc-rail,
+html[data-theme="daylight"] .gc-side,
+html[data-theme="daylight"] .gc-feed,
+html[data-theme="daylight"] .gc-compose,
+html[data-theme="daylight"] .gc-thread-reply,
+html[data-theme="daylight"] .app.view-dashboard .stage,
+html[data-theme="daylight"] .ops {
+  background: #e8eef3;
+  color: #12202b;
+}
+html[data-theme="daylight"] .gc-who,
+html[data-theme="daylight"] .gc-mark,
+html[data-theme="daylight"] .gc-modes button,
+html[data-theme="daylight"] .gc-compose-shut button,
+html[data-theme="daylight"] .stations .air-react button {
+  background: #f4f7fa;
+  color: #12202b;
+  border-color: #8aa0b0;
+}
+html[data-theme="daylight"] .policy-gate { background: rgba(232, 238, 243, 0.94); }
+html[data-theme="daylight"] .welcome-lead,
+html[data-theme="daylight"] .appearance-label,
+html[data-theme="daylight"] .ops-note,
+html[data-theme="daylight"] .ops-muted { color: #3d5160; }
+html[data-theme="daylight"] .ops-log-list li,
+html[data-theme="daylight"] .ops-log-detail div,
+html[data-theme="daylight"] .flight-hud div {
+  background: #f4f7fa;
+  color: #12202b;
+  border-color: var(--line);
+}
+html[data-theme="daylight"] .ops-log-detail dt,
+html[data-theme="daylight"] .flight-hud dt { color: #3d5160; }
+html[data-theme="daylight"] .ops-log-detail dd,
+html[data-theme="daylight"] .flight-hud dd { color: #12202b; }
+html[data-theme="daylight"] .nav-badge { box-shadow: 0 0 0 2px #f7fafc; }
+html[data-theme="daylight"] .rail-toggle { background: #ffffff; color: #12202b; }
+html[data-theme="daylight"][data-accent] .nav button[data-active="true"],
+html[data-theme="daylight"] .nav button[data-active="true"] {
+  color: #0b3d4a;
+  background: rgba(11, 111, 134, 0.12);
+}
+
+html[data-theme="matrix"] .rail,
+html[data-theme="cockpit"] .rail,
+html[data-theme="crimson"] .rail {
+  background:
+    linear-gradient(180deg, var(--glow), transparent 32%),
+    var(--rail-bg);
+  color: var(--rail-text);
+}
+html[data-theme="matrix"] .stage-bar,
+html[data-theme="cockpit"] .stage-bar,
+html[data-theme="crimson"] .stage-bar {
+  background: linear-gradient(180deg, var(--cream) 70%, color-mix(in srgb, var(--cream) 92%, transparent));
+}
+html[data-theme="matrix"] .app.view-dashboard .stage,
+html[data-theme="cockpit"] .app.view-dashboard .stage,
+html[data-theme="crimson"] .app.view-dashboard .stage,
+html[data-theme="matrix"] .ops,
+html[data-theme="cockpit"] .ops,
+html[data-theme="crimson"] .ops {
+  background: var(--cream);
+}
+html[data-theme="matrix"] .ops-card,
+html[data-theme="cockpit"] .ops-card,
+html[data-theme="crimson"] .ops-card,
+html[data-theme="matrix"] .card,
+html[data-theme="cockpit"] .card,
+html[data-theme="crimson"] .card {
+  background: var(--card-bg);
+  border-color: var(--line);
+  color: var(--text);
+}
+html[data-theme="matrix"] .gc-rail,
+html[data-theme="matrix"] .gc-side,
+html[data-theme="matrix"] .gc-feed,
+html[data-theme="cockpit"] .gc-rail,
+html[data-theme="cockpit"] .gc-side,
+html[data-theme="cockpit"] .gc-feed,
+html[data-theme="crimson"] .gc-rail,
+html[data-theme="crimson"] .gc-side,
+html[data-theme="crimson"] .gc-feed {
+  background: var(--cream-2);
+  color: var(--text);
+}
+
+.rail-theme { margin-top: auto; }
+.rail-theme .theme-switcher,
+.rail-theme .theme-switcher > button { width: 100%; }
+.rail-theme .theme-switcher-menu { left: 0; right: auto; }
+
+.app.view-dashboard .stage,
+.app.fill .stage,
+.stage {
+  background: var(--cream);
+}
+.app:not(.shell-android) .rail,
+.rail {
+  background:
+    linear-gradient(180deg, var(--glow), transparent 32%),
+    var(--rail-bg);
+  color: var(--rail-text);
+  border-right-color: var(--line);
+}
+.app:not(.shell-android) .nav button { color: color-mix(in srgb, var(--rail-text) 78%, transparent); }
+.app:not(.shell-android) .nav button[data-active="true"] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.app:not(.shell-android) .rail-you,
+.app:not(.shell-android) .rail-net,
+.app:not(.shell-android) .status {
+  background: var(--cream-2);
+  border-color: var(--line);
+  color: var(--text);
+}
+.ops-primary,
+.dash-play,
+.gc-send {
+  background: var(--accent) !important;
+  color: var(--on-accent) !important;
+  border-color: transparent !important;
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.stage-bar h1,
+.stage-bar .greet,
+.ops-welcome h2,
+.ops-stats span,
+.ops-card,
+.ops-side,
+.account-kicker {
+  color: var(--text);
+}
+.ops-stats em,
+.ops-welcome p,
+.stage-bar p { color: var(--muted); }
+
+html[data-theme="daylight"] .stage-bar h1,
+html[data-theme="daylight"] .stage-bar .greet,
+html[data-theme="daylight"] .stage-bar p,
+html[data-theme="daylight"] .update-check,
+html[data-theme="daylight"] .update-check strong,
+html[data-theme="daylight"] .theme-swatch,
+html[data-theme="daylight"] .theme-swatch strong,
+html[data-theme="daylight"] .theme-swatch em,
+html[data-theme="daylight"] .appearance-label,
+html[data-theme="daylight"] .account-kicker,
+html[data-theme="daylight"] .ops-stats span,
+html[data-theme="daylight"] .ops-stats em,
+html[data-theme="daylight"] .ops-activity,
+html[data-theme="daylight"] .ops-activity time,
+html[data-theme="daylight"] .ops-log-list strong,
+html[data-theme="daylight"] .ops-log-list small,
+html[data-theme="daylight"] .ops-log-list time,
+html[data-theme="daylight"] .ops-log-list em,
+html[data-theme="daylight"] .about-versions dt,
+html[data-theme="daylight"] .about-versions dd,
+html[data-theme="daylight"] .news-board,
+html[data-theme="daylight"] .news-hero,
+html[data-theme="daylight"] .tracker-sheet,
+html[data-theme="daylight"] .tracker-list {
+  color: #12202b;
+}
+html[data-theme="daylight"] .ops-log-list b[data-dir="out"],
+html[data-theme="daylight"] .ops-log-status[data-tone="ok"] { color: #0b6f86; }
+html[data-theme="daylight"] .ops-log-status[data-tone="warn"] { color: #8a5a00; }
+html[data-theme="daylight"] .ops-log-status[data-tone="bad"] { color: #b42318; }
+html[data-theme="daylight"] .app:not(.shell-android) .rail,
+html[data-theme="daylight"] .rail {
+  background: #f7fafc;
+  color: #12202b;
+}
+html[data-theme="daylight"] .app:not(.shell-android) .nav button { color: #243646; }
+html[data-theme="daylight"] .app:not(.shell-android) .rail-you,
+html[data-theme="daylight"] .app:not(.shell-android) .rail-net,
+html[data-theme="daylight"] .app:not(.shell-android) .status {
+  background: #ffffff;
+  color: #12202b;
+  border-color: #8aa0b0;
+}
+html[data-theme="daylight"] .stage-bar {
+  background: linear-gradient(180deg, #e8eef3 70%, rgba(232, 238, 243, 0.92));
+}
+html[data-theme="daylight"] .app.view-dashboard .stage,
+html[data-theme="daylight"] .ops {
+  background: #e8eef3;
+}
+html[data-theme="matrix"] .app:not(.shell-android) .rail,
+html[data-theme="cockpit"] .app:not(.shell-android) .rail,
+html[data-theme="crimson"] .app:not(.shell-android) .rail {
+  background:
+    linear-gradient(180deg, var(--glow), transparent 32%),
+    var(--rail-bg);
+}
+
+html[data-theme="daylight"] body,
+html[data-theme="daylight"] .app,
+html[data-theme="daylight"] .stage,
+html[data-theme="daylight"] .account,
+html[data-theme="daylight"] .ops,
+html[data-theme="daylight"] .ops-main,
+html[data-theme="daylight"] .ops-side,
+html[data-theme="daylight"] .app.view-dashboard .stage {
+  background: #e8eef3 !important;
+  color: #12202b !important;
+}
+html[data-theme="daylight"] .ops-welcome h2,
+html[data-theme="daylight"] .ops-welcome p,
+html[data-theme="daylight"] .ops-card,
+html[data-theme="daylight"] .ops-card p,
+html[data-theme="daylight"] .ops-card dt,
+html[data-theme="daylight"] .ops-card dd,
+html[data-theme="daylight"] .ops-side dt,
+html[data-theme="daylight"] .ops-actions button,
+html[data-theme="daylight"] .ops-quick button,
+html[data-theme="daylight"] .ghost,
+html[data-theme="daylight"] .secondary {
+  color: #12202b !important;
+}
+html[data-theme="daylight"] .ops-actions button,
+html[data-theme="daylight"] .ops-quick button,
+html[data-theme="daylight"] .ghost,
+html[data-theme="daylight"] .secondary {
+  background: #f4f7fa !important;
+  border-color: #8aa0b0 !important;
+}
+html[data-theme="daylight"] .ops-primary,
+html[data-theme="daylight"] .dash-play {
+  background: #0b6f86 !important;
+  color: #f4fbff !important;
+}
+
+html[data-theme="matrix"] body,
+html[data-theme="matrix"] .app,
+html[data-theme="matrix"] .stage,
+html[data-theme="matrix"] .ops,
+html[data-theme="matrix"] .ops-main,
+html[data-theme="matrix"] .ops-side,
+html[data-theme="matrix"] .app.view-dashboard .stage {
+  background: #050806 !important;
+  color: #d8ffe8;
+}
+html[data-theme="matrix"] .ops-actions button,
+html[data-theme="matrix"] .ops-quick button,
+html[data-theme="matrix"] .ghost,
+html[data-theme="matrix"] .secondary {
+  background: #0b1610 !important;
+  color: #d8ffe8 !important;
+  border-color: rgba(62, 255, 154, 0.35) !important;
+}
+
+html[data-theme="cockpit"] body,
+html[data-theme="cockpit"] .app,
+html[data-theme="cockpit"] .stage,
+html[data-theme="cockpit"] .ops,
+html[data-theme="cockpit"] .ops-side,
+html[data-theme="cockpit"] .app.view-dashboard .stage {
+  background: #16120c !important;
+  color: #fff4dc;
+}
+html[data-theme="crimson"] body,
+html[data-theme="crimson"] .app,
+html[data-theme="crimson"] .stage,
+html[data-theme="crimson"] .ops,
+html[data-theme="crimson"] .ops-side,
+html[data-theme="crimson"] .app.view-dashboard .stage {
+  background: #141416 !important;
+  color: #f6ecec;
+}
+
+html[data-theme="daylight"] .rail-foot,
+html[data-theme="daylight"] .rail-theme,
+html[data-theme="daylight"] .status,
+html[data-theme="daylight"] .rail-you,
+html[data-theme="daylight"] .rail-net {
+  background: transparent !important;
+  color: #12202b !important;
+}
+html[data-theme="daylight"] .rail-you,
+html[data-theme="daylight"] .rail-net,
+html[data-theme="daylight"] .rail-foot .status {
+  background: #ffffff !important;
+  color: #12202b !important;
+  border-color: #8aa0b0 !important;
+}
+html[data-theme="daylight"] .app:not(.shell-android) .nav button[data-active="true"],
+html[data-theme="daylight"] .nav button[data-active="true"] {
+  background: #d7eef3 !important;
+  color: #0b3d4a !important;
+  box-shadow: inset 0 0 0 1px #0b6f86;
+}
+html[data-theme="daylight"] .desk article,
+html[data-theme="daylight"] .desk-log article,
+html[data-theme="daylight"] .fold,
+html[data-theme="daylight"] .card,
+html[data-theme="daylight"] .account .card {
+  background: #ffffff !important;
+  color: #12202b !important;
+  border-color: #8aa0b0 !important;
+}
+html[data-theme="daylight"] .desk h2,
+html[data-theme="daylight"] .desk header p,
+html[data-theme="daylight"] .desk-empty,
+html[data-theme="daylight"] .fold-copy strong,
+html[data-theme="daylight"] .fold-copy em,
+html[data-theme="daylight"] .fold-body,
+html[data-theme="daylight"] .fold-body p,
+html[data-theme="daylight"] .card p,
+html[data-theme="daylight"] .card h2,
+html[data-theme="daylight"] .about-versions dt,
+html[data-theme="daylight"] .about-versions dd,
+html[data-theme="daylight"] .muted,
+html[data-theme="daylight"] .stage-bar p {
+  color: #12202b !important;
+}
+html[data-theme="daylight"] .fold-copy em,
+html[data-theme="daylight"] .card p,
+html[data-theme="daylight"] .desk header p,
+html[data-theme="daylight"] .about-versions dt {
+  color: #3d5160 !important;
+}
+html[data-theme="daylight"] input,
+html[data-theme="daylight"] textarea,
+html[data-theme="daylight"] select,
+html[data-theme="daylight"] .desk input,
+html[data-theme="daylight"] .desk textarea {
+  background: #ffffff !important;
+  color: #12202b !important;
+  border-color: #8aa0b0 !important;
+}
+html[data-theme="daylight"] input::placeholder,
+html[data-theme="daylight"] textarea::placeholder {
+  color: #4d6270 !important;
+}
+html[data-theme="daylight"] .about-tabs button {
+  background: #ffffff !important;
+  color: #12202b !important;
+  border-color: #8aa0b0 !important;
+}
+html[data-theme="daylight"] .about-tabs button[aria-selected="true"] {
+  background: #d7eef3 !important;
+  color: #0b3d4a !important;
+  border-color: #0b6f86 !important;
+}
+html[data-theme="daylight"] .update-now,
+html[data-theme="daylight"] .update-now[data-tone="good"] {
+  background: #e7f6ee !important;
+  color: #145c38 !important;
+  border-color: #8fbfa3 !important;
+}
+html[data-theme="daylight"] .ghost[data-active="true"],
+html[data-theme="daylight"] .tracker-pills .ghost[data-active="true"] {
+  background: #d7eef3 !important;
+  color: #0b3d4a !important;
+  border-color: #0b6f86 !important;
+}
+html[data-theme="daylight"] .ops-actions button.ops-primary,
+html[data-theme="daylight"] .ops-primary {
+  background: #0b6f86 !important;
+  color: #f4fbff !important;
+}
+html[data-theme="daylight"] .glass-pill,
+html[data-theme="daylight"] .ops-side .ops-card > button {
+  background: #f4f7fa !important;
+  color: #12202b !important;
+  border-color: #8aa0b0 !important;
+}
+html[data-theme="daylight"] .primary,
+html[data-theme="daylight"] .desk .primary {
+  background: #0b6f86 !important;
+  color: #f4fbff !important;
+}
+
+html[data-theme="matrix"] .rail-foot .status,
+html[data-theme="matrix"] .rail-you,
+html[data-theme="matrix"] .rail-net,
+html[data-theme="matrix"] .rail-theme .theme-switcher > button,
+html[data-theme="matrix"] .glass-pill,
+html[data-theme="matrix"] .ops-side .ops-card > button,
+html[data-theme="matrix"] .stage-actions .ghost,
+html[data-theme="matrix"] .update-check .ghost {
+  background: #0b1610 !important;
+  color: #d8ffe8 !important;
+  border-color: rgba(62, 255, 154, 0.35) !important;
+}
+
+html[data-theme="daylight"] .rail-horizon { display: none !important; }
+html[data-theme="daylight"] .talk.room,
+html[data-theme="daylight"] .chat-list,
+html[data-theme="daylight"] .chat-main,
+html[data-theme="daylight"] .stations .air-side,
+html[data-theme="daylight"] .stations .air-chat,
+html[data-theme="daylight"] .stations .air-lineup,
+html[data-theme="daylight"] .stations .air-dock {
+  background: #ffffff !important;
+  color: #12202b !important;
+  border-color: #8aa0b0 !important;
+}
+html[data-theme="daylight"] .talk.room,
+html[data-theme="daylight"] .chat-list,
+html[data-theme="daylight"] .chat-main,
+html[data-theme="daylight"] .stations,
+html[data-theme="daylight"] .stations h2,
+html[data-theme="daylight"] .stations h3,
+html[data-theme="daylight"] .stations p,
+html[data-theme="daylight"] .stations span,
+html[data-theme="daylight"] .stations label,
+html[data-theme="daylight"] .chat-list h1,
+html[data-theme="daylight"] .chat-list p,
+html[data-theme="daylight"] .chat-main h2,
+html[data-theme="daylight"] .chat-main p,
+html[data-theme="daylight"] .room-empty h2,
+html[data-theme="daylight"] .room-empty p {
+  color: #12202b !important;
+}
+html[data-theme="daylight"] .stations .air-side input,
+html[data-theme="daylight"] .stations .air-lineup input,
+html[data-theme="daylight"] .stations .air-chat input,
+html[data-theme="daylight"] .chat-search input {
+  background: #ffffff !important;
+  color: #12202b !important;
+  border-color: #8aa0b0 !important;
+  color-scheme: light;
+}
+html[data-theme="daylight"] .stations .air-side button,
+html[data-theme="daylight"] .stations .air-lineup-list button,
+html[data-theme="daylight"] .chat-list button,
+html[data-theme="daylight"] .chat-main button,
+html[data-theme="daylight"] .desk .tones button,
+html[data-theme="daylight"] .tones button {
+  background: #f4f7fa !important;
+  color: #12202b !important;
+  border-color: #8aa0b0 !important;
+}
+html[data-theme="daylight"] .desk .tones button[data-active="true"],
+html[data-theme="daylight"] .tones button[data-active="true"],
+html[data-theme="daylight"] .stations .air-side button[data-active="true"] {
+  background: #d7eef3 !important;
+  color: #0b3d4a !important;
+  border-color: #0b6f86 !important;
+}
+html[data-theme="daylight"] .stations .air-dock .eyebrow,
+html[data-theme="daylight"] .desk-count,
+html[data-theme="daylight"] .x-preview,
+html[data-theme="daylight"] .desk p {
+  color: #3d5160 !important;
+}
+
+html[data-theme="daylight"] .app:not(.shell-android) .chat-list,
+html[data-theme="daylight"] .app:not(.shell-android) .chat-main,
+html[data-theme="daylight"] .talk.room {
+  background: #ffffff !important;
+  color: #12202b !important;
+  border-color: #8aa0b0 !important;
+}
+html[data-theme="daylight"] .chat-list-head h2,
+html[data-theme="daylight"] .app:not(.shell-android) .chat-list-head h2,
+html[data-theme="daylight"] .chat-join strong,
+html[data-theme="daylight"] .app:not(.shell-android) .chat-join em {
+  color: #12202b !important;
+}
+html[data-theme="daylight"] .app:not(.shell-android) .chat-join em { color: #3d5160 !important; }
+html[data-theme="daylight"] .app:not(.shell-android) .chat-search,
+html[data-theme="daylight"] .chat-search {
+  background: #ffffff !important;
+  color: #12202b !important;
+  border-color: #8aa0b0 !important;
+  color-scheme: light;
+}
+html[data-theme="daylight"] .app:not(.shell-android) .chat-search input {
+  color: #12202b !important;
+  background: transparent !important;
+}
+html[data-theme="daylight"] .desk-tones button,
+html[data-theme="daylight"] .stations .air-chips button,
+html[data-theme="daylight"] .stations .air-guide-tools .ghost,
+html[data-theme="daylight"] .stations .air-lineup-list,
+html[data-theme="daylight"] .stations .air-browse,
+html[data-theme="daylight"] .stations .air-side,
+html[data-theme="daylight"] .tracker-list,
+html[data-theme="daylight"] .tracker-sheet,
+html[data-theme="daylight"] .eye-stage .tracker-list {
+  background: #ffffff !important;
+  color: #12202b !important;
+  border-color: #8aa0b0 !important;
+}
+html[data-theme="daylight"] .desk-tones button[data-active="true"],
+html[data-theme="daylight"] .stations .air-chips button[data-active="true"] {
+  background: #d7eef3 !important;
+  color: #0b3d4a !important;
+  border-color: #0b6f86 !important;
+}
+html[data-theme="daylight"] .stations .air-side h3,
+html[data-theme="daylight"] .stations .air-filter,
+html[data-theme="daylight"] .stations .air-lineup-list strong,
+html[data-theme="daylight"] .stations .air-section,
+html[data-theme="daylight"] .tracker-list,
+html[data-theme="daylight"] .tracker-list strong,
+html[data-theme="daylight"] .tracker-kicker,
+html[data-theme="daylight"] .segment button {
+  color: #12202b !important;
+}
+html[data-theme="daylight"] .segment {
+  background: #f4f7fa !important;
+  border-color: #8aa0b0 !important;
+}
+html[data-theme="daylight"] .stations .air-guide-tools select,
+html[data-theme="daylight"] .stations .air-guide-tools select option {
+  background: #ffffff !important;
+  color: #12202b !important;
+  color-scheme: light;
+}
+html[data-theme="daylight"] .app:not(.shell-android) .stations .air-cinematic .air-side-tools,
+html[data-theme="daylight"] .app:not(.shell-android) .stations .air-cinematic .air-side-scroll,
+html[data-theme="daylight"] .stations .air-side-tools,
+html[data-theme="daylight"] .stations .air-side-scroll,
+html[data-theme="daylight"] .air-row,
+html[data-theme="daylight"] .stations .air-channel,
+html[data-theme="daylight"] .track-card {
+  background: #ffffff !important;
+  color: #12202b !important;
+  border-color: #8aa0b0 !important;
+}
+html[data-theme="daylight"] .air-row h3,
+html[data-theme="daylight"] .stations .air-side-head h3,
+html[data-theme="daylight"] .stations .air-filter,
+html[data-theme="daylight"] .track-card strong,
+html[data-theme="daylight"] .track-card small,
+html[data-theme="daylight"] .track-card span {
+  color: #12202b !important;
+  background: transparent;
+}
+html[data-theme="daylight"] .air-row h3 {
+  background: #e8eef3 !important;
+}
+html[data-theme="daylight"] .stations .air-react button,
+html[data-theme="daylight"] .stations .air-emotes button,
+html[data-theme="daylight"] .air-chat header button {
+  background: #f4f7fa !important;
+  color: #12202b !important;
+  border-color: #8aa0b0 !important;
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { isDiagnosticEntry, loadActivityLog } from "@/lib/activity-log";
+import { THEMES, saveTheme } from "@/lib/appearance";
 import { loadBrief, pinBrief, type BriefPin } from "@/lib/mission-brief";
 import type { Headline } from "@/lib/news";
 import { placeForHeadline } from "@/lib/headline-place";
@@ -51,6 +52,14 @@ export default function CommandPalette({
       });
     }
     rows.push({ id: "brief", label: "Open situation brief", detail: "Pinned headline, stream, and sky sector", run: onBrief });
+    for (const theme of THEMES) {
+      rows.push({
+        id: `theme-${theme.id}`,
+        label: `Theme: ${theme.label}`,
+        detail: theme.detail,
+        run: () => saveTheme(theme.id),
+      });
+    }
     for (const item of headlines.slice(0, 24)) {
       const place = placeForHeadline(item.title);
       rows.push({
@@ -80,7 +89,8 @@ export default function CommandPalette({
         run: onBrief,
       });
     }
-    return rows.filter((row) => !needle || `${row.label} ${row.detail}`.toLowerCase().includes(needle)).slice(0, 12);
+    const words = needle.split(/\s+/).filter(Boolean);
+    return rows.filter((row) => !words.length || words.every((word) => `${row.label} ${row.detail}`.toLowerCase().includes(word))).slice(0, 20);
   }, [headlines, onBrief, onMap, onOpenView, query, views]);
 
   useEffect(() => {

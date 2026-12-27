@@ -106,7 +106,11 @@ test("network rows keep host, status, and duration without a secret", () => {
 test("matrix mode stays in local preferences and status tones stay readable", () => {
   store.clear();
   resetActivityLogForTests();
+  Object.defineProperty(globalThis, "document", { value: { documentElement: { dataset: { theme: "orion" } } }, configurable: true });
   assert.equal(activityMatrixOn(), false);
+  document.documentElement.dataset.theme = "matrix";
+  assert.equal(activityMatrixOn(), true);
+  document.documentElement.dataset.theme = "orion";
   assert.equal(setActivityMatrix(true), true);
   assert.equal(activityMatrixOn(), true);
   assert.equal(store.get("smooth-orion-activity-matrix"), "on");

@@ -12,7 +12,7 @@ Smooth Orion 3.0 is a studio you run on your own computer. The packaged release 
 - **Sola Skimer.** The live solar system and public signals from Earth.
 - **Profile.** A permanent username tied to this device, a profile picture, and a recovery key that stays on this machine until you reveal it.
 - **Account linking.** A model key, X, Spotify, and Grok Bot. Connect X is one sign-in with PKCE. A Grok Bot webhook and an opt-in MCP bridge can be turned on here. Keys stay encrypted on this machine.
-- **Preferences.** Chat sound, receipts, online status, friend requests, a verified display name for public spaces, and the Global Chat privacy filter.
+- **Preferences.** Chat sound, receipts, online status, friend requests, a verified display name for public spaces, the Global Chat privacy filter, and an app-wide theme: Orion Dark, Matrix, Cockpit Amber, Daylight Slate, or Tactical Crimson.
 - **Relays.** This computer can run a local relay for this machine and this network. A join key is required. You can also use a personal relay or public relays. A relay can see who is signaling. It cannot read sealed messages.
 - **About.** Check the desktop app for a newer Windows release, read the local-first policy, and open the Apache-2.0 licence and third-party notices.
 

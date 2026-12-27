@@ -144,7 +144,10 @@ export function setActivityAutosave(on: boolean) {
 
 export function activityMatrixOn() {
   if (!canStore()) return false;
-  return window.localStorage.getItem(ACTIVITY_MATRIX_KEY) === "on";
+  const stored = window.localStorage.getItem(ACTIVITY_MATRIX_KEY);
+  if (stored === "on") return true;
+  if (stored === "off") return false;
+  return document.documentElement?.dataset?.theme === "matrix";
 }
 
 export function setActivityMatrix(on: boolean) {

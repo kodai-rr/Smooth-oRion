@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { APPEARANCE_EVENT, readAppearance, saveAppearance, type Appearance } from "@/lib/appearance";
+import ThemePicker from "./theme-picker";
 
 export default function AppearanceControls({ compact = false }: { compact?: boolean }) {
-  const [look, setLook] = useState<Appearance>({ accent: "cyan", density: "comfortable", motion: "full" });
+  const [look, setLook] = useState<Appearance>({ theme: "orion", accent: "cyan", density: "comfortable", motion: "full" });
 
   useEffect(() => {
     setLook(readAppearance());
@@ -20,6 +21,7 @@ export default function AppearanceControls({ compact = false }: { compact?: bool
   return (
     <div className={`appearance-controls${compact ? " compact" : ""}`}>
       {compact ? null : <p className="account-kicker">Appearance</p>}
+      <ThemePicker compact={compact} />
       <p className="appearance-label">Accent</p>
       <div className="tracker-pills" role="group" aria-label="Accent colour">
         {(["cyan", "amber", "green", "violet"] as const).map((accent) => (

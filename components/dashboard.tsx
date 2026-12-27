@@ -10,6 +10,7 @@ import { loadFriends, loadGroups, loadPortraits, readChat, type KeptFriend, type
 import { smonHandle } from "@/lib/smon";
 import { loadDashEvents, loadPeerSamples, noteDashEvent, type DashEvent, type PeerSample } from "@/lib/dash-live";
 import { ACTIVITY_EVENT, activityAutosaveOn, activityMatrixOn, activityStatusTone, downloadActivityCsv, downloadActivityLog, isDiagnosticEntry, isFrameworkNoise, isIntegrationEntry, loadActivityLog, pullServerTraces, setActivityAutosave, setActivityMatrix, type ActivityEntry } from "@/lib/activity-log";
+import { APPEARANCE_EVENT } from "@/lib/appearance";
 import { TOPIC_LABEL, loadDiscussions, loadFollowed, loadGone, loadHidden, loadPrivacy, type Discussion, type Topic } from "@/lib/global-chat";
 import { loadFollowedPeople } from "@/lib/follow-people";
 import { measureLiveNetwork, probeNat, type LiveRoom, type QualityRank } from "@/lib/net-measure";
@@ -265,6 +266,7 @@ export default function Dashboard({
     window.addEventListener("orion-peer-samples", applySamples);
     window.addEventListener("orion-dash-events", applyEvents);
     window.addEventListener(ACTIVITY_EVENT, applyLog);
+    window.addEventListener(APPEARANCE_EVENT, applyLog);
     void pullServerTraces();
     const timer = window.setInterval(() => void pullServerTraces(), 15000);
     return () => {
@@ -272,6 +274,7 @@ export default function Dashboard({
       window.removeEventListener("orion-peer-samples", applySamples);
       window.removeEventListener("orion-dash-events", applyEvents);
       window.removeEventListener(ACTIVITY_EVENT, applyLog);
+      window.removeEventListener(APPEARANCE_EVENT, applyLog);
     };
   }, []);
 
