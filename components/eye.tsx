@@ -28,6 +28,7 @@ import {
 } from "@/lib/safety-zones";
 import type { SkyFeed } from "@/lib/sky";
 import EyeMap, { formatFix, type MapMode } from "./eye-map";
+import { LAYER_INK } from "./eye-icons";
 import { PlanetIcon } from "./planet-icon";
 import SolarMap from "./solar-map";
 
@@ -626,11 +627,30 @@ export default function Eye({
             {scope === "ground" ? (
               <div className="tracker-filters" role="group" aria-label="Signal layers">
                 {ALL_LAYERS.map((layer) => (
-                  <button key={layer} type="button" className="ghost" data-active={layers.has(layer)} onClick={() => toggle(layer)}>
+                  <button
+                    key={layer}
+                    type="button"
+                    className="ghost layer-chip"
+                    data-layer={layer}
+                    data-active={layers.has(layer)}
+                    style={{ ["--chip" as string]: LAYER_INK[layer] }}
+                    onClick={() => toggle(layer)}
+                  >
+                    <i className="chip-dot" />
                     {LAYER_LABEL[layer]}
                   </button>
                 ))}
-                <button type="button" className="ghost" data-active={safetyOn} onClick={() => setSafetyOn((value) => !value)}>Safety Zones</button>
+                <button
+                  type="button"
+                  className="ghost layer-chip"
+                  data-layer="safety"
+                  data-active={safetyOn}
+                  style={{ ["--chip" as string]: LAYER_INK.safety }}
+                  onClick={() => setSafetyOn((value) => !value)}
+                >
+                  <i className="chip-dot" />
+                  Safety Zones
+                </button>
               </div>
             ) : null}
           </div>
@@ -653,16 +673,33 @@ export default function Eye({
               ))}
               {seeking && places.length === 0 ? <p className="note">Looking up that place.</p> : null}
               {safetyOn ? safetyPicture.zones.filter((zone) => zone.level !== "safe").slice(0, 6).map((zone) => (
-                <button key={zone.id} type="button" className="track-card" data-active={pickedSafety?.id === zone.id} onClick={() => selectSafety(zone.id)}>
-                  <small>{LEVEL_LABEL[zone.level]}</small>
+                <button
+                  key={zone.id}
+                  type="button"
+                  className="track-card"
+                  data-layer="safety"
+                  data-level={zone.level}
+                  data-active={pickedSafety?.id === zone.id}
+                  style={{ ["--chip" as string]: dangerColor(zone.level) }}
+                  onClick={() => selectSafety(zone.id)}
+                >
+                  <small className="cat-pill">{LEVEL_LABEL[zone.level]}</small>
                   <strong>{zone.name}</strong>
                   <span className="track-route" aria-hidden="true"><i style={{ background: dangerColor(zone.level) }} /><b /></span>
                   <em>{causeLabel(zone.cause)}</em>
                 </button>
               )) : null}
               {listed.length ? listed.map((marker) => (
-                <button key={marker.id} type="button" className="track-card" data-active={picked?.id === marker.id} onClick={() => selectMarker(marker)}>
-                  <small>{LAYER_LABEL[marker.layer]}</small>
+                <button
+                  key={marker.id}
+                  type="button"
+                  className="track-card"
+                  data-layer={marker.layer}
+                  data-active={picked?.id === marker.id}
+                  style={{ ["--chip" as string]: LAYER_INK[marker.layer] }}
+                  onClick={() => selectMarker(marker)}
+                >
+                  <small className="cat-pill">{LAYER_LABEL[marker.layer]}</small>
                   <strong>{marker.title}</strong>
                   <span className="track-route" aria-hidden="true"><i /><b /></span>
                   <em>{marker.detail}</em>
@@ -684,7 +721,18 @@ export default function Eye({
             ))}
           </div>
           ) : (
-          <aside className="tracker-sheet">
+          <aside
+            className="tracker-sheet"
+            data-layer={pickedSafety ? "safety" : picked?.layer ?? ""}
+            data-level={pickedSafety?.level ?? ""}
+            style={{
+              ["--chip" as string]: pickedSafety
+                ? dangerColor(pickedSafety.level)
+                : picked
+                  ? LAYER_INK[picked.layer]
+                  : "var(--accent)",
+            }}
+          >
             <div className="tracker-inspect-bar">
               <button type="button" className="ghost" onClick={() => setPane("signals")}>Back to signals</button>
               <div className="segment" role="group" aria-label="Detail">
@@ -733,6 +781,7 @@ export default function Eye({
               ) : focus && focusText ? (
                 <>
                   <p className="eyebrow">{picked ? LAYER_LABEL[picked.layer] : "Fix"}</p>
+                  {picked ? <p className="cat-pill" data-layer={picked.layer}>{LAYER_LABEL[picked.layer]}</p> : null}
                   <h2>{focus.title}</h2>
                   <p>{focus.detail}</p>
                   {picked && picked.layer === "camera" && picked.still ? (
@@ -798,7 +847,16 @@ export default function Eye({
                     </div>
                     <div className="tracker-pills">
                       {ALL_LAYERS.map((layer) => (
-                        <button key={layer} type="button" className="ghost" data-active={layers.has(layer)} onClick={() => toggle(layer)}>
+                        <button
+                          key={layer}
+                          type="button"
+                          className="ghost layer-chip"
+                          data-layer={layer}
+                          data-active={layers.has(layer)}
+                          style={{ ["--chip" as string]: LAYER_INK[layer] }}
+                          onClick={() => toggle(layer)}
+                        >
+                          <i className="chip-dot" />
                           {LAYER_LABEL[layer]}
                         </button>
                       ))}

@@ -152,19 +152,29 @@ function ensureOverlays(map: MapLibreMap) {
       id: "sola-safety-fill",
       type: "fill",
       source: "sola-safety",
-      paint: { "fill-color": ["get", "color"], "fill-opacity": 0.28 },
+      filter: ["==", ["get", "band"], "aura"],
+      paint: { "fill-color": ["get", "color"], "fill-opacity": 0.16 },
+    });
+    map.addLayer({
+      id: "sola-safety-core",
+      type: "fill",
+      source: "sola-safety",
+      filter: ["==", ["get", "band"], "core"],
+      paint: { "fill-color": ["get", "color"], "fill-opacity": 0.42 },
     });
     map.addLayer({
       id: "sola-safety-glow",
       type: "line",
       source: "sola-safety",
-      paint: { "line-color": ["get", "color"], "line-width": 6, "line-opacity": 0.42, "line-blur": 2.2 },
+      filter: ["==", ["get", "band"], "aura"],
+      paint: { "line-color": ["get", "color"], "line-width": 10, "line-opacity": 0.38, "line-blur": 3.4 },
     });
     map.addLayer({
       id: "sola-safety-line",
       type: "line",
       source: "sola-safety",
-      paint: { "line-color": ["get", "color"], "line-width": 1.8, "line-opacity": 0.95 },
+      filter: ["==", ["get", "band"], "aura"],
+      paint: { "line-color": ["get", "color"], "line-width": 2.1, "line-opacity": 0.96 },
     });
   }
   if (map.getSource("sola-routes")) return;
@@ -524,7 +534,8 @@ export default function EyeMap({
         const target = event.originalEvent.target;
         if (target instanceof Element && target.closest(".pin, .camera-pop, .map-toolbar, .eye-zoom, .eye-legend, .sola-crumb, .sola-pill, .sola-display, .sola-display-toggle, .safety-alert, .safety-sound")) return;
         if (safetyOnRef.current && map?.getLayer("sola-safety-fill")) {
-          const hits = map.queryRenderedFeatures(event.point, { layers: ["sola-safety-fill"] });
+          const layers = ["sola-safety-core", "sola-safety-fill"].filter((id) => map?.getLayer(id));
+          const hits = map.queryRenderedFeatures(event.point, { layers });
           const ranked = [...hits].sort((left, right) => {
             const rank = (value: unknown) => (value === "danger" ? 2 : value === "caution" ? 1 : 0);
             return rank(right.properties?.level) - rank(left.properties?.level);
@@ -578,6 +589,7 @@ export default function EyeMap({
     (map.getSource("sola-safety") as GeoJSONSource | undefined)?.setData(safetyOn ? zonesToGeoJSON(safetyZones) : { type: "FeatureCollection", features: [] });
     if (map.getLayer("sola-safety-fill")) {
       map.setLayoutProperty("sola-safety-fill", "visibility", safetyOn ? "visible" : "none");
+      if (map.getLayer("sola-safety-core")) map.setLayoutProperty("sola-safety-core", "visibility", safetyOn ? "visible" : "none");
       map.setLayoutProperty("sola-safety-glow", "visibility", safetyOn ? "visible" : "none");
       map.setLayoutProperty("sola-safety-line", "visibility", safetyOn ? "visible" : "none");
     }
@@ -724,9 +736,9 @@ export default function EyeMap({
       <div className="map-toolbar" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()}>
         {onToggleFlights || onToggleCameras ? (
           <div className="map-layers" role="group" aria-label="Map layers">
-            {onToggleFlights ? <button type="button" data-active={flightsOn} onClick={onToggleFlights}>Flights</button> : null}
-            {onToggleCameras ? <button type="button" data-active={camerasOn} onClick={onToggleCameras}>Cameras</button> : null}
-            {onToggleSafety ? <button type="button" data-active={safetyOn} onClick={onToggleSafety}>Safety Zones</button> : null}
+            {onToggleFlights ? <button type="button" className="layer-chip" data-layer="flight" data-active={flightsOn} onClick={onToggleFlights}><i className="chip-dot" />Flights</button> : null}
+            {onToggleCameras ? <button type="button" className="layer-chip" data-layer="camera" data-active={camerasOn} onClick={onToggleCameras}><i className="chip-dot" />Cameras</button> : null}
+            {onToggleSafety ? <button type="button" className="layer-chip" data-layer="safety" data-active={safetyOn} onClick={onToggleSafety}><i className="chip-dot" />Safety Zones</button> : null}
           </div>
         ) : null}
         {onToggleSound ? (

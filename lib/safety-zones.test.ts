@@ -17,6 +17,7 @@ import {
   shouldShowAlert,
   zoneAt,
   zoneById,
+  zonesToGeoJSON,
 } from "./safety-zones.ts";
 
 test("danger colours match the Ground safety palette", () => {
@@ -62,6 +63,31 @@ test("the built-in baseline always includes green, amber, and red zones", () => 
   const ukraine = zoneById(zones, "base-ukraine");
   assert.equal(ukraine?.cause, "armed-conflict");
   assert.equal(zoneAt(zones, 48.8, 31.4)?.id, "base-ukraine");
+  assert.ok(zones.every((zone) => zone.ring.length >= 48));
+  assert.ok(zones.every((zone) => {
+    const unique = new Set(zone.ring.map(([lon, lat]) => `${lon.toFixed(3)},${lat.toFixed(3)}`));
+    return unique.size >= 24;
+  }));
+});
+
+test("safety GeoJSON draws layered organic auras instead of four-corner boxes", () => {
+  const picture = zonesToGeoJSON(baselineZones());
+  assert.equal(picture.features.length, baselineZones().length * 2);
+  assert.ok(picture.features.every((feature) => feature.geometry.coordinates[0].length >= 48));
+  assert.ok(picture.features.some((feature) => feature.properties.band === "aura"));
+  assert.ok(picture.features.some((feature) => feature.properties.band === "core"));
+  const ukraine = picture.features.find((feature) => feature.properties.id === "base-ukraine" && feature.properties.band === "aura");
+  const ring = ukraine?.geometry.coordinates[0] ?? [];
+  const lons = ring.map(([lon]) => lon);
+  const lats = ring.map(([, lat]) => lat);
+  const width = Math.max(...lons) - Math.min(...lons);
+  const height = Math.max(...lats) - Math.min(...lats);
+  const corners = ring.filter(([lon, lat]) => (
+    (Math.abs(lon - Math.min(...lons)) < 0.05 || Math.abs(lon - Math.max(...lons)) < 0.05)
+    && (Math.abs(lat - Math.min(...lats)) < 0.05 || Math.abs(lat - Math.max(...lats)) < 0.05)
+  ));
+  assert.ok(width > 8 && height > 4);
+  assert.ok(corners.length < 8);
 });
 
 test("live overlays merge onto the baseline without dropping standing regions", () => {

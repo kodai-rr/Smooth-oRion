@@ -14,7 +14,7 @@ export const APPEARANCE_KEY = "smooth-orion-appearance";
 export const APPEARANCE_EVENT = "orion-appearance";
 
 export const THEMES: { id: Theme; label: string; detail: string; swatch: [string, string, string] }[] = [
-  { id: "orion", label: "Orion Dark", detail: "Deep space navy and crisp cyan", swatch: ["#07131c", "#5ce1ff", "#e7f4fb"] },
+  { id: "orion", label: "Orion Dark", detail: "Cosmic midnight indigo and electric cyan", swatch: ["#07091a", "#38bdf8", "#eef4ff"] },
   { id: "matrix", label: "Matrix", detail: "Obsidian black and phosphor green", swatch: ["#050806", "#3eff9a", "#d8ffe8"] },
   { id: "cockpit", label: "Cockpit Amber", detail: "Avionics amber on charcoal", swatch: ["#16120c", "#ffc46b", "#fff4dc"] },
   { id: "daylight", label: "Daylight Slate", detail: "Calm high-contrast light surfaces", swatch: ["#e8eef3", "#0b6f86", "#12202b"] },

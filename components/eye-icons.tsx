@@ -19,15 +19,16 @@ import {
 import type { Marker } from "@/lib/eye";
 
 export const LAYER_INK: Record<string, string> = {
-  flight: "#3ee0ff",
-  military: "#ffc14d",
-  satellite: "#d7b4ff",
-  quake: "#ff6b45",
-  storm: "#79c8ff",
-  launch: "#ffe08a",
-  event: "#7dffb0",
-  lane: "#f3c56b",
-  camera: "#ff8ad4",
+  flight: "#38bdf8",
+  military: "#fbbf24",
+  satellite: "#a855f7",
+  quake: "#fb7185",
+  storm: "#60a5fa",
+  launch: "#e879f9",
+  event: "#34d399",
+  lane: "#fb923c",
+  camera: "#2dd4bf",
+  safety: "#22c55e",
 };
 
 const LAYER_ICON: Record<string, IconDefinition> = {
