@@ -153,6 +153,17 @@ function redirectHost(hostname) {
     || hostname === "github-releases.githubusercontent.com";
 }
 
+function mapTileTarget(url) {
+  const kind = url.searchParams.get("kind");
+  const values = ["z", "x", "y"].map((key) => url.searchParams.get(key) || "");
+  if ((kind !== "street" && kind !== "satellite") || values.some((value) => !/^\d{1,2}$/.test(value))) return "";
+  const [z, x, y] = values.map(Number);
+  const span = 2 ** z;
+  if (z > 18 || x >= span || y >= span) return "";
+  const layer = kind === "satellite" ? "World_Imagery" : "World_Street_Map";
+  return `https://server.arcgisonline.com/ArcGIS/rest/services/${layer}/MapServer/tile/${z}/${y}/${x}`;
+}
+
 function getHttps(target, hops = 0) {
   return new Promise((resolve) => {
     let url;
@@ -325,6 +336,44 @@ function createShellServer(root, port) {
       }
       return;
     }
+    if (request.method === "GET" && url.pathname === "/api/tile") {
+      const target = mapTileTarget(url);
+      if (!target) {
+        response.writeHead(400);
+        response.end();
+        return;
+      }
+      const tileUrl = new URL(target);
+      const upstream = https.request({
+        protocol: "https:",
+        hostname: tileUrl.hostname,
+        path: tileUrl.pathname,
+        method: "GET",
+        headers: { "User-Agent": "SmoothOrion" },
+        timeout: 15000,
+      }, (tile) => {
+        const type = String(tile.headers["content-type"] || "");
+        if (tile.statusCode !== 200 || !type.startsWith("image/")) {
+          tile.resume();
+          response.writeHead(502);
+          response.end();
+          return;
+        }
+        response.writeHead(200, {
+          "Content-Type": type,
+          "Cache-Control": "public, max-age=3600",
+          "Cross-Origin-Resource-Policy": "same-origin",
+        });
+        tile.pipe(response);
+      });
+      upstream.on("timeout", () => upstream.destroy(new Error("timed out")));
+      upstream.on("error", () => {
+        if (!response.headersSent) response.writeHead(502);
+        response.end();
+      });
+      upstream.end();
+      return;
+    }
     if (request.method !== "GET" && request.method !== "HEAD") {
       response.writeHead(405);
       response.end();
@@ -367,4 +416,4 @@ function createShellServer(root, port) {
   });
 }
 
-module.exports = { createShellServer, packed, postHttps, getHttps, downloadOfficial, SHELL_PORT: 39241 };
+module.exports = { createShellServer, packed, postHttps, getHttps, downloadOfficial, mapTileTarget, SHELL_PORT: 39241 };
