@@ -1121,7 +1121,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const updateStatusText = installPhase === "installing"
     ? "Downloading"
     : installPhase === "ready"
-      ? (androidInstall ? "Android is ready to install" : "Ready to install")
+      ? (androidInstall ? "Android is ready to install" : windowsInstall ? "The update is downloaded and verified. Restart now when you are ready to install it; Smooth Orion will reopen afterward." : "Ready to install")
       : installPhase === "confirm"
         ? "Android is asking you to allow the install"
         : installPhase === "failed"
@@ -1609,7 +1609,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 ) : null}
                 {windowsInstall && installPhase === "ready" ? (
                   <button className="primary" type="button" disabled={applying} onClick={() => void restartUpdate()}>
-                    Restart and update
+                    Restart now to install
                   </button>
                 ) : null}
               </div>

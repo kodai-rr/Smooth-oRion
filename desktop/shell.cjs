@@ -3,7 +3,7 @@ const { spawn } = require("node:child_process");
 const path = require("node:path");
 const fs = require("node:fs");
 const { createShellServer, postHttps, getHttps, downloadOfficial, SHELL_PORT } = require("./serve.cjs");
-const { officialRelease, studioPage } = require("./release-check.cjs");
+const { officialRelease, studioPage, externalWebLink } = require("./release-check.cjs");
 const { attachIdentity, attachSession } = require("./identity-store.cjs");
 const { windowsRestartScript } = require("./windows-restart.cjs");
 
@@ -51,7 +51,7 @@ function attachWindowsFeed() {
   autoUpdater.on("update-downloaded", () => {
     windowsReady = true;
     windowsWant = false;
-    report({ phase: "ready", progress: 100, log: "The update checksum is verified. Restart Smooth Orion to install it. Your chats and account stay on this computer." });
+    report({ phase: "ready", progress: 100, log: "The update is downloaded and verified. Smooth Orion will stay open until you choose Restart now. Restarting installs the update and opens the app again." });
   });
   autoUpdater.on("error", (error) => {
     windowsWant = false;
@@ -222,7 +222,8 @@ async function open() {
   window.webContents.on("will-navigate", stay);
   window.webContents.on("will-redirect", stay);
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith("https://")) openExternal(url);
+    const target = externalWebLink(url);
+    if (target) void shell.openExternal(target);
     return { action: "deny" };
   });
   window.webContents.session.setPermissionRequestHandler((contents, permission, callback) => {
