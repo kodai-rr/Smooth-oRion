@@ -62,7 +62,6 @@ import { TRANSLATE_LANGS } from "@/lib/live-translation/languages";
 import Dashboard from "./dashboard";
 import StudioDesk from "./studio-desk";
 import AppearanceControls from "./appearance-controls";
-import ThemeSwitcher from "./theme-switcher";
 import { applyAppearance, readAppearance } from "@/lib/appearance";
 import { readWatched, type WatchedStation } from "@/lib/watched";
 import {
@@ -1159,9 +1158,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
             </button>
           ))}
         </nav>
-          <div className="rail-theme">
-            <ThemeSwitcher />
-          </div>
           <div className="rail-foot">
           <div className="status">
             <Sparkles size={16} strokeWidth={1.75} className={status?.llm ? "status-icon on" : "status-icon"} />
@@ -1261,7 +1257,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
           <div className="stage-actions">
             <div className="update-check" data-auto={autoOn ? "on" : "off"}>
               <GlassBox />
-              <ThemeSwitcher />
               <button className="ghost" type="button" onClick={() => setPaletteOpen(true)}>Search</button>
               <button className="ghost" type="button" onClick={() => setBriefOpen(true)}>Brief</button>
               <span>Version <strong>{version}</strong></span>

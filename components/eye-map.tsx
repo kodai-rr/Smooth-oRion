@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { cameraStillUrl } from "@/lib/broadcast";
 import { satelliteFix, type Marker } from "@/lib/eye";
 import { COUNTRY_LABELS, LAND_RINGS } from "@/lib/land";
+import { clusterPins } from "@/lib/map-cluster";
+import { MAP_STYLES, tileCredit, tileSources, type MapStyle } from "@/lib/map-tiles";
 import { LEGEND, LegendMark, SignalIcon, drawFa, iconFor, iconTurn, inkFor } from "./eye-icons";
 
 const TILE = 256;
-const OSM = "https://tile.openstreetmap.org";
 
 export type MapMode = "map" | "scan" | "globe" | "street";
 
@@ -217,10 +219,16 @@ export default function EyeMap({
   showGrid = false,
   showRings = false,
   mapStyle = "tactical",
+  loadingSignals = false,
+  camerasOn = true,
+  flightsOn = true,
   onSelect,
   onHover,
   onFix,
   onMode,
+  onMapStyle,
+  onToggleCameras,
+  onToggleFlights,
 }: {
   mode: MapMode;
   center: { lat: number; lon: number; zoom?: number };
@@ -232,11 +240,17 @@ export default function EyeMap({
   wide?: boolean;
   showGrid?: boolean;
   showRings?: boolean;
-  mapStyle?: "tactical" | "radar" | "night" | "minimal";
+  mapStyle?: MapStyle;
+  loadingSignals?: boolean;
+  camerasOn?: boolean;
+  flightsOn?: boolean;
   onSelect: (marker: Marker) => void;
   onHover?: (marker: Marker | null) => void;
   onFix: (lat: number, lon: number) => void;
   onMode?: (mode: MapMode, sphere?: boolean) => void;
+  onMapStyle?: (style: MapStyle) => void;
+  onToggleCameras?: () => void;
+  onToggleFlights?: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 640, height: 420 });
@@ -246,6 +260,7 @@ export default function EyeMap({
   const zoomed = useRef<string | null>(null);
   const viewRef = useRef(view);
   const coast = useRef(0);
+  const fly = useRef(0);
   const paint = useRef(0);
   const cursorFrame = useRef(0);
   const cursorPending = useRef<{ lat: number; lon: number } | null>(null);
@@ -254,13 +269,51 @@ export default function EyeMap({
   viewRef.current = view;
   sizeRef.current = size;
 
+  function stopFly() {
+    if (fly.current) cancelAnimationFrame(fly.current);
+    fly.current = 0;
+  }
+
+  function flyTo(target: View) {
+    stopFly();
+    const start = viewRef.current;
+    const reduce = typeof window !== "undefined" && (
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      || document.documentElement.dataset.motion === "reduced"
+    );
+    if (reduce) {
+      viewRef.current = target;
+      setView(target);
+      return;
+    }
+    const began = performance.now();
+    let dlon = target.lon - start.lon;
+    if (dlon > 180) dlon -= 360;
+    if (dlon < -180) dlon += 360;
+    const step = (now: number) => {
+      const t = Math.min(1, (now - began) / 560);
+      const ease = 1 - (1 - t) ** 3;
+      const next = {
+        lat: start.lat + (target.lat - start.lat) * ease,
+        lon: wrapLon(start.lon + dlon * ease),
+        zoom: start.zoom + (target.zoom - start.zoom) * ease,
+      };
+      viewRef.current = next;
+      setView(next);
+      fly.current = t < 1 ? window.requestAnimationFrame(step) : 0;
+    };
+    fly.current = window.requestAnimationFrame(step);
+  }
+
   useEffect(() => {
-    setView((current) => {
-      const tighten = selectedId != null && zoomed.current !== selectedId;
-      zoomed.current = selectedId;
-      const zoom = typeof center.zoom === "number" ? center.zoom : tighten ? Math.max(current.zoom, 6) : current.zoom;
-      return { ...current, lat: center.lat, lon: center.lon, zoom };
-    });
+    const current = viewRef.current;
+    const tighten = selectedId != null && zoomed.current !== selectedId;
+    zoomed.current = selectedId;
+    const zoom = typeof center.zoom === "number" ? center.zoom : tighten ? Math.max(current.zoom, 6) : current.zoom;
+    const target = { lat: center.lat, lon: center.lon, zoom };
+    if (tighten || typeof center.zoom === "number") flyTo(target);
+    else setView(target);
+    return () => stopFly();
   }, [center.lat, center.lon, center.zoom, selectedId]);
 
   useEffect(() => {
@@ -278,9 +331,10 @@ export default function EyeMap({
   }, [mode]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setMotion(Date.now()), 250);
+    if (!markers.some((marker) => marker.orbit && marker.orbit.length > 1)) return;
+    const timer = window.setInterval(() => setMotion(Date.now()), 2000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [markers]);
 
   function queueCursor(fix: { lat: number; lon: number }) {
     cursorPending.current = fix;
@@ -304,6 +358,7 @@ export default function EyeMap({
     const rect = host.current?.getBoundingClientRect();
     if (!rect) return;
     const current = viewRef.current;
+    stopFly();
     const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, current.zoom + delta));
     commit(zoomAt(current, zoom, clientX, clientY, rect));
   }
@@ -322,19 +377,24 @@ export default function EyeMap({
   const xEnd = Math.floor((left + size.width) / span);
   const yStart = Math.max(0, Math.floor(top / span));
   const yEnd = Math.min(count - 1, Math.floor((top + size.height) / span));
-  const tiles: { key: string; href: string; fallback: string; left: number; top: number }[] = [];
-  for (let y = yStart; y <= yEnd; y += 1) {
-    for (let x = xStart; x <= xEnd; x += 1) {
-      const wrapped = ((x % count) + count) % count;
-      tiles.push({
-        key: `${tileZ}-${wrapped}-${y}-${x}`,
-        href: `/api/tile?kind=street&z=${tileZ}&x=${wrapped}&y=${y}`,
-        fallback: `${OSM}/${tileZ}/${wrapped}/${y}.png`,
-        left: x * span - left,
-        top: y * span - top,
-      });
+  const tiles = useMemo(() => {
+    const next: { key: string; href: string; fallback: string; proxy: string; left: number; top: number }[] = [];
+    for (let y = yStart; y <= yEnd; y += 1) {
+      for (let x = xStart; x <= xEnd; x += 1) {
+        const wrapped = ((x % count) + count) % count;
+        const sources = tileSources(mapStyle, tileZ, wrapped, y);
+        next.push({
+          key: `${mapStyle}-${tileZ}-${wrapped}-${y}-${x}`,
+          href: sources.href,
+          fallback: sources.fallback,
+          proxy: sources.proxy,
+          left: x * span - left,
+          top: y * span - top,
+        });
+      }
     }
-  }
+    return next;
+  }, [mapStyle, tileZ, count, xStart, xEnd, yStart, yEnd, span, left, top]);
 
   const step = view.zoom >= 6 ? 5 : view.zoom >= 4 ? 10 : 30;
   const west = unproject(left, top, view.zoom).lon;
@@ -374,27 +434,26 @@ export default function EyeMap({
     applyZoom(delta, rect.left + rect.width / 2, rect.top + rect.height / 2);
   }
 
-  const live = markers.map((marker) => {
+  const live = useMemo(() => markers.map((marker) => {
     const fix = satelliteFix(marker, motion || undefined);
     return fix.lat === marker.lat && fix.lon === marker.lon ? marker : { ...marker, lat: fix.lat, lon: fix.lon };
-  });
-  const shown = (() => {
-    const placed: { x: number; y: number }[] = [];
-    const picks: typeof live = [];
-    for (const marker of live) {
+  }), [markers, motion]);
+  const shown = useMemo(() => {
+    const visible = live.filter((marker) => {
       const point = screenPoint(marker.lat, marker.lon, view, size.width, size.height);
-      if (point.x < -20 || point.y < -20 || point.x > size.width + 20 || point.y > size.height + 20) continue;
-      const selected = marker.id === selectedId;
-      if (!selected && placed.some((spot) => Math.hypot(spot.x - point.x, spot.y - point.y) < 52)) continue;
-      placed.push(point);
-      picks.push(marker);
-    }
-    return picks;
-  })();
+      return point.x >= -20 && point.y >= -20 && point.x <= size.width + 20 && point.y <= size.height + 20;
+    });
+    return clusterPins(visible, (marker) => screenPoint(marker.lat, marker.lon, view, size.width, size.height), {
+      zoom: view.zoom,
+      selectedId,
+    });
+  }, [live, view, size.width, size.height, selectedId]);
   const locked = live.find((marker) => marker.id === selectedId) ?? null;
   const lockedPoint = locked ? screenPoint(locked.lat, locked.lon, view, size.width, size.height) : null;
   const lockedText = locked ? formatFix(locked.lat, locked.lon) : null;
   const readout = cursor ? formatFix(cursor.lat, cursor.lon) : lockedText;
+  const cameraOpen = locked?.layer === "camera" && locked.still ? locked : null;
+  const cameraPoint = cameraOpen ? screenPoint(cameraOpen.lat, cameraOpen.lon, view, size.width, size.height) : null;
 
   return (
     <div
@@ -418,6 +477,7 @@ export default function EyeMap({
       }}
       onPointerDown={(event) => {
         if (coast.current) cancelAnimationFrame(coast.current);
+        stopFly();
         drag.current = {
           x: event.clientX,
           y: event.clientY,
@@ -475,22 +535,7 @@ export default function EyeMap({
         coast.current = window.requestAnimationFrame(glide);
       }}
     >
-      {tiles.map((tile) => (
-        <img
-          key={tile.key}
-          src={tile.href}
-          alt=""
-          draggable={false}
-          decoding="async"
-          style={{ left: tile.left, top: tile.top, width: span, height: span }}
-          onError={(event) => {
-            const image = event.currentTarget;
-            if (image.dataset.fallback === "1") return;
-            image.dataset.fallback = "1";
-            image.src = tile.fallback;
-          }}
-        />
-      ))}
+      <TileLayer tiles={tiles} span={span} />
       <svg className="eye-borders" viewBox={`0 0 ${size.width} ${size.height}`}>
         {atlas ? null : LAND_RINGS.map((ring, index) => {
           const path = ringPath(ring, view, size.width, size.height);
@@ -548,60 +593,119 @@ export default function EyeMap({
           </b>
         </div>
       ) : null}
-      {shown.map((marker) => {
-        const point = screenPoint(marker.lat, marker.lon, view, size.width, size.height);
+      {shown.map((pin) => {
+        const point = screenPoint(pin.lat, pin.lon, view, size.width, size.height);
         if (point.x < -20 || point.y < -20 || point.x > size.width + 20 || point.y > size.height + 20) return null;
+        const marker = pin.members[0];
+        const clustered = pin.count > 1;
         return (
           <button
-            key={marker.id}
+            key={pin.id}
             type="button"
-            className={`pin ${marker.layer}${selectedId === marker.id ? " on" : ""}`}
+            className={`pin ${pin.layer}${clustered ? " cluster" : ""}${selectedId === marker.id ? " on" : ""}`}
             style={{ left: point.x, top: point.y }}
-            title={`${marker.title} · ${marker.detail}`}
-            aria-label={`${marker.title}, ${marker.layer}`}
+            title={clustered ? `${pin.count} signals` : `${marker.title} · ${marker.detail}`}
+            aria-label={clustered ? `${pin.count} nearby signals` : `${marker.title}, ${marker.layer}`}
             onPointerDown={(event) => event.stopPropagation()}
-            onMouseEnter={() => onHover?.(marker)}
+            onMouseEnter={() => onHover?.(clustered ? null : marker)}
             onMouseLeave={() => onHover?.(null)}
             onClick={(event) => {
               event.stopPropagation();
+              if (clustered) {
+                const nextZoom = pin.layer === "camera" ? Math.max(viewRef.current.zoom + 2, 9) : viewRef.current.zoom + 2;
+                flyTo({ lat: pin.lat, lon: pin.lon, zoom: Math.min(MAX_ZOOM, nextZoom) });
+                return;
+              }
               onSelect(marker);
             }}
           >
-            <SignalIcon marker={marker} />
-            {atlas && selectedId === marker.id ? <span>{marker.title}</span> : atlas ? null : <span>{marker.title}</span>}
+            {clustered ? <b>{pin.count}</b> : <SignalIcon marker={marker} />}
+            {clustered ? <span>{pin.count} signals</span> : atlas && selectedId === marker.id ? <span>{marker.title}</span> : atlas ? null : <span>{marker.title}</span>}
           </button>
         );
       })}
-      {atlas ? null : <ul className="eye-legend">
+      <ul className="eye-legend">
         {LEGEND.map((item) => (
           <li key={item.label} style={{ color: item.color }}>
             <LegendMark icon={item.icon} />
             {item.label}
           </li>
         ))}
-      </ul>}
-      <div className="eye-zoom">
-        <button type="button" aria-label="Recenter" title="Recenter" onPointerDown={(event) => event.stopPropagation()} onClick={() => commit({ lat: center.lat, lon: center.lon, zoom: Math.max(viewRef.current.zoom, 4) })}>⌖</button>
-        <button type="button" aria-label="Zoom in" title="Zoom in" onPointerDown={(event) => event.stopPropagation()} onClick={() => {
+      </ul>
+      <div className="map-toolbar" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()}>
+        {onToggleFlights ? <button type="button" data-active={flightsOn} onClick={onToggleFlights}>Flights</button> : null}
+        {onToggleCameras ? <button type="button" data-active={camerasOn} onClick={onToggleCameras}>Cameras</button> : null}
+        {onMapStyle ? MAP_STYLES.map((item) => (
+          <button key={item.id} type="button" data-active={mapStyle === item.id} onClick={() => onMapStyle(item.id)}>{item.label}</button>
+        )) : null}
+      </div>
+      {loadingSignals ? <p className="map-loading" role="status">Loading live signals</p> : null}
+      {cameraOpen && cameraPoint ? (
+        <aside
+          className="camera-pop"
+          style={{ left: Math.min(size.width - 280, Math.max(12, cameraPoint.x + 18)), top: Math.min(size.height - 220, Math.max(12, cameraPoint.y - 40)) }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onPointerUp={(event) => event.stopPropagation()}
+        >
+          <img src={cameraStillUrl(cameraOpen.still || "", Date.now())} alt={cameraOpen.title} />
+          <strong>{cameraOpen.title}</strong>
+          <p>{cameraOpen.detail}</p>
+          <small>{cameraOpen.credit || "Public camera"}</small>
+        </aside>
+      ) : null}
+      <div className="eye-zoom" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()}>
+        <button type="button" aria-label="Recenter" title="Recenter" onClick={() => commit({ lat: center.lat, lon: center.lon, zoom: Math.max(viewRef.current.zoom, 4) })}>⌖</button>
+        <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => {
           const rect = host.current?.getBoundingClientRect();
           if (rect) applyZoom(1, rect.left + rect.width / 2, rect.top + rect.height / 2);
         }}>+</button>
-        <button type="button" aria-label="Zoom out" title="Zoom out" onPointerDown={(event) => event.stopPropagation()} onClick={() => {
+        <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => {
           const rect = host.current?.getBoundingClientRect();
           if (rect) applyZoom(-1, rect.left + rect.width / 2, rect.top + rect.height / 2);
         }}>−</button>
       </div>
-      {atlas ? <p className="map-credit">© Esri, HERE, OpenStreetMap</p> : null}
+      <p className="map-credit">{tileCredit(mapStyle)}</p>
       {atlas ? null : <div className="eye-hud">
-        <span>{mode === "scan" ? "Earth scan" : mode === "street" ? "Street level" : "Map"} · {view.zoom.toFixed(1)} · {groundPixel(view.zoom)} · double-click zooms</span>
+        <span>{mode === "scan" ? "Earth scan" : mode === "street" ? "Street level" : mapStyle === "satellite" ? "Satellite" : "Map"} · {view.zoom.toFixed(1)} · {groundPixel(view.zoom)} · double-click zooms</span>
         <strong>{readout ? readout.decimal : "Move across the map"}</strong>
         <em>{readout ? readout.dms : "The crosshair is the locked coordinate"}</em>
-        <small>Powered by Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community</small>
+        <small>{tileCredit(mapStyle)}</small>
       </div>}
       {mode === "street" ? <StreetLevel lat={view.lat} lon={view.lon} /> : null}
     </div>
   );
 }
+
+const TileLayer = memo(function TileLayer({
+  tiles,
+  span,
+}: {
+  tiles: { key: string; href: string; fallback: string; proxy: string; left: number; top: number }[];
+  span: number;
+}) {
+  return tiles.map((tile) => (
+    <img
+      key={tile.key}
+      src={tile.href}
+      alt=""
+      draggable={false}
+      decoding="async"
+      loading="eager"
+      style={{ left: Math.floor(tile.left), top: Math.floor(tile.top), width: Math.ceil(span) + 1, height: Math.ceil(span) + 1 }}
+      onError={(event) => {
+        const image = event.currentTarget;
+        if (image.dataset.proxy === "1") return;
+        if (image.dataset.retry !== "1") {
+          image.dataset.retry = "1";
+          image.src = tile.fallback;
+          return;
+        }
+        image.dataset.proxy = "1";
+        image.src = tile.proxy;
+      }}
+    />
+  ));
+});
 
 function StreetLevel({ lat, lon }: { lat: number; lon: number }) {
   const keyLat = lat.toFixed(3);
@@ -636,10 +740,11 @@ function StreetLevel({ lat, lon }: { lat: number; lon: number }) {
     };
   }, [keyLat, keyLon]);
 
+  if (state !== "ready" || !shot) return null;
   return (
     <aside className="street-view">
-      {state === "ready" && shot ? <img src={shot.image} alt="Street-level photo nearest this point" /> : null}
-      <p>{state === "load" ? "Looking for a published street-level frame…" : state === "ready" && shot ? `${shot.shot} · ${shot.credit}` : "Coming soon"}</p>
+      <img src={shot.image} alt="Street-level photo nearest this point" />
+      <p>{`${shot.shot} · ${shot.credit}`}</p>
     </aside>
   );
 }

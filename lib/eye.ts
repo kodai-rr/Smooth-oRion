@@ -18,7 +18,7 @@ export const EYE_BOXES: EyeBox[] = [
 
 export const EYE_LAYERS = ["flight", "military", "satellite", "quake", "storm", "launch", "event"] as const;
 export type EyeLayer = (typeof EYE_LAYERS)[number];
-export type SignalLayer = EyeLayer | "lane";
+export type SignalLayer = EyeLayer | "lane" | "camera";
 
 export type Marker = {
   id: string;
@@ -35,6 +35,8 @@ export type Marker = {
   speed?: number;
   vertical?: number;
   country?: string;
+  still?: string;
+  credit?: string;
 };
 
 export type EyePicture = {

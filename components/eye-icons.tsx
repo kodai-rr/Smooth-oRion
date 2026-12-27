@@ -3,6 +3,7 @@
 import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
+  faCamera,
   faEarthAmericas,
   faFire,
   faHelicopter,
@@ -26,6 +27,7 @@ export const LAYER_INK: Record<string, string> = {
   launch: "#ffe08a",
   event: "#7dffb0",
   lane: "#f3c56b",
+  camera: "#ff8ad4",
 };
 
 const LAYER_ICON: Record<string, IconDefinition> = {
@@ -37,6 +39,7 @@ const LAYER_ICON: Record<string, IconDefinition> = {
   launch: faRocket,
   event: faEarthAmericas,
   lane: faShip,
+  camera: faCamera,
 };
 
 export const LEGEND: { label: string; icon: IconDefinition; color: string }[] = [
@@ -49,6 +52,7 @@ export const LEGEND: { label: string; icon: IconDefinition; color: string }[] = 
   { label: "Satellite", icon: faSatellite, color: LAYER_INK.satellite },
   { label: "Quake", icon: faHouseCrack, color: LAYER_INK.quake },
   { label: "Earth", icon: faFire, color: LAYER_INK.event },
+  { label: "Camera", icon: faCamera, color: LAYER_INK.camera },
 ];
 
 export function iconFor(marker: Pick<Marker, "layer" | "title" | "detail">) {

@@ -1,15 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Globe, Orbit, PanelLeft } from "lucide-react";
+import { Globe, Orbit, PanelLeft, PanelLeftClose } from "lucide-react";
+import { cameraMarkers, cameraStillUrl } from "@/lib/broadcast";
 import { EYE_BOXES, EYE_LAYERS, type EyePicture, type Marker, type SignalLayer } from "@/lib/eye";
 import { altitudeBand, appendTrail, headingPoint, type FlightRoute, type TrackPoint } from "@/lib/flight-track";
-import AppearanceControls from "./appearance-controls";
+import { MAP_STYLES, focusZoom, type MapStyle } from "@/lib/map-tiles";
 import { SEA_LANES, laneMarkers } from "@/lib/lanes";
 import { cometLoop, cometPlace, span as orbitSpan } from "@/lib/kepler";
 import { helioPoint, DOSSIER, WORLDS, solarReading, type WorldId } from "@/lib/solar";
 import type { SkyFeed } from "@/lib/sky";
-import Broadcast from "./broadcast";
 import EyeMap, { formatFix, type MapMode } from "./eye-map";
 import PlanetGlobe from "./planet-globe";
 import { PlanetIcon } from "./planet-icon";
@@ -24,9 +24,10 @@ const LAYER_LABEL: Record<SignalLayer, string> = {
   launch: "Launches",
   event: "Earth",
   lane: "Ships",
+  camera: "Cameras",
 };
 
-const ALL_LAYERS: SignalLayer[] = [...EYE_LAYERS, "lane"];
+const ALL_LAYERS: SignalLayer[] = [...EYE_LAYERS, "lane", "camera"];
 
 const MODES: { id: MapMode; label: string }[] = [
   { id: "map", label: "Map" },
@@ -62,7 +63,8 @@ export default function Eye({
   const [vectorsOn, setVectorsOn] = useState(true);
   const [gridOn, setGridOn] = useState(true);
   const [ringsOn, setRingsOn] = useState(false);
-  const [mapStyle, setMapStyle] = useState<"tactical" | "radar" | "night" | "minimal">("tactical");
+  const [mapStyle, setMapStyle] = useState<MapStyle>("tactical");
+  const [cameraStamp, setCameraStamp] = useState(() => Date.now());
   const [band, setBand] = useState("all");
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [follow, setFollow] = useState(false);
@@ -76,6 +78,7 @@ export default function Eye({
   const [seeking, setSeeking] = useState(false);
   const [aim, setAim] = useState<{ lat: number; lon: number; zoom?: number } | null>(null);
   const [sheet, setSheet] = useState<"track" | "live" | "facts">("track");
+  const [pane, setPane] = useState<"signals" | "inspector">("signals");
   const [sky, setSky] = useState<SkyFeed | null>(null);
   const [wait, setWait] = useState(0);
   const region = EYE_BOXES.find((item) => item.id === box) ?? EYE_BOXES[0];
@@ -129,15 +132,20 @@ export default function Eye({
 
   const frame = picture?.box === box ? picture : null;
   const ships = useMemo(() => laneMarkers(), []);
+  const cameras = useMemo(() => cameraMarkers(), []);
   const visible = useMemo(() => {
     const signals = (frame?.markers ?? []).filter((marker) => layers.has(marker.layer));
-    const rows = layers.has("lane") ? [...signals, ...ships] : signals;
+    const rows = [
+      ...signals,
+      ...(layers.has("lane") ? ships : []),
+      ...(layers.has("camera") ? cameras : []),
+    ];
     return rows.filter((marker) => {
-      if (band !== "all" && "alt" in marker && marker.alt != null && altitudeBand(marker.alt) !== band) return false;
+      if (marker.layer !== "camera" && band !== "all" && "alt" in marker && marker.alt != null && altitudeBand(marker.alt) !== band) return false;
       if (!needleSafe(query, marker as Marker)) return false;
       return true;
     });
-  }, [frame, layers, ships, band, query]);
+  }, [frame, layers, ships, cameras, band, query]);
   useEffect(() => {
     for (const marker of frame?.markers ?? []) {
       if (marker.layer !== "flight" && marker.layer !== "military") continue;
@@ -194,7 +202,12 @@ export default function Eye({
     }
     return lines;
   }, [visible, vectorsOn, hotId, route]);
-  const highlights = visible.filter((marker) => marker.layer !== "flight" && marker.layer !== "satellite" && marker.layer !== "lane").slice(0, 6);
+  const highlights = visible.filter((marker) => marker.layer !== "flight" && marker.layer !== "satellite" && marker.layer !== "lane").slice(0, 8);
+  useEffect(() => {
+    if (!picked || picked.layer !== "camera") return;
+    const timer = window.setInterval(() => setCameraStamp(Date.now()), 20000);
+    return () => window.clearInterval(timer);
+  }, [picked]);
   useEffect(() => {
     if (scope !== "ground") return;
     const q = query.trim();
@@ -224,8 +237,9 @@ export default function Eye({
     };
   }, [query, scope]);
 
-  const needle = query.trim().toLowerCase();
-  const listed = visible.filter((marker) => !needle || `${marker.title} ${marker.detail} ${LAYER_LABEL[marker.layer]}`.toLowerCase().includes(needle)).slice(0, 8);
+  const needle = fold(query.trim());
+  const matched = visible.filter((marker) => !needle || fold(`${marker.title} ${marker.detail} ${LAYER_LABEL[marker.layer]}`).includes(needle));
+  const listed = [...matched.filter((marker) => marker.layer === "camera"), ...matched.filter((marker) => marker.layer !== "camera")].slice(0, 10);
   const worldList = WORLDS.filter((item) => !needle || item.label.toLowerCase().includes(needle));
   const focus = picked ?? (fix ? { id: "fix", layer: "event" as const, title: "Map fix", detail: "A point on the earth", lat: fix.lat, lon: fix.lon } : null);
   const focusText = focus ? formatFix(focus.lat, focus.lon) : null;
@@ -279,8 +293,9 @@ export default function Eye({
   const selectMarker = (marker: Marker) => {
     setPicked(marker);
     setFix(null);
-    setAim({ lat: marker.lat, lon: marker.lon });
+    setAim({ lat: marker.lat, lon: marker.lon, zoom: focusZoom(marker.layer) });
     setSheet("track");
+    setPane("inspector");
     setPanels(true);
   };
 
@@ -292,16 +307,13 @@ export default function Eye({
     setFix(null);
     setAim({ lat: spot.lat, lon: spot.lon, zoom: 12 });
     setSheet("track");
+    setPane("inspector");
     setPanels(true);
     setQuery("");
   };
 
   return (
     <section className="talk eye tracker-screen">
-      <header className="tracker-heading">
-        <p className="eyebrow">{scope === "ground" ? "Ground" : "System"}</p>
-        <h1>Sola Skimer</h1>
-      </header>
       <div className={`eye-stage tracker${panels ? "" : " bare"}`}>
         {scope === "system" ? (
           world === "Sun" ? (
@@ -342,7 +354,13 @@ export default function Eye({
           mapStyle={mapStyle}
           wide={sphere || planet}
           selectedId={picked?.id ?? null}
+          loadingSignals={!frame}
+          camerasOn={layers.has("camera")}
+          flightsOn={layers.has("flight")}
           onHover={(marker) => setHoverId(marker?.id ?? null)}
+          onMapStyle={setMapStyle}
+          onToggleCameras={() => toggle("camera")}
+          onToggleFlights={() => toggle("flight")}
           onMode={(next, nextSphere) => {
             setMode(next);
             setSphere(Boolean(nextSphere));
@@ -352,11 +370,29 @@ export default function Eye({
             setFix({ lat, lon });
             setPicked(null);
             setSheet("track");
+            setPane("inspector");
             setPanels(true);
           }}
         />
         )}
+        {panels ? (
         <div className="tracker-side">
+          <header className="tracker-side-head">
+            <div>
+              <p className="eyebrow">{scope === "ground" ? "Ground" : "System"}</p>
+              <h1>Sola Skimer</h1>
+            </div>
+            <button
+              type="button"
+              className="tracker-toggle"
+              title="Hide the list"
+              aria-label="Hide the list"
+              aria-pressed={true}
+              onClick={() => setPanels(false)}
+            >
+              <PanelLeftClose size={18} strokeWidth={1.75} />
+            </button>
+          </header>
           <div className="tracker-top">
             <div className="segment" role="group" aria-label="View">
               <button type="button" data-active={scope === "system"} onClick={() => setScope("system")}>
@@ -386,14 +422,30 @@ export default function Eye({
                 }}
               />
             </label>
-            <button type="button" className="ghost tracker-leave" title={planet ? "Leave full view" : "Full view"} data-active={planet} onClick={() => onPlanet?.(!planet)}>
-              {planet ? "Leave view" : "Full view"}
-            </button>
-            <p className="map-status" role="status">
-              {seeking ? "Looking up that place" : scope === "ground" ? `${visible.length} signals · ${visible.filter((marker) => marker.layer === "flight").length} aircraft` : reading.label}
-            </p>
+            <div className="tracker-summary">
+              <button type="button" className="ghost tracker-leave" title={planet ? "Leave full view" : "Full view"} data-active={planet} onClick={() => onPlanet?.(!planet)}>
+                {planet ? "Leave view" : "Full view"}
+              </button>
+              <p className="map-status" role="status">
+                {seeking ? "Looking up that place" : scope === "ground" ? `${visible.length} signals · ${visible.filter((marker) => marker.layer === "flight").length} aircraft · ${visible.filter((marker) => marker.layer === "camera").length} cameras` : reading.label}
+              </p>
+            </div>
+            {scope === "ground" ? (
+              <div className="tracker-filters" role="group" aria-label="Signal layers">
+                {ALL_LAYERS.map((layer) => (
+                  <button key={layer} type="button" className="ghost" data-active={layers.has(layer)} onClick={() => toggle(layer)}>
+                    {LAYER_LABEL[layer]}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
-          <div className="tracker-drawer" hidden={!panels}>
+          <div className="tracker-drawer">
+          <div className="segment tracker-panes" role="tablist" aria-label="Sidebar">
+            <button type="button" role="tab" data-active={pane === "signals"} aria-selected={pane === "signals"} onClick={() => setPane("signals")}>Signals</button>
+            <button type="button" role="tab" data-active={pane === "inspector"} aria-selected={pane === "inspector"} onClick={() => setPane("inspector")}>Inspector</button>
+          </div>
+          {pane === "signals" ? (
           <div className="tracker-list">
             <p className="tracker-kicker">{scope === "ground" ? "Signals near you" : "Worlds"}</p>
             {scope === "ground" ? (
@@ -421,7 +473,7 @@ export default function Eye({
                 type="button"
                 className="track-card"
                 data-active={world === item.id}
-                onClick={() => { setScope("system"); setWorld(item.id); setWhen(0); setSheet("track"); }}
+                onClick={() => { setScope("system"); setWorld(item.id); setWhen(0); setSheet("track"); setPane("inspector"); }}
               >
                 <small>{item.kind}</small>
                 <strong>{item.label}</strong>
@@ -429,11 +481,15 @@ export default function Eye({
               </button>
             ))}
           </div>
+          ) : (
           <aside className="tracker-sheet">
-            <div className="segment" role="group" aria-label="Detail">
-              <button type="button" data-active={sheet === "track"} onClick={() => setSheet("track")}>Track</button>
-              <button type="button" data-active={sheet === "live"} onClick={() => setSheet("live")}>Live</button>
-              <button type="button" data-active={sheet === "facts"} onClick={() => setSheet("facts")}>Facts</button>
+            <div className="tracker-inspect-bar">
+              <button type="button" className="ghost" onClick={() => setPane("signals")}>Back to signals</button>
+              <div className="segment" role="group" aria-label="Detail">
+                <button type="button" data-active={sheet === "track"} onClick={() => setSheet("track")}>Track</button>
+                <button type="button" data-active={sheet === "live"} onClick={() => setSheet("live")}>Live</button>
+                <button type="button" data-active={sheet === "facts"} onClick={() => setSheet("facts")}>Facts</button>
+              </div>
             </div>
             {sheet === "track" ? (
               scope === "system" ? (
@@ -463,6 +519,12 @@ export default function Eye({
                   <p className="eyebrow">{picked ? LAYER_LABEL[picked.layer] : "Fix"}</p>
                   <h2>{focus.title}</h2>
                   <p>{focus.detail}</p>
+                  {picked && picked.layer === "camera" && picked.still ? (
+                    <div className="camera-hud">
+                      <img src={cameraStillUrl(picked.still, cameraStamp)} alt={picked.title} />
+                      <p className="note">{picked.credit || "Public camera"} · still image refreshes through the day</p>
+                    </div>
+                  ) : null}
                   {picked && (picked.layer === "flight" || picked.layer === "military") ? (
                     <div className="flight-hud">
                       <strong>Flight inspector</strong>
@@ -476,6 +538,7 @@ export default function Eye({
                       </dl>
                       <p className="note">{route?.found ? "Airport route is from the public callsign standing data." : "This live feed gives position, heading, and track. Filed origin and destination airports are shown only when the public route lookup has them."}</p>
                       <button type="button" className="tracker-go" data-active={follow} onClick={() => setFollow((value) => !value)}>{follow ? "Following" : "Follow aircraft"}</button>
+                      <button type="button" className="tracker-go secondary-go" onClick={() => picked && setAim({ lat: picked.lat, lon: picked.lon, zoom: focusZoom(picked.layer) })}>Focus on map</button>
                     </div>
                   ) : null}
                   <div className="track-pair">
@@ -505,7 +568,7 @@ export default function Eye({
                   <>
                     <div className="tracker-pills">
                       {EYE_BOXES.map((item) => (
-                        <button key={item.id} type="button" className="ghost" data-active={box === item.id} onClick={() => { setBox(item.id); setPicked(null); setFix(null); setAim(null); }}>{item.label}</button>
+                        <button key={item.id} type="button" className="ghost" data-active={box === item.id} onClick={() => { setBox(item.id); setPicked(null); setFix(null); setAim(null); setPane("signals"); }}>{item.label}</button>
                       ))}
                     </div>
                     <div className="tracker-pills">
@@ -527,13 +590,8 @@ export default function Eye({
                       <button type="button" className="ghost" data-active={ringsOn} onClick={() => setRingsOn((value) => !value)}>Range rings</button>
                     </div>
                     <div className="tracker-pills" role="group" aria-label="Map style">
-                      {([
-                        ["tactical", "Tactical dark"],
-                        ["radar", "Radar"],
-                        ["night", "Night"],
-                        ["minimal", "Minimal"],
-                      ] as const).map(([id, label]) => (
-                        <button key={id} type="button" className="ghost" data-active={mapStyle === id} onClick={() => setMapStyle(id)}>{label}</button>
+                      {MAP_STYLES.map((item) => (
+                        <button key={item.id} type="button" className="ghost" data-active={mapStyle === item.id} onClick={() => setMapStyle(item.id)}>{item.label}</button>
                       ))}
                     </div>
                     <div className="tracker-pills" role="group" aria-label="Altitude band">
@@ -546,7 +604,6 @@ export default function Eye({
                         <button key={id} type="button" className="ghost" data-active={band === id} onClick={() => setBand(id)}>{label}</button>
                       ))}
                     </div>
-                    <AppearanceControls compact />
                   </>
                 ) : (
                   <>
@@ -612,32 +669,40 @@ export default function Eye({
                     ))}
                   </ul>
                   <button type="button" className="tracker-go" onClick={() => window.dispatchEvent(new CustomEvent("orion-open", { detail: "stations" }))}>Open Live Streams</button>
-                  <Broadcast kinds={["tv", "radio", "camera"]} />
+                  <p className="note">Public camera feeds are plotted on the map. Click a camera pin to open the still.</p>
                 </>
               )
             ) : null}
+            {!focus && sheet === "track" && scope === "ground" ? <p className="note">Select a signal or map pin to inspect it.</p> : null}
           </aside>
+          )}
           </div>
         </div>
+        ) : (
         <button
           type="button"
-          className="tracker-toggle"
-          title={panels ? "Hide the list" : "Show the list"}
-          aria-label={panels ? "Hide the list" : "Show the list"}
-          aria-pressed={panels}
-          onClick={() => setPanels((open) => !open)}
+          className="tracker-toggle map-toggle"
+          title="Show the list"
+          aria-label="Show the list"
+          aria-pressed={false}
+          onClick={() => setPanels(true)}
         >
           <PanelLeft size={18} strokeWidth={1.75} />
         </button>
+        )}
       </div>
     </section>
   );
 }
 
+function fold(value: string) {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
 function needleSafe(query: string, marker: Marker) {
-  const needle = query.trim().toLowerCase();
+  const needle = fold(query.trim());
   if (!needle) return true;
-  return `${marker.title} ${marker.detail} ${marker.country || ""} ${marker.layer}`.toLowerCase().includes(needle);
+  return fold(`${marker.title} ${marker.detail} ${marker.country || ""} ${marker.layer}`).includes(needle);
 }
 
 function SkyWatch({
