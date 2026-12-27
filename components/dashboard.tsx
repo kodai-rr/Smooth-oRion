@@ -449,29 +449,26 @@ export default function Dashboard({
           </article>
         </div>
 
-        <div className="ops-split">
-          <article className="ops-card">
-            <header>
-              <h2><Radio size={16} /> Continue watching</h2>
-              <button type="button" onClick={() => onOpen("stations")}>Browse</button>
-            </header>
-            {watched.length ? (
-              <ul>
-                {watched.map((item) => (
-                  <li key={item.id}>
-                    <button type="button" onClick={() => onWatch(item.id)}>
-                      <span className="ops-row-copy">
-                        <strong>{item.title}</strong>
-                        <em>{item.group || item.kind || "Live stream"}</em>
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : <p className="ops-note">Play a stream and it will show up here.</p>}
-          </article>
-          <NewsBoard headlines={headlines} clusters={clusters} balance={balance} />
-        </div>
+        <article className="ops-card watch-shelf">
+          <header>
+            <h2><Radio size={16} /> Continue watching</h2>
+            <button type="button" onClick={() => onOpen("stations")}>Browse</button>
+          </header>
+          {watched.length ? (
+            <div className="watch-rail">
+              {watched.map((item) => (
+                <button key={item.id} type="button" className="watch-card" onClick={() => onWatch(item.id)}>
+                  <span className="watch-art" aria-hidden="true"><Radio size={18} /></span>
+                  <span className="ops-row-copy">
+                    <strong>{item.title}</strong>
+                    <em>{item.group || item.kind || "Live stream"}</em>
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : <p className="ops-note">Play a stream and it will show up here.</p>}
+        </article>
+        <NewsBoard headlines={headlines} clusters={clusters} balance={balance} />
 
         {nowPlaying || recentTracks.length ? (
           <article className="ops-card">

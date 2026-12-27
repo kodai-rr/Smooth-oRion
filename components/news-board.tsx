@@ -6,6 +6,32 @@ import { LEANINGS, type Headline, type Leaning, type StoryCluster } from "@/lib/
 
 type Balance = { id: Leaning; label: string; count: number; share: number };
 
+function leanLabel(leaning: Leaning) {
+  return LEANINGS.find((item) => item.id === leaning)?.label || leaning;
+}
+
+function StoryShot({ src, source }: { src?: string; source: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) {
+    return (
+      <span className="news-fallback" aria-hidden="true">
+        <Newspaper size={28} />
+        <em>{source}</em>
+      </span>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 export default function NewsBoard({
   headlines,
   clusters,
@@ -18,15 +44,20 @@ export default function NewsBoard({
   const [leaning, setLeaning] = useState<Leaning | "all">("all");
   const [open, setOpen] = useState("");
   const visible = useMemo(
-    () => headlines.filter((item) => leaning === "all" || item.leaning === leaning).slice(0, 12),
+    () => headlines.filter((item) => leaning === "all" || item.leaning === leaning).slice(0, 13),
     [headlines, leaning],
   );
+  const lead = visible.find((item) => item.image) || visible[0];
+  const rest = visible.filter((item) => item.id !== lead?.id);
 
   return (
     <article className="ops-card news-board">
       <header>
-        <h2><Newspaper size={16} /> World headlines</h2>
-        <span>{headlines.length} stories from {new Set(headlines.map((item) => item.source)).size} outlets</span>
+        <div>
+          <p className="news-kicker">World desk</p>
+          <h2><Newspaper size={18} /> World headlines</h2>
+        </div>
+        <span>{visible.length} of {headlines.length} stories from {new Set(headlines.map((item) => item.source)).size} outlets</span>
       </header>
       <p className="ops-note">Outlet leaning is a coverage label from public ratings. It describes the outlet, not the story.</p>
       <div className="news-balance" aria-label="Coverage balance">
@@ -56,7 +87,10 @@ export default function NewsBoard({
                 <div className="news-compare-grid">
                   {cluster.items.map((item) => (
                     <a key={item.id} href={item.url} target="_blank" rel="noreferrer">
-                      <b data-lean={item.leaning}>{LEANINGS.find((lean) => lean.id === item.leaning)?.label}</b>
+                      <span className="news-compare-shot">
+                        <StoryShot src={item.image} source={item.source} />
+                      </span>
+                      <b data-lean={item.leaning}>{leanLabel(item.leaning)}</b>
                       <strong>{item.source}</strong>
                       <span>{item.title}</span>
                     </a>
@@ -67,19 +101,34 @@ export default function NewsBoard({
           ))}
         </div>
       ) : null}
-      {visible.length ? (
-        <ul>
-          {visible.map((item) => (
-            <li key={item.id}>
-              <a className="ops-headline" href={item.url} target="_blank" rel="noreferrer">
-                <span className="ops-row-copy">
-                  <strong>{item.title}</strong>
-                  <em><b data-lean={item.leaning}>{LEANINGS.find((lean) => lean.id === item.leaning)?.label}</b> {item.source}</em>
-                </span>
-              </a>
-            </li>
-          ))}
-        </ul>
+      {lead ? (
+        <>
+          <a className="news-hero" href={lead.url} target="_blank" rel="noreferrer">
+            <span className="news-hero-shot">
+              <StoryShot src={lead.image} source={lead.source} />
+            </span>
+            <span className="news-hero-copy">
+              <em><b data-lean={lead.leaning}>{leanLabel(lead.leaning)}</b> {lead.source}</em>
+              <strong>{lead.title}</strong>
+              {lead.summary ? <span>{lead.summary}</span> : null}
+            </span>
+          </a>
+          {rest.length ? (
+            <div className="news-grid">
+              {rest.map((item) => (
+                <a key={item.id} className="news-card" href={item.url} target="_blank" rel="noreferrer">
+                  <span className="news-card-shot">
+                    <StoryShot src={item.image} source={item.source} />
+                  </span>
+                  <span className="news-card-copy">
+                    <em><b data-lean={item.leaning}>{leanLabel(item.leaning)}</b> {item.source}</em>
+                    <strong>{item.title}</strong>
+                  </span>
+                </a>
+              ))}
+            </div>
+          ) : null}
+        </>
       ) : <p className="ops-note">Headlines appear here when the news feeds can be reached.</p>}
     </article>
   );
