@@ -8657,7 +8657,7 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
   top: auto;
   bottom: 36px;
   left: 12px;
-  max-width: min(420px, calc(100% - 90px));
+  max-width: min(420px, calc(100% - 72px));
   background: rgba(6, 16, 24, 0.9);
   border: 1px solid rgba(126, 214, 255, 0.18);
   color: #e7f4fb;
@@ -10029,13 +10029,20 @@ html[data-theme="daylight"] .air-chat header button {
 .sola-speed input { width: 100%; accent-color: var(--accent); }
 .app.shell-android .sola-inspect { width: min(240px, calc(100% - 28px)); }
 .app.shell-android .sola-pill { top: 58px; }
-.eye-map .sola-crumb,
-.eye-map .sola-pill { z-index: 6; }
-.eye-map .sola-pill { top: 58px; }
-.eye-map .map-toolbar { top: 12px; max-width: min(520px, calc(100% - 280px)); }
-.eye-map .ground-display {
-  right: 64px;
-  bottom: 16px;
+.eye-map .sola-crumb { z-index: 6; }
+.eye-map .map-toolbar {
+  top: 12px;
+  right: 12px;
+  max-width: calc(100% - 250px);
+}
+.eye-map .eye-zoom button[data-active="true"] {
+  color: var(--accent);
+}
+.eye-map .eye-zoom button[aria-label="3D globe"],
+.eye-map .eye-zoom button[aria-label="2D map"] {
+  font-size: 0.68rem;
+  font-weight: 750;
+  letter-spacing: 0.04em;
 }
 .eye-map[data-projection="globe"] { background: #020814; }
 .eye-map .map-loading { top: 62px; }

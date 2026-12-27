@@ -9,11 +9,13 @@ export function SolaCrumb({
   world,
   onBack,
   onDepth,
+  showPill = true,
 }: {
   depth: SolaDepth;
   world: WorldId;
   onBack: () => void;
   onDepth: (next: SolaDepth) => void;
+  showPill?: boolean;
 }) {
   return (
     <>
@@ -30,7 +32,7 @@ export function SolaCrumb({
           <button type="button" data-active={depth === "ground"} onClick={() => onDepth("ground")}>GND</button>
         </div>
       </div>
-      <div className="sola-pill" aria-live="polite">{locationPill(depth, world)}</div>
+      {showPill ? <div className="sola-pill" aria-live="polite">{locationPill(depth, world)}</div> : null}
     </>
   );
 }

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DOSSIER, geoPoint, helioPoint, jovianMoons, solarReading, WORLDS, worldById, type SkyPoint, type WorldId } from "@/lib/solar";
 import { bodyKindLabel, displayName, type SolaCam, type SolaDepth } from "@/lib/sola-view";
-import { paintWorld, watchWorldMaps } from "./planet-skin";
+import { paintWorld, paintWorldGlow, watchWorldMaps } from "./planet-skin";
 import { SolaCrumb } from "./sola-crumb";
 
 type Hit = { id: WorldId; x: number; y: number; r: number };
@@ -14,7 +14,7 @@ type Fly = { from: Camera; to: Camera; start: number; dur: number };
 const PLANETS = WORLDS.filter((item) => item.id !== "Sun" && item.id !== "Moon");
 const PITCH_3D = 0.92;
 const PITCH_2D = 0.08;
-const DIST_SYS = 12.2;
+const DIST_SYS = 13.1;
 const DIST_OBJ = 2.85;
 
 function clamp(value: number, min: number, max: number) {
@@ -36,7 +36,7 @@ function reducedMotion() {
 function compress(point: SkyPoint): SkyPoint {
   const radius = Math.hypot(point.x, point.y, point.z);
   if (radius < 1e-9) return { x: 0, y: 0, z: 0 };
-  const shown = Math.log(1 + radius * 3.2) * 2.08;
+  const shown = 0.72 + Math.log(1 + radius * 2.6) * 2.28;
   return { x: (point.x / radius) * shown, y: (point.y / radius) * shown, z: (point.z / radius) * shown };
 }
 
@@ -307,12 +307,12 @@ export default function SolarMap({
     const key = `${id}:${Math.round(radius)}:${atlas}`;
     const cached = sprites.current.get(key);
     if (cached) return cached;
-    const span = Math.ceil(radius * 2 + 8);
+    const span = Math.ceil(radius * 2 + 4);
     const off = document.createElement("canvas");
     off.width = span;
     off.height = span;
     const context = off.getContext("2d");
-    if (context) paintWorld(context, span / 2, span / 2, radius, id, 0.7, 0.28);
+    if (context) paintWorld(context, span / 2, span / 2, radius, id, 0.7, 0.28, false);
     sprites.current.set(key, off);
     return off;
   }
@@ -473,13 +473,19 @@ export default function SolarMap({
 
     for (const body of placedBodies) {
       if (body.screen.x < -40 || body.screen.y < -40 || body.screen.x > width + 40 || body.screen.y > height + 40) continue;
+      paintWorldGlow(context, body.screen.x, body.screen.y, body.radius, body.id);
       const image = sprite(body.id, body.radius);
       context.drawImage(image, body.screen.x - image.width / 2, body.screen.y - image.height / 2);
       nextHits.push({ id: body.id, x: body.screen.x, y: body.screen.y, r: Math.max(16, body.radius + 8) });
+      const inner = !focused && (body.id === "Mercury" || body.id === "Venus" || body.id === "Earth" || body.id === "Mars");
+      const outward = inner ? 26 : 0;
+      const awayX = inner ? body.screen.x - sunAt.x : 0;
+      const awayY = inner ? body.screen.y - sunAt.y : 0;
+      const away = Math.hypot(awayX, awayY) || 1;
       nextSpots.push({
         id: body.id,
-        x: body.screen.x,
-        y: body.screen.y + body.radius + (body.id === "Sun" ? 10 : 12),
+        x: body.screen.x + (awayX / away) * outward,
+        y: body.screen.y + body.radius + (body.id === "Sun" ? 12 : 14) + (awayY / away) * outward,
         name: displayName(body.id),
         kind: bodyKindLabel(body.id),
         show: labels,
