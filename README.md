@@ -8,7 +8,7 @@ Smooth Orion 3.0 is a studio you run on your own computer. The packaged release 
 - **Studio.** Ask the linked model, draft a post, and publish to X when that account is connected.
 - **Inbox.** Direct messages and groups saved on this device. Messages are sealed between peers. A chat can translate incoming text. A dropped peer is named with the reason, and that notice can be closed.
 - **Global Chat.** A public room with topics, discussions, Following, Trending, Saved, and My Activity. You can follow a person without sending a friend request. Messages there can be copied by anyone in the room. If a public peer is dropped, the notice gives the reason and stays until you close it.
-- **Live Streams.** Free public television, radio, and cameras. Live subtitles stay with the stream, including a translated line when you pick a language other than English. A stream can carry chat, and a station can be shared as a post.
+- **Live Streams.** Free public television, radio, and cameras in a theater player. Live subtitles stay with the stream, including a translated line when you pick a language other than English. A station can be shared as a post. Chat lives on the Global chat page.
 - **Sola Skimer.** The live solar system and public signals from Earth.
 - **Profile.** A permanent username tied to this device, a profile picture, and a recovery key that stays on this machine until you reveal it.
 - **Account linking.** A model key, X, Google, Spotify, and Grok Bot. Connect X is one sign-in with PKCE. Google linking uses direct OAuth 2.0 + PKCE with no Google SDKs or telemetry. A Grok Bot webhook and an opt-in MCP bridge can be turned on here. Keys stay encrypted on this machine.
@@ -20,7 +20,7 @@ Chat still works if the model, X, Spotify, captions, or the map cannot be reache
 
 ## What 3.0 adds
 
-3.0 keeps the 2.0 studio and adds the current Dashboard log and network ranks, people you follow in Global Chat, Live Streams chat and station posts, Profile and Account linking as separate screens, Preferences, personal relays, device identity, and the disconnect notices that name why a peer left. The Studio screen uses the linked model and X from Account linking.
+3.0 keeps the 2.0 studio and adds the current Dashboard log and network ranks, people you follow in Global Chat, Live Streams station posts, Profile and Account linking as separate screens, Preferences, personal relays, device identity, and the disconnect notices that name why a peer left. The Studio screen uses the linked model and X from Account linking.
 
 ## Why version 1 was taken down
 

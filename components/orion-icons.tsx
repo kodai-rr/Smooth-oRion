@@ -37,7 +37,11 @@ export type OrionIconName =
   | "rocket"
   | "activity"
   | "bell"
-  | "shield";
+  | "shield"
+  | "tv"
+  | "archive"
+  | "commons"
+  | "free";
 
 function Frame({
   name,
@@ -269,7 +273,42 @@ export function OrionIcon({
       <Frame name={name} size={size} className={className}>
         <rect x="4.5" y="9" width="15" height="9.2" rx="2" stroke="currentColor" strokeWidth="1.5" />
         <path d="m8 9 8.4-4.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        <circle cx="9" cy="13.6" r="1.4" fill="currentColor" />
+        <circle className="orion-beacon" cx="9" cy="13.6" r="1.4" fill="currentColor" />
+      </Frame>
+    );
+  }
+  if (name === "tv") {
+    return (
+      <Frame name={name} size={size} className={className}>
+        <rect x="3.8" y="6.4" width="16.4" height="11.2" rx="2.2" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M8.2 19.4h7.6M12 17.6v1.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        <circle className="orion-beacon" cx="17.2" cy="8.6" r="1.15" fill="currentColor" />
+      </Frame>
+    );
+  }
+  if (name === "archive") {
+    return (
+      <Frame name={name} size={size} className={className}>
+        <path d="M5 8.2h14v10.2a1.6 1.6 0 0 1-1.6 1.6H6.6A1.6 1.6 0 0 1 5 18.4V8.2Z" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M4.2 5.4h15.6v2.8H4.2z" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M9.4 12.4h5.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      </Frame>
+    );
+  }
+  if (name === "commons") {
+    return (
+      <Frame name={name} size={size} className={className}>
+        <rect x="4.4" y="7.2" width="10.4" height="8.4" rx="1.6" stroke="currentColor" strokeWidth="1.4" />
+        <rect x="9.2" y="9.4" width="10.4" height="8.4" rx="1.6" stroke="currentColor" strokeWidth="1.4" />
+        <circle className="orion-orbit" cx="12" cy="12" r="9.2" stroke="currentColor" strokeWidth="1.1" opacity="0.45" />
+      </Frame>
+    );
+  }
+  if (name === "free") {
+    return (
+      <Frame name={name} size={size} className={className}>
+        <circle className="orion-orbit" cx="12" cy="12" r="8" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M8.2 12.2 10.8 14.8 16 9.4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
       </Frame>
     );
   }

@@ -205,12 +205,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [watched, setWatched] = useState<WatchedStation[]>([]);
   const [friendOpen, setFriendOpen] = useState<{ room: string; token: number } | null>(null);
   const [shareRooms, setShareRooms] = useState({ public: false, private: false });
-  const [liveChat, setLiveChat] = useState<{
-    lines: { id: string; name: string; text: string; self: boolean; at: number }[];
-    ready: boolean;
-    held: boolean;
-    gifs: Record<string, string>;
-  }>({ lines: [], ready: false, held: false, gifs: {} });
   const [stationOffer, setStationOffer] = useState<{ id: string; from: string } | null>(null);
   const [liveStation, setLiveStation] = useState("");
   const [playToken, setPlayToken] = useState(0);
@@ -1475,7 +1469,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               onOpenDirect={() => go("room")}
               onName={setSmon}
               onRooms={setShareRooms}
-              onLiveChat={setLiveChat}
               onStation={(id, from) => setStationOffer({ id, from })}
               modelReady={Boolean(status?.llm)}
               syncNames={syncNames}
@@ -1494,7 +1487,6 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
               playToken={playToken}
               livePlay={livePlay}
               rooms={shareRooms}
-              liveChat={liveChat}
               floating={phone ? false : floatTv}
               onAir={setTvOn}
               onFloat={phone ? undefined : setFloatTv}
