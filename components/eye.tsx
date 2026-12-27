@@ -10,6 +10,22 @@ import { SEA_LANES, laneMarkers } from "@/lib/lanes";
 import { cometLoop, cometPlace, span as orbitSpan } from "@/lib/kepler";
 import { helioPoint, DOSSIER, WORLDS, solarReading, type WorldId } from "@/lib/solar";
 import { parseSolaQuery, solaSearch, type SolaCam, type SolaDepth } from "@/lib/sola-view";
+import { playZoneCue, safetySoundOn, setSafetySoundOn, unlockSafetyAudio } from "@/lib/safety-audio";
+import {
+  alertExpired,
+  alertFromZone,
+  baselinePicture,
+  causeLabel,
+  dangerColor,
+  formatUpdated,
+  LEVEL_LABEL,
+  nextLiveAlert,
+  shouldShowAlert,
+  zoneById,
+  type SafetyAlert,
+  type SafetyPicture,
+  type SafetyZone,
+} from "@/lib/safety-zones";
 import type { SkyFeed } from "@/lib/sky";
 import EyeMap, { formatFix, type MapMode } from "./eye-map";
 import { PlanetIcon } from "./planet-icon";
@@ -73,9 +89,20 @@ export default function Eye({
   const [follow, setFollow] = useState(false);
   const [route, setRoute] = useState<FlightRoute | null>(null);
   const [trailTick, setTrailTick] = useState(0);
+  const [safetyOn, setSafetyOn] = useState(true);
+  const [safetyPicture, setSafetyPicture] = useState<SafetyPicture>(() => baselinePicture());
+  const [pickedSafety, setPickedSafety] = useState<SafetyZone | null>(null);
+  const [safetyAlert, setSafetyAlert] = useState<SafetyAlert | null>(null);
+  const [soundOn, setSoundOn] = useState(true);
+  const seenLive = useRef(new Set<string>());
+  const livePrimed = useRef(false);
   const trailBook = useRef(new Map<string, TrackPoint[]>());
   useEffect(() => {
     if (document.querySelector(".app.shell-android")) setPanels(false);
+    setSoundOn(safetySoundOn());
+    const unlock = () => unlockSafetyAudio();
+    window.addEventListener("pointerdown", unlock, { once: true });
+    return () => window.removeEventListener("pointerdown", unlock);
   }, []);
   const [places, setPlaces] = useState<{ name: string; detail: string; lat: number; lon: number }[]>([]);
   const [seeking, setSeeking] = useState(false);
@@ -102,6 +129,52 @@ export default function Eye({
     if (boxReady.current) setCameraTick((value) => value + 1);
     boxReady.current = true;
   }, [box]);
+
+  useEffect(() => {
+    if (scope !== "ground") return;
+    let cancelled = false;
+    const pull = async () => {
+      try {
+        const response = await fetch("/api/safety", { cache: "no-store" });
+        if (!response.ok) return;
+        const next = (await response.json()) as SafetyPicture;
+        if (cancelled || !Array.isArray(next.zones)) return;
+        setSafetyPicture(next);
+        setPickedSafety((current) => (current ? next.zones.find((zone) => zone.id === current.id) ?? current : current));
+        if (!livePrimed.current) {
+          for (const zone of next.zones) if (zone.live && zone.level === "danger") seenLive.current.add(zone.id);
+          livePrimed.current = true;
+        } else {
+          const live = nextLiveAlert(seenLive.current, next.zones);
+          for (const zone of next.zones) if (zone.live && zone.level === "danger") seenLive.current.add(zone.id);
+          if (live) {
+            setSafetyAlert(live);
+            const zone = next.zones.find((item) => item.id === live.zoneId);
+            if (zone) playZoneCue(zone);
+          }
+        }
+      } catch {
+        /* Baseline zones already render if the live picture is late. */
+      }
+    };
+    void pull();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      void pull();
+    }, 120_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [scope]);
+
+  useEffect(() => {
+    if (!safetyAlert) return;
+    const timer = window.setTimeout(() => {
+      setSafetyAlert((current) => (alertExpired(current) ? null : current));
+    }, 8200);
+    return () => window.clearTimeout(timer);
+  }, [safetyAlert]);
 
   useEffect(() => {
     let cancelled = false;
@@ -300,7 +373,24 @@ export default function Eye({
     });
   }
 
+  const selectSafety = (id: string) => {
+    const zone = zoneById(safetyPicture.zones, id);
+    if (!zone) return;
+    unlockSafetyAudio();
+    playZoneCue(zone);
+    setPickedSafety(zone);
+    setPicked(null);
+    setFix(null);
+    setAim({ lat: zone.lat, lon: zone.lon, zoom: zone.live ? 5 : 4 });
+    setCameraTick((value) => value + 1);
+    setSheet("track");
+    setPane("inspector");
+    setPanels(true);
+    if (shouldShowAlert(zone)) setSafetyAlert(alertFromZone(zone));
+  };
+
   const selectMarker = (marker: Marker) => {
+    setPickedSafety(null);
     setPicked(marker);
     setFix(null);
     setAim({ lat: marker.lat, lon: marker.lon, zoom: focusZoom(marker.layer) });
@@ -445,9 +535,22 @@ export default function Eye({
             setSphere(Boolean(nextSphere));
           }}
           onSelect={selectMarker}
+          safetyOn={safetyOn}
+          safetyZones={safetyPicture.zones}
+          selectedSafetyId={pickedSafety?.id ?? null}
+          soundOn={soundOn}
+          safetyAlert={safetyAlert}
+          onToggleSafety={() => setSafetyOn((value) => !value)}
+          onToggleSound={() => {
+            unlockSafetyAudio();
+            setSoundOn((value) => setSafetySoundOn(!value));
+          }}
+          onSelectZone={selectSafety}
+          onDismissAlert={() => setSafetyAlert(null)}
           onFix={(lat, lon) => {
             setFix({ lat, lon });
             setPicked(null);
+            setPickedSafety(null);
             setSheet("track");
             setPane("inspector");
             setPanels(true);
@@ -527,6 +630,7 @@ export default function Eye({
                     {LAYER_LABEL[layer]}
                   </button>
                 ))}
+                <button type="button" className="ghost" data-active={safetyOn} onClick={() => setSafetyOn((value) => !value)}>Safety Zones</button>
               </div>
             ) : null}
           </div>
@@ -548,6 +652,14 @@ export default function Eye({
                 </button>
               ))}
               {seeking && places.length === 0 ? <p className="note">Looking up that place.</p> : null}
+              {safetyOn ? safetyPicture.zones.filter((zone) => zone.level !== "safe").slice(0, 6).map((zone) => (
+                <button key={zone.id} type="button" className="track-card" data-active={pickedSafety?.id === zone.id} onClick={() => selectSafety(zone.id)}>
+                  <small>{LEVEL_LABEL[zone.level]}</small>
+                  <strong>{zone.name}</strong>
+                  <span className="track-route" aria-hidden="true"><i style={{ background: dangerColor(zone.level) }} /><b /></span>
+                  <em>{causeLabel(zone.cause)}</em>
+                </button>
+              )) : null}
               {listed.length ? listed.map((marker) => (
                 <button key={marker.id} type="button" className="track-card" data-active={picked?.id === marker.id} onClick={() => selectMarker(marker)}>
                   <small>{LAYER_LABEL[marker.layer]}</small>
@@ -603,6 +715,20 @@ export default function Eye({
                     <div><dt>Orbit</dt><dd>{reading.periodDays ? `${reading.periodDays.toFixed(1)} d` : "Reference"}</dd></div>
                   </dl>
                   <SkyWatch sky={sky} comets={cometMarks} satellites={frame?.counts.satellite ?? 0} />
+                </>
+              ) : pickedSafety ? (
+                <>
+                  <p className="eyebrow">Safety zone</p>
+                  <h2>{pickedSafety.name}</h2>
+                  <p className="safety-badge" data-level={pickedSafety.level}>{LEVEL_LABEL[pickedSafety.level]}</p>
+                  <dl className="fix">
+                    <div><dt>Cause of danger</dt><dd>{causeLabel(pickedSafety.cause)}</dd></div>
+                    <div><dt>Last updated</dt><dd>{formatUpdated(pickedSafety.updatedAt)}</dd></div>
+                    <div><dt>Public source</dt><dd>{pickedSafety.source}</dd></div>
+                    <div><dt>Danger level</dt><dd>{pickedSafety.level}</dd></div>
+                  </dl>
+                  <p>{pickedSafety.summary}</p>
+                  <p className="note">Zones combine live public feeds with a built-in regional baseline. They are not official government travel advice.</p>
                 </>
               ) : focus && focusText ? (
                 <>
@@ -766,7 +892,7 @@ export default function Eye({
                 </>
               )
             ) : null}
-            {!focus && sheet === "track" && scope === "ground" ? <p className="note">Select a signal or map pin to inspect it.</p> : null}
+            {!focus && !pickedSafety && sheet === "track" && scope === "ground" ? <p className="note">Select a signal, safety zone, or map pin to inspect it.</p> : null}
           </aside>
           )}
           </div>

@@ -7,7 +7,7 @@ import { AIRGAP_EVENT, localOnlyOn, setLocalOnly } from "@/lib/airgap";
 function explain(host: string, route: string) {
   if (route.startsWith("/api/news") || /rss|feeds\.|nytimes|guardian|bbc|npr/.test(host)) return "Headline check";
   if (route.startsWith("/api/update") || host.includes("github")) return "Release check";
-  if (route.startsWith("/api/eye") || route.startsWith("/api/sky") || /opensky|adsb/.test(host)) return "Sky picture";
+  if (route.startsWith("/api/eye") || route.startsWith("/api/sky") || route.startsWith("/api/safety") || /opensky|adsb|gdelt|usgs|gdacs|reliefweb/.test(host)) return "Sky picture";
   if (route.startsWith("/api/stations") || route.startsWith("/api/tile")) return "Live streams or maps";
   if (host) return `Call to ${host}`;
   return "Local app call";

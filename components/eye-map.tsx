@@ -22,8 +22,10 @@ import {
   type MapStyleJson,
 } from "@/lib/map-tiles";
 import { groundMaxPitch, groundMinZoom, groundProjection, groundSky } from "@/lib/sola-ground";
+import { causeLabel, dangerColor, zonesToGeoJSON, type SafetyAlert, type SafetyZone } from "@/lib/safety-zones";
 import type { SolaCam, SolaDepth } from "@/lib/sola-view";
 import { LEGEND, LegendMark, drawFa, iconFor, iconTurn, inkFor } from "./eye-icons";
+import { SafetyOverlay } from "./safety-overlay";
 import { SolaCrumb } from "./sola-crumb";
 
 const CAMERA_POP = { width: 260, height: 292 };
@@ -143,8 +145,29 @@ function gridCollection(zoom: number) {
 }
 
 function ensureOverlays(map: MapLibreMap) {
-  if (map.getSource("sola-routes")) return;
   const empty = { type: "FeatureCollection" as const, features: [] };
+  if (!map.getSource("sola-safety")) {
+    map.addSource("sola-safety", { type: "geojson", data: empty });
+    map.addLayer({
+      id: "sola-safety-fill",
+      type: "fill",
+      source: "sola-safety",
+      paint: { "fill-color": ["get", "color"], "fill-opacity": 0.28 },
+    });
+    map.addLayer({
+      id: "sola-safety-glow",
+      type: "line",
+      source: "sola-safety",
+      paint: { "line-color": ["get", "color"], "line-width": 6, "line-opacity": 0.42, "line-blur": 2.2 },
+    });
+    map.addLayer({
+      id: "sola-safety-line",
+      type: "line",
+      source: "sola-safety",
+      paint: { "line-color": ["get", "color"], "line-width": 1.8, "line-opacity": 0.95 },
+    });
+  }
+  if (map.getSource("sola-routes")) return;
   map.addSource("sola-routes", { type: "geojson", data: empty });
   map.addSource("sola-trails", { type: "geojson", data: empty });
   map.addSource("sola-vectors", { type: "geojson", data: empty });
@@ -279,6 +302,15 @@ export default function EyeMap({
   onSolaCam,
   onSolaBack,
   onSolaDepth,
+  safetyOn = false,
+  safetyZones = [],
+  selectedSafetyId = null,
+  soundOn = true,
+  safetyAlert = null,
+  onToggleSafety,
+  onToggleSound,
+  onSelectZone,
+  onDismissAlert,
 }: {
   mode: MapMode;
   center: { lat: number; lon: number; zoom?: number };
@@ -310,6 +342,15 @@ export default function EyeMap({
   onSolaCam?: (next: SolaCam) => void;
   onSolaBack?: () => void;
   onSolaDepth?: (next: SolaDepth) => void;
+  safetyOn?: boolean;
+  safetyZones?: SafetyZone[];
+  selectedSafetyId?: string | null;
+  soundOn?: boolean;
+  safetyAlert?: SafetyAlert | null;
+  onToggleSafety?: () => void;
+  onToggleSound?: () => void;
+  onSelectZone?: (id: string) => void;
+  onDismissAlert?: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const canvasHost = useRef<HTMLDivElement>(null);
@@ -335,7 +376,11 @@ export default function EyeMap({
   const onHoverRef = useRef(onHover);
   const onFixRef = useRef(onFix);
   const onFollowReleaseRef = useRef(onFollowRelease);
+  const safetyOnRef = useRef(safetyOn);
+  const onSelectZoneRef = useRef(onSelectZone);
   followRef.current = follow;
+  safetyOnRef.current = safetyOn;
+  onSelectZoneRef.current = onSelectZone;
   styleRef.current = mapStyle;
   camRef.current = solaCam;
   centerRef.current = center;
@@ -477,7 +522,19 @@ export default function EyeMap({
       map.on("mouseout", () => setCursor(null));
       map.on("click", (event) => {
         const target = event.originalEvent.target;
-        if (target instanceof Element && target.closest(".pin, .camera-pop, .map-toolbar, .eye-zoom, .eye-legend, .sola-crumb, .sola-pill, .sola-display, .sola-display-toggle")) return;
+        if (target instanceof Element && target.closest(".pin, .camera-pop, .map-toolbar, .eye-zoom, .eye-legend, .sola-crumb, .sola-pill, .sola-display, .sola-display-toggle, .safety-alert, .safety-sound")) return;
+        if (safetyOnRef.current && map?.getLayer("sola-safety-fill")) {
+          const hits = map.queryRenderedFeatures(event.point, { layers: ["sola-safety-fill"] });
+          const ranked = [...hits].sort((left, right) => {
+            const rank = (value: unknown) => (value === "danger" ? 2 : value === "caution" ? 1 : 0);
+            return rank(right.properties?.level) - rank(left.properties?.level);
+          });
+          const id = ranked[0]?.properties?.id;
+          if (typeof id === "string") {
+            onSelectZoneRef.current?.(id);
+            return;
+          }
+        }
         onFixRef.current(event.lngLat.lat, wrapLon(event.lngLat.lng));
       });
     })();
@@ -518,7 +575,13 @@ export default function EyeMap({
     (map.getSource("sola-trails") as GeoJSONSource | undefined)?.setData(lineCollection(trails));
     (map.getSource("sola-vectors") as GeoJSONSource | undefined)?.setData(vectorCollection(vectors));
     (map.getSource("sola-grid") as GeoJSONSource | undefined)?.setData(mode === "scan" || showGrid ? gridCollection(view.zoom) : { type: "FeatureCollection", features: [] });
-  }, [ready, routes, trails, vectors, showGrid, mode, view.zoom]);
+    (map.getSource("sola-safety") as GeoJSONSource | undefined)?.setData(safetyOn ? zonesToGeoJSON(safetyZones) : { type: "FeatureCollection", features: [] });
+    if (map.getLayer("sola-safety-fill")) {
+      map.setLayoutProperty("sola-safety-fill", "visibility", safetyOn ? "visible" : "none");
+      map.setLayoutProperty("sola-safety-glow", "visibility", safetyOn ? "visible" : "none");
+      map.setLayoutProperty("sola-safety-line", "visibility", safetyOn ? "visible" : "none");
+    }
+  }, [ready, routes, trails, vectors, showGrid, mode, view.zoom, safetyOn, safetyZones]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -628,8 +691,11 @@ export default function EyeMap({
       data-follow={follow ? "1" : "0"}
       data-cam={solaCam}
       data-projection={groundProjection(solaCam)}
+      data-safety={safetyOn ? "1" : "0"}
+      data-safety-zone={selectedSafetyId ?? ""}
     >
       <div ref={canvasHost} className="eye-map-canvas" />
+      <SafetyOverlay map={ready ? mapRef.current : null} zones={safetyZones} active={Boolean(safetyOn && ready)} />
       {onSolaBack && onSolaDepth ? (
         <SolaCrumb depth="ground" world="Earth" onBack={onSolaBack} onDepth={onSolaDepth} showPill={false} />
       ) : null}
@@ -647,12 +713,25 @@ export default function EyeMap({
             {item.label}
           </li>
         ))}
+        {safetyOn ? (
+          <>
+            <li><i className="safety-swatch" style={{ background: dangerColor("safe") }} /> Safe</li>
+            <li><i className="safety-swatch" style={{ background: dangerColor("caution") }} /> Caution</li>
+            <li><i className="safety-swatch" style={{ background: dangerColor("danger") }} /> Danger</li>
+          </>
+        ) : null}
       </ul>
       <div className="map-toolbar" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()}>
         {onToggleFlights || onToggleCameras ? (
           <div className="map-layers" role="group" aria-label="Map layers">
             {onToggleFlights ? <button type="button" data-active={flightsOn} onClick={onToggleFlights}>Flights</button> : null}
             {onToggleCameras ? <button type="button" data-active={camerasOn} onClick={onToggleCameras}>Cameras</button> : null}
+            {onToggleSafety ? <button type="button" data-active={safetyOn} onClick={onToggleSafety}>Safety Zones</button> : null}
+          </div>
+        ) : null}
+        {onToggleSound ? (
+          <div className="map-layers safety-sound" role="group" aria-label="Sound and alerts">
+            <button type="button" data-active={soundOn} aria-pressed={soundOn} onClick={onToggleSound}>{soundOn ? "Sound" : "Muted"}</button>
           </div>
         ) : null}
         {onMapStyle ? (
@@ -664,6 +743,15 @@ export default function EyeMap({
         ) : null}
       </div>
       {loadingSignals ? <p className="map-loading" role="status">Loading live signals</p> : null}
+      {safetyAlert ? (
+        <aside className="safety-alert" data-level={safetyAlert.level} role="status">
+          <div>
+            <strong>{safetyAlert.name}</strong>
+            <span>{safetyAlert.level === "danger" ? "High danger" : safetyAlert.level === "caution" ? "Caution" : "Safe"} · {causeLabel(safetyAlert.cause)}</span>
+          </div>
+          <button type="button" aria-label="Dismiss safety alert" onClick={onDismissAlert}><X size={16} strokeWidth={1.75} /></button>
+        </aside>
+      ) : null}
       {cameraOpen && cameraPop ? (
         <aside
           ref={popRef}

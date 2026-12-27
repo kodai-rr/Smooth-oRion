@@ -1,5 +1,6 @@
 import { captionFromAudio, captionKeys } from "@/lib/captions";
 import { eyePicture } from "@/lib/eye";
+import { safetyPicture } from "@/lib/safety-feed";
 import { isCatalogId, listChannels, resolveChannel, type CatalogSource } from "@/lib/iptv";
 import { completeChat } from "@/lib/llm";
 import { modelLabel, modelTier, PROVIDER_IDS, safeModel, safeProvider, type ProviderId } from "@/lib/models";
@@ -278,6 +279,9 @@ async function handleApi(url: URL, init?: RequestInit) {
   }
   if (path === "/api/eye") {
     try { return json(await eyePicture(url.searchParams.get("box"))); } catch (error) { return json({ error: error instanceof Error ? error.message : "The eye is unavailable." }, 502); }
+  }
+  if (path === "/api/safety") {
+    try { return json(await safetyPicture(false)); } catch { return json(await safetyPicture(true)); }
   }
   if (path === "/api/place") return json({ places: await places(url.searchParams.get("q") || "") });
   if (path === "/api/street") return json(await street(url));
