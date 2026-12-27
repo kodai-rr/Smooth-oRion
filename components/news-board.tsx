@@ -47,10 +47,12 @@ export default function NewsBoard({
 }) {
   const [leaning, setLeaning] = useState<Leaning | "all">("all");
   const [open, setOpen] = useState("");
-  const visible = useMemo(
-    () => headlines.filter((item) => leaning === "all" || item.leaning === leaning).slice(0, 13),
+  const [showAll, setShowAll] = useState(false);
+  const filtered = useMemo(
+    () => headlines.filter((item) => leaning === "all" || item.leaning === leaning),
     [headlines, leaning],
   );
+  const visible = showAll ? filtered.slice(0, 24) : filtered.slice(0, 7);
   const lead = visible.find((item) => item.image) || visible[0];
   const rest = visible.filter((item) => item.id !== lead?.id);
 
@@ -61,7 +63,7 @@ export default function NewsBoard({
           <p className="news-kicker">World desk</p>
           <h2><Newspaper size={18} /> World headlines</h2>
         </div>
-        <span>{visible.length} of {headlines.length} stories from {new Set(headlines.map((item) => item.source)).size} outlets</span>
+        <span>{visible.length} of {filtered.length} matching stories from {new Set(headlines.map((item) => item.source)).size} outlets</span>
       </header>
       <p className="ops-note">Outlet leaning is a coverage label from public ratings. It describes the outlet, not the story.</p>
       <div className="news-balance" aria-label="Coverage balance">
@@ -72,17 +74,18 @@ export default function NewsBoard({
         ))}
       </div>
       <div className="news-filters" role="group" aria-label="Filter by leaning">
-        <button type="button" data-active={leaning === "all" ? "true" : "false"} onClick={() => setLeaning("all")}>All</button>
+        <button type="button" data-active={leaning === "all" ? "true" : "false"} onClick={() => { setLeaning("all"); setShowAll(false); }}>All</button>
         {LEANINGS.map((item) => (
-          <button key={item.id} type="button" data-lean={item.id} data-active={leaning === item.id ? "true" : "false"} onClick={() => setLeaning(item.id)}>
+          <button key={item.id} type="button" data-lean={item.id} data-active={leaning === item.id ? "true" : "false"} onClick={() => { setLeaning(item.id); setShowAll(false); }}>
             {item.label}
           </button>
         ))}
       </div>
+      <div className="news-scroll">
       {clusters.length ? (
         <div className="news-compare">
           <h3>Same story, different framing</h3>
-          {clusters.map((cluster) => (
+          {clusters.slice(0, 4).map((cluster) => (
             <section key={cluster.id}>
               <button type="button" aria-expanded={open === cluster.id} onClick={() => setOpen((value) => value === cluster.id ? "" : cluster.id)}>
                 {cluster.title}
@@ -144,6 +147,12 @@ export default function NewsBoard({
           ) : null}
         </>
       ) : <p className="ops-note">{paused ? "Local-only mode is on. Headlines stay paused until you turn it off in Glass Box." : "Headlines appear here when the news feeds can be reached."}</p>}
+      </div>
+      {filtered.length > 7 ? (
+        <button type="button" className="news-more" onClick={() => setShowAll((value) => !value)}>
+          {showAll ? "Show fewer stories" : `Show more stories (${Math.min(filtered.length, 24) - 7} more)`}
+        </button>
+      ) : null}
     </article>
   );
 }
