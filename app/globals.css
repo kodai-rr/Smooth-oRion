@@ -5161,6 +5161,7 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
 .ops-activity li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 8px 0; font-size: 0.8rem; }
 .ops-activity time { color: var(--dashboard-muted); font-size: 0.74rem; white-space: nowrap; }
 .ops-activity li span { min-width: 0; overflow-wrap: anywhere; }
+.ops-log { min-width: 0; overflow: hidden; }
 .ops-log header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .ops-log-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .ops-log header h2 { font-family: var(--font-brand), Orbitron, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; font-size: 0.78rem; }
@@ -5182,13 +5183,17 @@ a.primary, a.secondary { display: inline-flex; align-items: center; justify-cont
   display: grid;
   gap: 6px;
   max-height: 420px;
-  overflow: auto;
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .ops-log-list li {
   display: grid;
   grid-template-columns: 118px 52px 78px minmax(0, 1fr);
   gap: 10px;
   align-items: start;
+  min-width: 0;
+  max-width: 100%;
   padding: 8px 10px;
   border: 1px solid rgba(126, 214, 255, 0.12);
   border-radius: 4px;
@@ -8179,6 +8184,8 @@ select {
   grid-template-columns: 118px 52px 78px minmax(0, 1fr);
   gap: 10px;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
@@ -8186,7 +8193,12 @@ select {
   text-align: left;
   align-items: start;
 }
-.ops-log-row strong, .ops-log-row small { white-space: normal; overflow: visible; text-overflow: unset; }
+.ops-log-row strong, .ops-log-row small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ops-card .ops-log-list li button.ops-log-row > span {
   width: auto;
   height: auto;
@@ -8202,7 +8214,7 @@ select {
 .news-board .ops-row-copy strong { white-space: normal; }
 .ops-log-detail div { padding: 8px; border-radius: 10px; background: #071820; }
 .ops-log-detail dt { color: #9eb6c6; font-size: 0.72rem; }
-.ops-log-detail dd { margin: 2px 0 0; color: #f4fbff; overflow-wrap: anywhere; }
+.ops-log-detail dd { margin: 2px 0 0; color: #f4fbff; overflow-wrap: anywhere; word-break: break-all; }
 .setup-card button, .link-tile { position: relative; z-index: 2; pointer-events: auto; }
 .stage, .account, .ops, .desk { animation: orion-enter 180ms ease both; }
 button, .link-tile, .news-filters button { transition: transform 120ms ease, opacity 120ms ease, border-color 120ms ease, background-color 120ms ease; }

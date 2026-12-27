@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { ADDRESS_SCHEME } from "@/lib/pqc-address";
 import { rememberClient } from "@/lib/pqc-keyring";
 import { UPDATE_REPO } from "@/lib/update-source";
+import { cachedUpdateStatus } from "@/lib/update-check";
 import { applyRelease, updateStatus } from "@/lib/updates";
 import { crossSite, limited, localHost } from "@/lib/security";
 
@@ -9,7 +10,8 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   rememberClient(request);
-  const status = await updateStatus();
+  const force = new URL(request.url).searchParams.get("force") === "1";
+  const status = await cachedUpdateStatus(() => updateStatus(), force);
   // Network addresses are sealed with ADDRESS_SCHEME. The check response carries it; the screen does not.
   return NextResponse.json({ ...status, scheme: ADDRESS_SCHEME }, { headers: { "Cache-Control": "no-store" } });
 }

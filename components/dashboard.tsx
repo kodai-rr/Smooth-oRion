@@ -9,7 +9,7 @@ import { binOverLimit, clearTempAndCache, formatStore, measureAppStorage, STORAG
 import { loadFriends, loadGroups, loadPortraits, readChat, type KeptFriend, type KeptGroup } from "@/lib/chat-keep";
 import { smonHandle } from "@/lib/smon";
 import { loadDashEvents, loadPeerSamples, noteDashEvent, type DashEvent, type PeerSample } from "@/lib/dash-live";
-import { ACTIVITY_EVENT, activityAutosaveOn, downloadActivityCsv, downloadActivityLog, loadActivityLog, pullServerTraces, setActivityAutosave, type ActivityEntry } from "@/lib/activity-log";
+import { ACTIVITY_EVENT, activityAutosaveOn, downloadActivityCsv, downloadActivityLog, isFrameworkNoise, loadActivityLog, pullServerTraces, setActivityAutosave, type ActivityEntry } from "@/lib/activity-log";
 import { TOPIC_LABEL, loadDiscussions, loadFollowed, loadGone, loadHidden, loadPrivacy, type Discussion, type Topic } from "@/lib/global-chat";
 import { loadFollowedPeople } from "@/lib/follow-people";
 import { measureLiveNetwork, probeNat, type LiveRoom, type QualityRank } from "@/lib/net-measure";
@@ -529,6 +529,7 @@ export default function Dashboard({
           {log.length ? (
             <ol className="ops-log-list">
               {log.slice().reverse().filter((item) => {
+                if (isFrameworkNoise(item.route || "", `${item.text} ${item.detail}`)) return false;
                 const hay = `${item.text} ${item.detail} ${item.host || ""} ${item.route || ""} ${item.ip || ""}`.toLowerCase();
                 if (logQuery.trim() && !hay.includes(logQuery.trim().toLowerCase())) return false;
                 if (logKind !== "all" && item.kind !== logKind) return false;

@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   activityAutosaveOn,
   activityLogDownload,
+  isFrameworkNoise,
   loadActivityLog,
   noteActivity,
   resetActivityLogForTests,
@@ -92,4 +93,11 @@ test("network rows keep host, status, and duration without a secret", () => {
   assert.equal(row?.status, 200);
   assert.equal(row?.ms, 84);
   assert.equal(JSON.stringify(row).includes("Bearer"), false);
+});
+
+test("framework static and RSC fetches stay out of the activity log", () => {
+  assert.equal(isFrameworkNoise("/_next/static/webpack abc", "GET localhost/_next/static/webpack"), true);
+  assert.equal(isFrameworkNoise("/?_rsc=miJR7yIJ5Lpl", "GET localhost/?_rsc=miJR7yIJ5Lpl"), true);
+  assert.equal(isFrameworkNoise("/api/update", "GET localhost/api/update"), false);
+  assert.equal(isFrameworkNoise("/api/news", "GET localhost/api/news"), false);
 });

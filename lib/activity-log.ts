@@ -308,6 +308,14 @@ function placeOf(value: string) {
   }
 }
 
+export function isFrameworkNoise(route = "", text = "") {
+  const hay = `${route} ${text}`;
+  if (/(^|[\s/])_next\//.test(hay) || hay.includes("/_next/") || route.startsWith("/_next/")) return true;
+  if (/[?&]_rsc=/.test(hay) || hay.includes("_rsc=")) return true;
+  if (hay.includes("__next") || hay.includes("webpack-hmr") || hay.includes("/_next/static")) return true;
+  return false;
+}
+
 export function bindNetworkCapture() {
   if (typeof window === "undefined" || networked || typeof window.fetch !== "function") return;
   networked = true;
@@ -317,7 +325,7 @@ export function bindNetworkCapture() {
     const href = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const method = (init?.method || (typeof input === "object" && "method" in input ? input.method : "GET") || "GET").toUpperCase();
     const place = placeOf(href);
-    if (place.route.startsWith("/api/net-log") || place.route.startsWith("/api/session") || place.route.startsWith("/_next/")) return original(input, init);
+    if (place.route.startsWith("/api/net-log") || place.route.startsWith("/api/session") || isFrameworkNoise(place.route, href)) return original(input, init);
     try {
       const response = await original(input, init);
       noteActivity({
@@ -361,6 +369,7 @@ export async function pullServerTraces() {
     for (const trace of body?.traces || []) {
       if (!trace?.id || seenTraces.has(trace.id)) continue;
       seenTraces.add(trace.id);
+      if (isFrameworkNoise(trace.route, `${trace.host}${trace.route}`)) continue;
       noteActivity({
         kind: "network",
         dir: "out",

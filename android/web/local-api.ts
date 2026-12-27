@@ -4,6 +4,7 @@ import { isCatalogId, listChannels, resolveChannel, type CatalogSource } from "@
 import { completeChat } from "@/lib/llm";
 import { modelLabel, modelTier, PROVIDER_IDS, safeModel, safeProvider, type ProviderId } from "@/lib/models";
 import { loadHeadlines } from "@/lib/news";
+import { cachedUpdateStatus } from "@/lib/update-check";
 import { allowedGifUrl, GIF_BYTES } from "@/lib/reaction";
 import { skyFeed } from "@/lib/sky";
 import { bump, emptyStats } from "@/lib/stats";
@@ -269,7 +270,10 @@ async function handleApi(url: URL, init?: RequestInit) {
   if (path === "/api/street") return json(await street(url));
   if (path === "/api/reactions") return json({ gifs: await gifs(url.searchParams.get("q") || "reaction") });
   if (path === "/api/tile") return tile(url);
-  if (path === "/api/update" && method === "GET") return updateStatus();
+  if (path === "/api/update" && method === "GET") {
+    const force = url.searchParams.get("force") === "1";
+    return json(await cachedUpdateStatus(() => updateStatus(), force));
+  }
   if (path === "/api/update" && method === "POST") return installUpdate(init);
   if (path === "/api/grok" && method === "POST") return grok(data, init);
   if (path === "/api/captions" && method === "POST") return captions(data, init);
@@ -321,11 +325,11 @@ async function updateStatus() {
   try {
     const list = await releases();
     const latest = list.find((item) => newer(item.tag, current)) ?? null;
-    return json({ current, latest, releases: list.slice(0, 5), updateAvailable: Boolean(latest), repo: UPDATE_REPO, scheme: ADDRESS_SCHEME });
+    return { current, latest, releases: list.slice(0, 5), updateAvailable: Boolean(latest), repo: UPDATE_REPO, scheme: ADDRESS_SCHEME };
   } catch (error) {
     const raw = error instanceof Error ? error.message : "";
     const message = !raw || raw === "fetch failed" || raw === "Failed to fetch" ? "Could not reach GitHub" : raw;
-    return json({ current, latest: null, releases: [], updateAvailable: false, error: message, repo: UPDATE_REPO, scheme: ADDRESS_SCHEME });
+    return { current, latest: null, releases: [], updateAvailable: false, error: message, repo: UPDATE_REPO, scheme: ADDRESS_SCHEME };
   }
 }
 

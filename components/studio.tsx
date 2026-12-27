@@ -20,6 +20,35 @@ import { smonHandle } from "@/lib/smon";
 import { dragPane, keepPane, readPane } from "@/lib/pane-resize";
 import { noteDashEvent, recordPeers } from "@/lib/dash-live";
 import { bindActivityAutosave, bindActivityCapture, bindNetworkCapture, noteActivity } from "@/lib/activity-log";
+import { markAutoUpdateCheck, shouldSkipAutoUpdateCheck } from "@/lib/update-check";
+
+type UpdateSnapshot = {
+  current: string;
+  updateAvailable: boolean;
+  scheme?: string;
+  error?: string;
+  latest: { tag: string; name: string; notes: string; url: string; publishedAt?: string } | null;
+  releases?: { tag: string; name: string; notes: string; url: string; publishedAt?: string }[];
+};
+
+let updateFlight: Promise<UpdateSnapshot> | null = null;
+let updateMemo: UpdateSnapshot | null = null;
+
+async function loadUpdateSnapshot(force: boolean) {
+  if (!force && updateFlight) return updateFlight;
+  if (!force && updateMemo && shouldSkipAutoUpdateCheck()) return updateMemo;
+  const task = (async () => {
+    const response = await fetch(force ? "/api/update?force=1" : "/api/update", { cache: "no-store" });
+    const body = (await response.json()) as UpdateSnapshot;
+    updateMemo = body;
+    if (!force) markAutoUpdateCheck();
+    return body;
+  })().finally(() => {
+    if (updateFlight === task) updateFlight = null;
+  });
+  updateFlight = task;
+  return task;
+}
 import { guessMainLang, loadMainLang, saveMainLang } from "@/lib/app-lang";
 import { DM_COUNT_EVENT, POST_COUNT_EVENT, postCounts } from "@/lib/post-counts";
 import { TRANSLATE_LANGS } from "@/lib/live-translation/languages";
@@ -174,14 +203,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   const [mainLang, setMainLang] = useState("en");
   const [needLang, setNeedLang] = useState(false);
   const [smon, setSmon] = useState("");
-  const [updateInfo, setUpdateInfo] = useState<{
-    current: string;
-    updateAvailable: boolean;
-    scheme?: string;
-    error?: string;
-    latest: { tag: string; name: string; notes: string; url: string; publishedAt?: string } | null;
-    releases?: { tag: string; name: string; notes: string; url: string; publishedAt?: string }[];
-  } | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateSnapshot | null>(null);
   const [applying, setApplying] = useState(false);
   const [checking, setChecking] = useState(false);
   const [autoOn, setAutoOn] = useState(false);
@@ -665,14 +687,17 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
     freshTimer.current = window.setTimeout(() => setFresh(false), 2000);
   }
 
-  async function checkForUpdates() {
+  async function checkForUpdates(force = false) {
+    if (!force && updateMemo && shouldSkipAutoUpdateCheck()) {
+      setUpdateInfo(updateMemo);
+      return;
+    }
     const seq = ++checkSeq.current;
     setChecking(true);
     setFresh(false);
     window.clearTimeout(freshTimer.current);
     try {
-      const response = await fetch("/api/update", { cache: "no-store" });
-      const body = (await response.json()) as NonNullable<typeof updateInfo>;
+      const body = await loadUpdateSnapshot(force);
       if (seq !== checkSeq.current) return;
       setUpdateInfo(body);
       if (body.error) pushLog(body.error, "bad");
@@ -884,7 +909,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   };
   const heading = titles[view];
   const hello = clock ? `${greetingFor(clock)}, ${smon ? smonHandle(smon) : "guest"}` : "Welcome";
-  const checkLabel = checking ? "Checking" : fresh ? "up to date" : "Check for updates";
+  const checkLabel = checking ? "Checking" : fresh ? "up to date" : "Check now";
 
   useEffect(() => {
     setRailWidth(readPane("smooth-orion-rail", 220, 420, 300));
@@ -1194,7 +1219,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
           <div className="stage-actions">
             <div className="update-check" data-auto={autoOn ? "on" : "off"}>
               <span>Version <strong>{version}</strong></span>
-              <button className="ghost" type="button" aria-label="Open updates" data-fresh={fresh ? "true" : "false"} disabled={checking} onClick={() => { go("updates"); void checkForUpdates(); }}>
+              <button className="ghost" type="button" aria-label="Open updates" data-fresh={fresh ? "true" : "false"} disabled={checking} onClick={() => { go("updates"); void checkForUpdates(true); }}>
                 <RefreshCw size={16} strokeWidth={1.75} className={checking ? "spin" : ""} />
                 {checkLabel}
               </button>
@@ -1455,7 +1480,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                 </details>
               ) : null}
               <div className="row">
-                <button className="secondary" type="button" aria-label="Check for updates" data-fresh={fresh ? "true" : "false"} disabled={checking || applying} onClick={() => void checkForUpdates()}>
+                <button className="secondary" type="button" aria-label="Check now" data-fresh={fresh ? "true" : "false"} disabled={checking || applying} onClick={() => void checkForUpdates(true)}>
                   {checkLabel}
                 </button>
                 {installPhase === "failed" && updateInfo?.latest ? (
