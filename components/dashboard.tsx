@@ -601,12 +601,12 @@ export default function Dashboard({
                 if (logStatus === "bad" && !(item.status === 0 || (typeof item.status === "number" && item.status >= 400))) return false;
                 return true;
               }).map((item) => (
-                <li key={item.id} data-fresh={freshIds.includes(item.id) ? "1" : "0"} data-tone={activityStatusTone(item.status)}>
+                <li key={item.id} data-fresh={freshIds.includes(item.id) ? "1" : "0"} data-tone={item.kind === "error" || item.status === 0 ? "bad" : activityStatusTone(item.status)}>
                   <button type="button" className="ops-log-row" aria-expanded={openLog === item.id} onClick={() => setOpenLog((value) => value === item.id ? "" : item.id)}>
                     <time>{stamp(item.at)}</time>
                     <b data-dir={item.dir}>{item.dir === "in" ? "IN" : item.dir === "out" ? "OUT" : "LOCAL"}</b>
                     <em>{item.kind}</em>
-                    <i className="ops-log-status" data-tone={activityStatusTone(item.status)}>{item.status == null ? "—" : item.status}</i>
+                    <i className="ops-log-status" data-tone={item.kind === "error" || item.status === 0 ? "bad" : activityStatusTone(item.status)}>{item.status == null ? "—" : item.status}</i>
                     <span>
                       <strong>{item.text}</strong>
                       {item.detail ? <small>{item.detail}</small> : null}

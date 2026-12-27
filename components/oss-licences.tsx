@@ -20,12 +20,21 @@ export default function OssLicences() {
     const ctrl = new AbortController();
     fetch("/oss-inventory.json", { signal: ctrl.signal, cache: "no-store" })
       .then((response) => response.json())
-      .then((body: { packages?: Row[] }) => setRows(Array.isArray(body.packages) ? body.packages : []))
-      .catch(() => setFailed(true));
+      .then((body: { packages?: Row[] }) => {
+        setRows(Array.isArray(body.packages) ? body.packages : []);
+        setFailed(false);
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setFailed(true);
+      });
     fetch("/LICENSE", { signal: ctrl.signal, cache: "no-store" })
       .then((response) => response.ok ? response.text() : "")
       .then((text) => setLicence(text))
-      .catch(() => setLicence(""));
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setLicence("");
+      });
     return () => ctrl.abort();
   }, []);
   return (

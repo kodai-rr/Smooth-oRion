@@ -1512,11 +1512,15 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
                   tabIndex={aboutTab === id ? 0 : -1}
                   onClick={() => setAboutTab(id)}
                   onKeyDown={(event) => {
-                    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-                    event.preventDefault();
                     const order = ["overview", "policy", "licences"] as const;
                     const index = order.indexOf(aboutTab);
-                    const next = event.key === "ArrowRight" ? order[(index + 1) % order.length] : order[(index + order.length - 1) % order.length];
+                    let next: (typeof order)[number] | null = null;
+                    if (event.key === "ArrowRight") next = order[(index + 1) % order.length];
+                    else if (event.key === "ArrowLeft") next = order[(index + order.length - 1) % order.length];
+                    else if (event.key === "Home") next = order[0];
+                    else if (event.key === "End") next = order[order.length - 1];
+                    if (!next) return;
+                    event.preventDefault();
                     setAboutTab(next);
                     window.setTimeout(() => document.getElementById(`about-tab-${next}`)?.focus(), 0);
                   }}

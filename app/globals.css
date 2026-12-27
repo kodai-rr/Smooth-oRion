@@ -8357,6 +8357,11 @@ html[data-accent] .primary { background: var(--accent); }
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 4px 0 10px;
+  background: linear-gradient(180deg, var(--cream) 72%, color-mix(in srgb, var(--cream) 94%, transparent));
 }
 .about-tabs button {
   min-height: 40px;
@@ -8399,6 +8404,8 @@ html[data-accent] .primary { background: var(--accent); }
   color: inherit;
   text-align: left;
 }
+.fold-head:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.fold[data-open="1"] { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
 .fold-copy { display: grid; gap: 4px; min-width: 0; }
 .fold-copy strong { font-size: 0.95rem; }
 .fold-copy em {
@@ -8447,6 +8454,7 @@ html[data-accent] .primary { background: var(--accent); }
 .ops-log-status[data-tone="bad"] { color: #ffb0a6; }
 .ops-log-list li[data-fresh="1"] {
   animation: orion-log-in 280ms ease both;
+  will-change: transform, opacity;
 }
 @keyframes orion-log-in {
   from { opacity: 0; transform: translate3d(0, 8px, 0); }
@@ -8494,6 +8502,19 @@ html[data-accent] .primary { background: var(--accent); }
   border: 1px solid rgba(62, 255, 154, 0.45);
   color: #d8ffe8;
 }
+.ops-log[data-matrix="on"] .ops-log-tools input::placeholder { color: #8fdbb0; opacity: 1; }
+.ops-log[data-matrix="on"] .ops-log-tools select option,
+.ops-log[data-matrix="on"] .ops-log-tools select optgroup {
+  color: #d8ffe8;
+  background: #07110c;
+}
+.ops-log[data-matrix="on"] .ops-log-save:focus-visible,
+.ops-log[data-matrix="on"] .ops-log-tools input:focus-visible,
+.ops-log[data-matrix="on"] .ops-log-tools select:focus-visible,
+.ops-log[data-matrix="on"] .ops-log-row:focus-visible {
+  outline: 2px solid #3eff9a;
+  outline-offset: 2px;
+}
 .ops-log[data-matrix="on"] .ops-log-save[aria-pressed="true"] {
   border-color: #3eff9a;
   color: #7dffb0;
@@ -8518,6 +8539,7 @@ html[data-accent] .primary { background: var(--accent); }
 .ops-log[data-matrix="on"] .ops-log-detail dd { color: #d8ffe8; }
 .ops-log[data-matrix="on"] .ops-log-list li[data-fresh="1"] {
   animation: orion-log-in 280ms ease both;
+  will-change: transform, opacity;
 }
 @media (prefers-reduced-motion: reduce) {
   .fold-panel, .ops-log-list li[data-fresh="1"], .ops-log[data-matrix="on"] .ops-log-list li[data-fresh="1"] {
@@ -8529,6 +8551,7 @@ html[data-motion="reduced"] .fold-panel,
 html[data-motion="reduced"] .ops-log-list li[data-fresh="1"] {
   animation: none !important;
   transition: none !important;
+  will-change: auto;
 }
 
 .theme-picker { display: grid; gap: 8px; }

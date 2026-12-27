@@ -30,7 +30,7 @@ export default function Fold({
         </span>
         <span className="fold-mark" aria-hidden="true">{open ? "▾" : "▸"}</span>
       </button>
-      <div className="fold-panel" id={panelId} role="region" aria-label={title}>
+      <div className="fold-panel" id={panelId} role="region" aria-label={title} inert={!open} aria-hidden={!open}>
         <div className="fold-body">{children}</div>
       </div>
     </section>
