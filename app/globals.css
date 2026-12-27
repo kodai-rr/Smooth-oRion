@@ -8119,3 +8119,63 @@ button:active, .link-tile:active { transform: translateY(0); }
 @media (max-width: 720px) {
   .ops-log-tools { grid-template-columns: 1fr; }
 }
+
+html[data-accent="amber"], html[data-accent="amber"] .app { --accent: #ffc46b; --gold: #ffd18a; }
+html[data-accent="green"], html[data-accent="green"] .app { --accent: #5dffb0; --gold: #9dffd0; }
+html[data-accent="violet"], html[data-accent="violet"] .app { --accent: #c4a6ff; --gold: #d7c4ff; }
+html[data-density="compact"] .ops-card, html[data-density="compact"] .setup-card, html[data-density="compact"] .tracker-sheet { padding: 10px; }
+html[data-density="compact"] .track-card { padding: 6px 8px; }
+html[data-motion="subtle"] .stage, html[data-motion="subtle"] .account, html[data-motion="subtle"] .ops, html[data-motion="subtle"] .desk { animation-duration: 90ms; }
+html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-motion="reduced"] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+.flight-trail { fill: none; stroke: rgba(92, 225, 255, 0.55); stroke-width: 1.6; }
+.flight-trail.hot { stroke: #f4fbff; stroke-width: 2.6; }
+.flight-vector { stroke: rgba(255, 209, 138, 0.8); stroke-width: 1.4; }
+.flight-vector.hot { stroke: #fff4d6; stroke-width: 2.2; }
+.range-ring { fill: none; stroke: rgba(126, 214, 255, 0.28); stroke-width: 1; }
+.eye-map[data-style="radar"] { filter: saturate(0.7) hue-rotate(40deg); }
+.eye-map[data-style="night"] { filter: contrast(1.18) brightness(0.86); }
+.eye-map[data-style="minimal"] .place-label, .eye-map[data-style="minimal"] .eye-legend { display: none; }
+.flight-hud { display: grid; gap: 8px; margin-top: 10px; }
+.flight-hud dl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+.flight-hud div { padding: 8px; border-radius: 10px; background: #071820; }
+.flight-hud dt { color: #9eb6c6; font-size: 0.72rem; }
+.flight-hud dd { margin: 2px 0 0; color: #f4fbff; }
+.appearance-controls { display: grid; gap: 8px; }
+.appearance-controls.compact { margin-top: 8px; }
+
+.eye-borders { z-index: 2; }
+.eye-borders path.flight-trail { fill: none; stroke: #083344; stroke-width: 2.2; }
+.eye-borders path.flight-trail.hot { stroke: #04202a; stroke-width: 3.2; }
+.eye-map .flight-vector { stroke: #7a3e00; stroke-width: 2; }
+.eye-map .flight-vector.hot { stroke: #3b1d00; stroke-width: 2.8; }
+.eye-map[data-style="radar"] { filter: none; background: #04140c; }
+.eye-map[data-style="radar"] img { filter: grayscale(1) brightness(0.45) sepia(1) hue-rotate(70deg); }
+.eye-map[data-style="night"] { filter: none; background: #02060c; }
+.eye-map[data-style="night"] img { filter: grayscale(0.4) brightness(0.55) contrast(1.15); }
+.eye-map[data-style="minimal"] img { filter: grayscale(0.8) brightness(0.9); }
+.appearance-label { margin: 4px 0 0; color: #d5e7f2; font-size: 0.78rem; font-weight: 700; }
+.nav button[data-active="true"], .tracker-pills .ghost[data-active="true"], .segment button[data-active="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.primary { background: var(--accent); }
+.tracker-drawer, .tracker-side { overflow: auto; }
+.eye-stage.tracker { min-height: 0; }
+
+html[data-accent] .nav button[data-active="true"],
+html[data-accent] .app:not(.shell-android) .nav button[data-active="true"] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+  color: #ffffff;
+}
+html[data-accent] .tracker-pills .ghost[data-active="true"],
+html[data-accent] .segment button[data-active="true"],
+html[data-accent] .tracker-sheet .segment button[data-active="true"] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+html[data-accent] .primary { background: var(--accent); }

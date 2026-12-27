@@ -210,9 +210,15 @@ export default function EyeMap({
   center,
   markers,
   routes = [],
+  trails = [],
+  vectors = [],
   selectedId,
   wide = false,
+  showGrid = false,
+  showRings = false,
+  mapStyle = "tactical",
   onSelect,
+  onHover,
   onFix,
   onMode,
 }: {
@@ -220,9 +226,15 @@ export default function EyeMap({
   center: { lat: number; lon: number; zoom?: number };
   markers: Marker[];
   routes?: { id: string; points: { lat: number; lon: number }[] }[];
+  trails?: { id: string; points: { lat: number; lon: number }[]; hot?: boolean }[];
+  vectors?: { id: string; from: { lat: number; lon: number }; to: { lat: number; lon: number }; hot?: boolean }[];
   selectedId: string | null;
   wide?: boolean;
+  showGrid?: boolean;
+  showRings?: boolean;
+  mapStyle?: "tactical" | "radar" | "night" | "minimal";
   onSelect: (marker: Marker) => void;
+  onHover?: (marker: Marker | null) => void;
   onFix: (lat: number, lon: number) => void;
   onMode?: (mode: MapMode, sphere?: boolean) => void;
 }) {
@@ -330,7 +342,7 @@ export default function EyeMap({
   const north = unproject(left, top, view.zoom).lat;
   const south = unproject(left, top + size.height, view.zoom).lat;
   const grid: { key: string; x1: number; y1: number; x2: number; y2: number }[] = [];
-  if (mode === "scan") {
+  if (mode === "scan" || showGrid) {
     for (let lon = Math.floor(Math.min(west, east) / step) * step; lon <= Math.max(west, east) + step; lon += step) {
       const topPoint = screenPoint(north, lon, view, size.width, size.height);
       const bottomPoint = screenPoint(south, lon, view, size.width, size.height);
@@ -388,6 +400,7 @@ export default function EyeMap({
     <div
       ref={host}
       className={`eye-map${mode === "scan" ? " scan" : ""}${atlas ? " atlas" : ""}`}
+      data-style={mapStyle}
       data-zoom={view.zoom.toFixed(2)}
       tabIndex={0}
       onKeyDown={(event) => {
@@ -478,8 +491,8 @@ export default function EyeMap({
           }}
         />
       ))}
-      {atlas ? null : <svg className="eye-borders" viewBox={`0 0 ${size.width} ${size.height}`}>
-        {LAND_RINGS.map((ring, index) => {
+      <svg className="eye-borders" viewBox={`0 0 ${size.width} ${size.height}`}>
+        {atlas ? null : LAND_RINGS.map((ring, index) => {
           const path = ringPath(ring, view, size.width, size.height);
           return path ? <path key={index} d={path} /> : null;
         })}
@@ -487,7 +500,19 @@ export default function EyeMap({
           const path = ringPath(lane.points.map((point) => [point.lon, point.lat]), view, size.width, size.height);
           return path ? <path key={lane.id} className="lane" d={path} /> : null;
         })}
-      </svg>}
+        {trails.map((trail) => {
+          const path = ringPath(trail.points.map((point) => [point.lon, point.lat]), view, size.width, size.height);
+          return path ? <path key={trail.id} className={`flight-trail${trail.hot ? " hot" : ""}`} d={path} /> : null;
+        })}
+        {vectors.map((vector) => {
+          const start = screenPoint(vector.from.lat, vector.from.lon, view, size.width, size.height);
+          const end = screenPoint(vector.to.lat, vector.to.lon, view, size.width, size.height);
+          return <line key={vector.id} className={`flight-vector${vector.hot ? " hot" : ""}`} x1={start.x} y1={start.y} x2={end.x} y2={end.y} />;
+        })}
+        {showRings ? [0.18, 0.32, 0.46].map((share) => (
+          <circle key={share} className="range-ring" cx={size.width / 2} cy={size.height / 2} r={Math.min(size.width, size.height) * share} />
+        )) : null}
+      </svg>
       {atlas || view.zoom >= 6 ? null : CONTINENTS.map((continent) => {
         const point = screenPoint(continent.lat, continent.lon, view, size.width, size.height);
         if (point.x < 8 || point.y < 8 || point.x > size.width - 8 || point.y > size.height - 8) return null;
@@ -506,7 +531,7 @@ export default function EyeMap({
           </span>
         );
       })}
-      {mode === "scan" ? (
+      {mode === "scan" || showGrid ? (
         <svg className="eye-grid" viewBox={`0 0 ${size.width} ${size.height}`}>
           {grid.map((line) => (
             <line key={line.key} x1={line.x1} y1={line.y1} x2={line.x2} y2={line.y2} />
@@ -535,6 +560,8 @@ export default function EyeMap({
             title={`${marker.title} · ${marker.detail}`}
             aria-label={`${marker.title}, ${marker.layer}`}
             onPointerDown={(event) => event.stopPropagation()}
+            onMouseEnter={() => onHover?.(marker)}
+            onMouseLeave={() => onHover?.(null)}
             onClick={(event) => {
               event.stopPropagation();
               onSelect(marker);

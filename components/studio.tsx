@@ -25,6 +25,8 @@ import { DM_COUNT_EVENT, POST_COUNT_EVENT, postCounts } from "@/lib/post-counts"
 import { TRANSLATE_LANGS } from "@/lib/live-translation/languages";
 import Dashboard from "./dashboard";
 import StudioDesk from "./studio-desk";
+import AppearanceControls from "./appearance-controls";
+import { applyAppearance, readAppearance } from "@/lib/appearance";
 import { readWatched, type WatchedStation } from "@/lib/watched";
 import {
   AlertCircle,
@@ -279,6 +281,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   }, []);
 
   useEffect(() => {
+    applyAppearance(readAppearance());
     bindActivityAutosave();
     bindActivityCapture();
     bindNetworkCapture();
@@ -1523,6 +1526,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
 
         {view === "preferences" ? (
           <section className="account" aria-label="Preferences">
+            <AppearanceControls />
             <p className="account-kicker">Chat</p>
             <ChatSettings />
             <p className="account-kicker">Privacy</p>

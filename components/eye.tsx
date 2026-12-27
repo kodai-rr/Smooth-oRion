@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Globe, Orbit, PanelLeft } from "lucide-react";
 import { EYE_BOXES, EYE_LAYERS, type EyePicture, type Marker, type SignalLayer } from "@/lib/eye";
+import { altitudeBand, appendTrail, headingPoint, type FlightRoute, type TrackPoint } from "@/lib/flight-track";
+import AppearanceControls from "./appearance-controls";
 import { SEA_LANES, laneMarkers } from "@/lib/lanes";
 import { cometLoop, cometPlace, span as orbitSpan } from "@/lib/kepler";
 import { helioPoint, DOSSIER, WORLDS, solarReading, type WorldId } from "@/lib/solar";
@@ -54,6 +56,17 @@ export default function Eye({
   const [trueScale, setTrueScale] = useState(false);
   const [query, setQuery] = useState("");
   const [panels, setPanels] = useState(true);
+  const [flightTrails, setFlightTrails] = useState(true);
+  const [vectorsOn, setVectorsOn] = useState(true);
+  const [gridOn, setGridOn] = useState(true);
+  const [ringsOn, setRingsOn] = useState(false);
+  const [mapStyle, setMapStyle] = useState<"tactical" | "radar" | "night" | "minimal">("tactical");
+  const [band, setBand] = useState("all");
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  const [follow, setFollow] = useState(false);
+  const [route, setRoute] = useState<FlightRoute | null>(null);
+  const [trailTick, setTrailTick] = useState(0);
+  const trailBook = useRef(new Map<string, TrackPoint[]>());
   useEffect(() => {
     if (document.querySelector(".app.shell-android")) setPanels(false);
   }, []);
@@ -110,8 +123,69 @@ export default function Eye({
   const ships = useMemo(() => laneMarkers(), []);
   const visible = useMemo(() => {
     const signals = (frame?.markers ?? []).filter((marker) => layers.has(marker.layer));
-    return layers.has("lane") ? [...signals, ...ships] : signals;
-  }, [frame, layers, ships]);
+    const rows = layers.has("lane") ? [...signals, ...ships] : signals;
+    return rows.filter((marker) => {
+      if (band !== "all" && "alt" in marker && marker.alt != null && altitudeBand(marker.alt) !== band) return false;
+      if (!needleSafe(query, marker as Marker)) return false;
+      return true;
+    });
+  }, [frame, layers, ships, band, query]);
+  useEffect(() => {
+    for (const marker of frame?.markers ?? []) {
+      if (marker.layer !== "flight" && marker.layer !== "military") continue;
+      appendTrail(trailBook.current, marker.id, { lat: marker.lat, lon: marker.lon });
+    }
+    setTrailTick((value) => value + 1);
+  }, [frame]);
+  useEffect(() => {
+    if (!follow || !picked) return;
+    setAim({ lat: picked.lat, lon: picked.lon });
+  }, [follow, picked]);
+  useEffect(() => {
+    if (!picked || (picked.layer !== "flight" && picked.layer !== "military")) {
+      setRoute(null);
+      return;
+    }
+    const call = picked.title;
+    let gone = false;
+    void fetch(`/api/flight-route?callsign=${encodeURIComponent(call)}`, { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: FlightRoute | null) => {
+        if (!gone) setRoute(body);
+      })
+      .catch(() => {
+        if (!gone) setRoute({ callsign: call, found: false, label: "Route airports are not on file for this callsign.", airports: [] });
+      });
+    return () => {
+      gone = true;
+    };
+  }, [picked]);
+  const hotId = hoverId || picked?.id || null;
+  const trailLines = useMemo(() => {
+    if (!flightTrails) return [];
+    return visible.flatMap((marker) => {
+      if (marker.layer !== "flight" && marker.layer !== "military") return [];
+      const points = trailBook.current.get(marker.id) ?? [];
+      if (points.length < 2) return [];
+      return [{ id: marker.id, points, hot: marker.id === hotId }];
+    });
+  }, [visible, flightTrails, hotId, trailTick]);
+  const vectorLines = useMemo(() => {
+    if (!vectorsOn) return [];
+    const lines = visible.flatMap((marker) => {
+      if ((marker.layer !== "flight" && marker.layer !== "military") || marker.heading == null) return [];
+      return [{ id: `head-${marker.id}`, from: { lat: marker.lat, lon: marker.lon }, to: headingPoint(marker.lat, marker.lon, marker.heading), hot: marker.id === hotId }];
+    });
+    if (route?.found && route.airports.length >= 2) {
+      lines.push({
+        id: "route",
+        from: { lat: route.airports[0].lat, lon: route.airports[0].lon },
+        to: { lat: route.airports[route.airports.length - 1].lat, lon: route.airports[route.airports.length - 1].lon },
+        hot: true,
+      });
+    }
+    return lines;
+  }, [visible, vectorsOn, hotId, route]);
   const highlights = visible.filter((marker) => marker.layer !== "flight" && marker.layer !== "satellite" && marker.layer !== "lane").slice(0, 6);
   useEffect(() => {
     if (scope !== "ground") return;
@@ -249,9 +323,18 @@ export default function Eye({
           mode={mode}
           center={aim ?? camera}
           markers={picked && !visible.some((marker) => marker.id === picked.id) ? [picked, ...visible] : visible}
-          routes={layers.has("lane") ? SEA_LANES : []}
+          routes={[
+            ...(layers.has("lane") ? SEA_LANES : []),
+            ...(route?.found ? [{ id: "flight-route", points: route.airports.map((airport) => ({ lat: airport.lat, lon: airport.lon })) }] : []),
+          ]}
+          trails={trailLines}
+          vectors={vectorLines}
+          showGrid={gridOn}
+          showRings={ringsOn}
+          mapStyle={mapStyle}
           wide={sphere || planet}
           selectedId={picked?.id ?? null}
+          onHover={(marker) => setHoverId(marker?.id ?? null)}
           onMode={(next, nextSphere) => {
             setMode(next);
             setSphere(Boolean(nextSphere));
@@ -299,7 +382,7 @@ export default function Eye({
               {planet ? "Leave view" : "Full view"}
             </button>
             <p className="map-status" role="status">
-              {seeking ? "Looking up that place" : scope === "ground" ? `${visible.length} signals on this map` : reading.label}
+              {seeking ? "Looking up that place" : scope === "ground" ? `${visible.length} signals · ${visible.filter((marker) => marker.layer === "flight").length} aircraft` : reading.label}
             </p>
           </div>
           <div className="tracker-drawer" hidden={!panels}>
@@ -372,6 +455,21 @@ export default function Eye({
                   <p className="eyebrow">{picked ? LAYER_LABEL[picked.layer] : "Fix"}</p>
                   <h2>{focus.title}</h2>
                   <p>{focus.detail}</p>
+                  {picked && (picked.layer === "flight" || picked.layer === "military") ? (
+                    <div className="flight-hud">
+                      <strong>Flight inspector</strong>
+                      <dl>
+                        <div><dt>Route</dt><dd>{route?.found ? route.label : "Route airports are not broadcast"}</dd></div>
+                        <div><dt>Altitude</dt><dd>{picked.alt != null ? `${picked.alt.toLocaleString()} m` : "—"}</dd></div>
+                        <div><dt>Ground speed</dt><dd>{picked.speed != null ? `${picked.speed} m/s` : "—"}</dd></div>
+                        <div><dt>Heading</dt><dd>{picked.heading != null ? `${picked.heading}°` : "—"}</dd></div>
+                        <div><dt>Vertical rate</dt><dd>{picked.vertical != null ? `${picked.vertical} m/s` : "—"}</dd></div>
+                        <div><dt>Country</dt><dd>{picked.country || "Not broadcast"}</dd></div>
+                      </dl>
+                      <p className="note">{route?.found ? "Airport route is from the public callsign standing data." : "This live feed gives position, heading, and track. Filed origin and destination airports are shown only when the public route lookup has them."}</p>
+                      <button type="button" className="tracker-go" data-active={follow} onClick={() => setFollow((value) => !value)}>{follow ? "Following" : "Follow aircraft"}</button>
+                    </div>
+                  ) : null}
                   <div className="track-pair">
                     <div>
                       <small>Latitude</small>
@@ -414,6 +512,33 @@ export default function Eye({
                         </button>
                       ))}
                     </div>
+                    <div className="tracker-pills" role="group" aria-label="Map overlays">
+                      <button type="button" className="ghost" data-active={flightTrails} onClick={() => setFlightTrails((value) => !value)}>Flight trails</button>
+                      <button type="button" className="ghost" data-active={vectorsOn} onClick={() => setVectorsOn((value) => !value)}>Heading vectors</button>
+                      <button type="button" className="ghost" data-active={gridOn} onClick={() => setGridOn((value) => !value)}>Grid</button>
+                      <button type="button" className="ghost" data-active={ringsOn} onClick={() => setRingsOn((value) => !value)}>Range rings</button>
+                    </div>
+                    <div className="tracker-pills" role="group" aria-label="Map style">
+                      {([
+                        ["tactical", "Tactical dark"],
+                        ["radar", "Radar"],
+                        ["night", "Night"],
+                        ["minimal", "Minimal"],
+                      ] as const).map(([id, label]) => (
+                        <button key={id} type="button" className="ghost" data-active={mapStyle === id} onClick={() => setMapStyle(id)}>{label}</button>
+                      ))}
+                    </div>
+                    <div className="tracker-pills" role="group" aria-label="Altitude band">
+                      {([
+                        ["all", "All altitudes"],
+                        ["low", "Below 3 km"],
+                        ["mid", "3 to 9 km"],
+                        ["high", "Above 9 km"],
+                      ] as const).map(([id, label]) => (
+                        <button key={id} type="button" className="ghost" data-active={band === id} onClick={() => setBand(id)}>{label}</button>
+                      ))}
+                    </div>
+                    <AppearanceControls compact />
                   </>
                 ) : (
                   <>
@@ -499,6 +624,12 @@ export default function Eye({
       </div>
     </section>
   );
+}
+
+function needleSafe(query: string, marker: Marker) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  return `${marker.title} ${marker.detail} ${marker.country || ""} ${marker.layer}`.toLowerCase().includes(needle);
 }
 
 function SkyWatch({
