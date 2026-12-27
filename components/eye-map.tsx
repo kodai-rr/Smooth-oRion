@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { X } from "lucide-react";
 import { cameraStillUrl } from "@/lib/broadcast";
 import { satelliteFix, type Marker } from "@/lib/eye";
 import { COUNTRY_LABELS, LAND_RINGS } from "@/lib/land";
@@ -9,6 +10,37 @@ import { MAP_STYLES, tileCredit, tileSources, type MapStyle } from "@/lib/map-ti
 import { LEGEND, LegendMark, SignalIcon, drawFa, iconFor, iconTurn, inkFor } from "./eye-icons";
 
 const TILE = 256;
+const CAMERA_POP = { width: 260, height: 292 };
+
+function cameraPopPlace(point: { x: number; y: number }, size: { width: number; height: number }) {
+  const gap = 14;
+  const pin = 18;
+  const label = 30;
+  const avoid = {
+    left: point.x - 78,
+    right: point.x + 78,
+    top: point.y - pin - label,
+    bottom: point.y + pin,
+  };
+  const candidates = [
+    { left: point.x - CAMERA_POP.width / 2, top: avoid.top - gap - CAMERA_POP.height },
+    { left: avoid.right + gap, top: point.y - CAMERA_POP.height / 2 },
+    { left: avoid.left - gap - CAMERA_POP.width, top: point.y - CAMERA_POP.height / 2 },
+    { left: point.x - CAMERA_POP.width / 2, top: avoid.bottom + gap },
+  ];
+  const fits = (box: { left: number; top: number }) => (
+    box.left >= 12
+    && box.top >= 56
+    && box.left + CAMERA_POP.width <= size.width - 12
+    && box.top + CAMERA_POP.height <= size.height - 12
+    && (box.left + CAMERA_POP.width < avoid.left || box.left > avoid.right || box.top + CAMERA_POP.height < avoid.top || box.top > avoid.bottom)
+  );
+  const chosen = candidates.find(fits) ?? candidates[0];
+  return {
+    left: Math.min(size.width - CAMERA_POP.width - 12, Math.max(12, chosen.left)),
+    top: Math.min(size.height - CAMERA_POP.height - 12, Math.max(56, chosen.top)),
+  };
+}
 
 export type MapMode = "map" | "scan" | "globe" | "street";
 
@@ -256,6 +288,7 @@ export default function EyeMap({
   const [size, setSize] = useState({ width: 640, height: 420 });
   const [view, setView] = useState<View>({ lat: center.lat, lon: center.lon, zoom: 5 });
   const [cursor, setCursor] = useState<{ lat: number; lon: number } | null>(null);
+  const [cameraPopClosed, setCameraPopClosed] = useState<string | null>(null);
   const drag = useRef<{ x: number; y: number; lat: number; lon: number; lx: number; ly: number; vx: number; vy: number; t: number } | null>(null);
   const zoomed = useRef<string | null>(null);
   const viewRef = useRef(view);
@@ -452,8 +485,12 @@ export default function EyeMap({
   const lockedPoint = locked ? screenPoint(locked.lat, locked.lon, view, size.width, size.height) : null;
   const lockedText = locked ? formatFix(locked.lat, locked.lon) : null;
   const readout = cursor ? formatFix(cursor.lat, cursor.lon) : lockedText;
-  const cameraOpen = locked?.layer === "camera" && locked.still ? locked : null;
+  const cameraOpen = locked?.layer === "camera" && locked.still && cameraPopClosed !== locked.id ? locked : null;
   const cameraPoint = cameraOpen ? screenPoint(cameraOpen.lat, cameraOpen.lon, view, size.width, size.height) : null;
+  const cameraPop = cameraPoint ? cameraPopPlace(cameraPoint, size) : null;
+  useEffect(() => {
+    setCameraPopClosed(null);
+  }, [selectedId]);
 
   return (
     <div
@@ -626,29 +663,40 @@ export default function EyeMap({
       })}
       <ul className="eye-legend">
         {LEGEND.map((item) => (
-          <li key={item.label} style={{ color: item.color }}>
-            <LegendMark icon={item.icon} />
+          <li key={item.label}>
+            <span style={{ color: item.color }}><LegendMark icon={item.icon} /></span>
             {item.label}
           </li>
         ))}
       </ul>
       <div className="map-toolbar" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()}>
-        {onToggleFlights ? <button type="button" data-active={flightsOn} onClick={onToggleFlights}>Flights</button> : null}
-        {onToggleCameras ? <button type="button" data-active={camerasOn} onClick={onToggleCameras}>Cameras</button> : null}
-        {onMapStyle ? MAP_STYLES.map((item) => (
-          <button key={item.id} type="button" data-active={mapStyle === item.id} onClick={() => onMapStyle(item.id)}>{item.label}</button>
-        )) : null}
+        {onToggleFlights || onToggleCameras ? (
+          <div className="map-layers" role="group" aria-label="Map layers">
+            {onToggleFlights ? <button type="button" data-active={flightsOn} onClick={onToggleFlights}>Flights</button> : null}
+            {onToggleCameras ? <button type="button" data-active={camerasOn} onClick={onToggleCameras}>Cameras</button> : null}
+          </div>
+        ) : null}
+        {onMapStyle ? (
+          <div className="map-styles" role="group" aria-label="Map style">
+            {MAP_STYLES.map((item) => (
+              <button key={item.id} type="button" data-active={mapStyle === item.id} onClick={() => onMapStyle(item.id)}>{item.label}</button>
+            ))}
+          </div>
+        ) : null}
       </div>
       {loadingSignals ? <p className="map-loading" role="status">Loading live signals</p> : null}
-      {cameraOpen && cameraPoint ? (
+      {cameraOpen && cameraPop ? (
         <aside
           className="camera-pop"
-          style={{ left: Math.min(size.width - 280, Math.max(12, cameraPoint.x + 18)), top: Math.min(size.height - 220, Math.max(12, cameraPoint.y - 40)) }}
+          style={{ left: cameraPop.left, top: cameraPop.top }}
           onPointerDown={(event) => event.stopPropagation()}
           onPointerUp={(event) => event.stopPropagation()}
         >
+          <div className="camera-pop-head">
+            <strong>{cameraOpen.title}</strong>
+            <button type="button" aria-label="Close camera preview" onClick={() => setCameraPopClosed(cameraOpen.id)}><X size={16} strokeWidth={1.75} /></button>
+          </div>
           <img src={cameraStillUrl(cameraOpen.still || "", Date.now())} alt={cameraOpen.title} />
-          <strong>{cameraOpen.title}</strong>
           <p>{cameraOpen.detail}</p>
           <small>{cameraOpen.credit || "Public camera"}</small>
         </aside>
@@ -1031,8 +1079,8 @@ function Globe({
       />
       <ul className="eye-legend">
         {LEGEND.map((item) => (
-          <li key={item.label} style={{ color: item.color }}>
-            <LegendMark icon={item.icon} />
+          <li key={item.label}>
+            <span style={{ color: item.color }}><LegendMark icon={item.icon} /></span>
             {item.label}
           </li>
         ))}

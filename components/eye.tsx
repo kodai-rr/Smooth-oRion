@@ -427,7 +427,7 @@ export default function Eye({
                 {planet ? "Leave view" : "Full view"}
               </button>
               <p className="map-status" role="status">
-                {seeking ? "Looking up that place" : scope === "ground" ? `${visible.length} signals · ${visible.filter((marker) => marker.layer === "flight").length} aircraft · ${visible.filter((marker) => marker.layer === "camera").length} cameras` : reading.label}
+                {seeking ? "Looking up that place" : scope === "ground" ? `${visible.length} signals · ${visible.filter((marker) => marker.layer === "flight" || marker.layer === "military").length} aircraft · ${visible.filter((marker) => marker.layer === "camera").length} cameras` : reading.label}
               </p>
             </div>
             {scope === "ground" ? (
