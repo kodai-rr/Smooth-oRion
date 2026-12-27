@@ -1,4 +1,5 @@
 import { degreesLat, degreesLong, eciToGeodetic, gstime, propagate, twoline2satrec } from "satellite.js";
+import { publicFeeds } from "./feed-engine";
 
 export type EyeBox = {
   id: string;
@@ -77,13 +78,13 @@ function coordinatePair(value: unknown): number[] {
 }
 
 async function readText(url: string, timeoutMs: number) {
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: { Accept: "application/json, text/plain, */*", "User-Agent": "SmoothOrion/1.0" },
-    cache: "no-store",
+  return publicFeeds.readText({
+    id: `eye:${url}`,
+    url,
+    timeoutMs,
+    ttlMs: Math.max(8_000, timeoutMs),
+    staleMs: 90_000,
   });
-  if (!response.ok) throw new Error(String(response.status));
-  return response.text();
 }
 
 function slot<T>(ttl: number) {
@@ -260,6 +261,10 @@ function placeSatellites(text: string, cap: number, group: string) {
       }
       if (!orbit.length) continue;
       const [lat, lon] = orbit[0];
+      const next = orbit[1] ?? orbit[0];
+      const heading = orbit.length > 1
+        ? Math.round((Math.atan2(next[1] - lon, next[0] - lat) * 180) / Math.PI + 360) % 360
+        : undefined;
       placed.push({
         id: `sat:${group}:${record.two.slice(2, 7).trim()}`,
         layer: "satellite",
@@ -267,6 +272,7 @@ function placeSatellites(text: string, cap: number, group: string) {
         detail: `${TELESCOPE.test(record.name) ? "Telescope" : group} · ${Math.round(periodMin)} min orbit`,
         lat,
         lon,
+        heading,
         orbit,
         period: periodMin,
         epoch: now.getTime(),
@@ -378,6 +384,7 @@ async function loadLaunches() {
       const lat = Number(launch.pad?.latitude);
       const lon = Number(launch.pad?.longitude);
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) return [];
+      const net = launch.net ? Date.parse(launch.net) : Number.NaN;
       return [{
         id: `launch:${launch.id ?? launch.name}`,
         layer: "launch" as const,
@@ -385,6 +392,8 @@ async function loadLaunches() {
         detail: launch.net ? new Date(launch.net).toUTCString() : launch.pad?.name || "Upcoming",
         lat,
         lon,
+        heading: 78,
+        epoch: Number.isFinite(net) ? net : undefined,
       }];
     });
   }, []);

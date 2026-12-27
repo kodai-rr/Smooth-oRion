@@ -17,13 +17,21 @@ export async function GET(request: Request) {
   }
   const url = new URL(request.url);
   try {
-    const picture = await nuclearPicture({
-      south: Number(url.searchParams.get("south")),
-      west: Number(url.searchParams.get("west")),
-      north: Number(url.searchParams.get("north")),
-      east: Number(url.searchParams.get("east")),
+    const { publicFeeds } = await import("@/lib/feed-engine");
+    const packed = await publicFeeds.load({
+      id: `nuclear:picture:${url.searchParams.get("south") || ""}:${url.searchParams.get("west") || ""}:${url.searchParams.get("north") || ""}:${url.searchParams.get("east") || ""}`,
+      ttlMs: 10 * 60_000,
+      staleMs: 30 * 60_000,
+      timeoutMs: 14_000,
+      fallback: baselineNuclearPicture(["Nuclear overlay feeds timed out. Showing the built-in public baseline."]),
+      load: () => nuclearPicture({
+        south: Number(url.searchParams.get("south")),
+        west: Number(url.searchParams.get("west")),
+        north: Number(url.searchParams.get("north")),
+        east: Number(url.searchParams.get("east")),
+      }),
     });
-    return NextResponse.json(picture, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json(packed.value, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return NextResponse.json(baselineNuclearPicture(["Nuclear overlay feeds could not be reached. Showing the built-in public baseline."]), {
       headers: { "Cache-Control": "no-store" },

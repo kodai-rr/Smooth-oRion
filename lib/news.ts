@@ -330,14 +330,18 @@ async function fillMissingImages(headlines: Headline[]) {
 }
 
 export async function loadHeadlines(now = Date.now()) {
+  const { publicFeeds } = await import("./feed-engine");
   const batches = await Promise.all(NEWS_SOURCES.map(async (source) => {
     try {
-      const response = await fetch(source.feed, {
+      const xml = await publicFeeds.readText({
+        id: `news:${source.id}`,
+        url: source.feed,
+        timeoutMs: 8000,
+        ttlMs: 60_000,
+        staleMs: 5 * 60_000,
         headers: { Accept: "application/rss+xml, application/xml, text/xml" },
-        signal: AbortSignal.timeout(8000),
       });
-      if (!response.ok) return [] as Headline[];
-      return headlinesFromRss(await response.text(), now, source);
+      return headlinesFromRss(xml, now, source);
     } catch {
       return [] as Headline[];
     }

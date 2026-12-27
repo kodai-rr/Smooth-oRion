@@ -8,6 +8,7 @@ import {
   type Bunker,
   type NuclearPicture,
 } from "./nuclear-risk";
+import { publicFeeds } from "./feed-engine";
 
 const UA = { Accept: "application/json, text/plain, */*", "User-Agent": "SmoothOrion/1.0 (public bunker overlay)" };
 const ENDPOINTS = [
@@ -25,16 +26,17 @@ async function readOverpass(query: string) {
   let lastError: unknown;
   for (const endpoint of ENDPOINTS) {
     try {
-      const response = await fetch(endpoint, {
+      const payload = await publicFeeds.readJson({
+        id: `nuclear:${endpoint}:${query.slice(0, 80)}`,
+        url: endpoint,
+        timeoutMs: 12_000,
+        ttlMs: 10 * 60_000,
+        staleMs: 30 * 60_000,
         method: "POST",
         headers: { ...UA, "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
         body: `data=${encodeURIComponent(query)}`,
-        signal: AbortSignal.timeout(12_000),
-        cache: "no-store",
       });
-      if (response.status === 429 || response.status === 504) throw new Error(String(response.status));
-      if (!response.ok) throw new Error(String(response.status));
-      return await response.json();
+      return payload;
     } catch (error) {
       lastError = error;
     }

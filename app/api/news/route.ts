@@ -15,12 +15,17 @@ export async function GET(request: Request) {
     return NextResponse.json({ headlines: [], clusters: [], balance: [], sources: [] }, { status: 429, headers: { "Cache-Control": "no-store" } });
   }
   try {
-    if (cached && Date.now() - cached.at < 60_000) {
-      return NextResponse.json(cached.news, { headers: { "Cache-Control": "public, max-age=20" } });
-    }
-    const news = await loadHeadlines();
-    cached = { at: Date.now(), news };
-    return NextResponse.json(news, { headers: { "Cache-Control": "public, max-age=20" } });
+    const { publicFeeds } = await import("@/lib/feed-engine");
+    const packed = await publicFeeds.load({
+      id: "news:picture",
+      ttlMs: 60_000,
+      staleMs: 5 * 60_000,
+      timeoutMs: 12_000,
+      fallback: cached?.news ?? { headlines: [], clusters: [], balance: [], sources: [] },
+      load: () => loadHeadlines(),
+    });
+    cached = { at: Date.now(), news: packed.value };
+    return NextResponse.json(packed.value, { headers: { "Cache-Control": "public, max-age=20" } });
   } catch {
     return NextResponse.json({ headlines: [], clusters: [], balance: [], sources: [] }, { headers: { "Cache-Control": "no-store" } });
   }

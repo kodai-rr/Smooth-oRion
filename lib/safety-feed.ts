@@ -12,6 +12,7 @@ import {
   type SafetyPicture,
   type SafetyZone,
 } from "./safety-zones";
+import { publicFeeds } from "./feed-engine";
 
 const UA = { Accept: "application/json, text/plain, */*", "User-Agent": "SmoothOrion/1.0" };
 
@@ -32,25 +33,25 @@ let cached: { at: number; picture: SafetyPicture } | null = null;
 let pending: Promise<SafetyPicture> | null = null;
 
 async function readText(url: string, timeoutMs: number) {
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(timeoutMs),
+  return publicFeeds.readText({
+    id: `safety:${url}`,
+    url,
+    timeoutMs,
+    ttlMs: 90_000,
+    staleMs: 6 * 60_000,
     headers: UA,
-    cache: "no-store",
-    redirect: "follow",
   });
-  if (!response.ok) throw new Error(String(response.status));
-  return response.text();
 }
 
 async function readBuffer(url: string, timeoutMs: number) {
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(timeoutMs),
+  return publicFeeds.readBuffer({
+    id: `safety-bin:${url}`,
+    url,
+    timeoutMs,
+    ttlMs: 90_000,
+    staleMs: 6 * 60_000,
     headers: UA,
-    cache: "no-store",
-    redirect: "follow",
   });
-  if (!response.ok) throw new Error(String(response.status));
-  return Buffer.from(await response.arrayBuffer());
 }
 
 function unzipFirst(buffer: Buffer) {

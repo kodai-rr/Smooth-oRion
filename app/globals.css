@@ -30,6 +30,23 @@
   --card-bg: rgba(14, 18, 42, 0.84);
   --glow: rgba(99, 102, 241, 0.22);
   --scheme: dark;
+  --cyan: #38bdf8;
+  --indigo: #818cf8;
+  --violet: #a855f7;
+  --emerald: #34d399;
+  --amber: #fbbf24;
+  --coral: #fb7185;
+  --orange: #fb923c;
+  --fuchsia: #e879f9;
+  --glass: rgba(10, 14, 34, 0.78);
+  --hairline: rgba(165, 196, 255, 0.28);
+  --elev-1: 0 10px 28px rgba(2, 6, 23, 0.28);
+  --elev-2: 0 18px 44px rgba(2, 6, 23, 0.38);
+  --radius-card: 20px;
+  --space-1: 6px;
+  --space-2: 10px;
+  --space-3: 16px;
+  --space-4: 24px;
 }
 
 * { box-sizing: border-box; }
@@ -10363,12 +10380,23 @@ html[data-theme="daylight"] .pin {
   box-shadow: 0 0 16px color-mix(in srgb, currentColor 28%, transparent);
 }
 .eye-map .map-toolbar {
-  max-width: min(560px, calc(100% - 24px));
+  max-width: min(760px, calc(100% - 24px));
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
 }
 .eye-map .map-layers {
-  flex-wrap: wrap;
-  max-width: min(420px, calc(100vw - 120px));
-  border-radius: 18px;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  border-radius: 999px;
+  white-space: nowrap;
+  overflow: visible;
+}
+.eye-map .map-layers .layer-chip {
+  padding: 5px 7px;
+  font-size: 0.64rem;
+  white-space: nowrap;
+  gap: 4px;
 }
 .eye-legend,
 .eye-map.atlas .eye-legend {
@@ -10441,3 +10469,199 @@ html[data-motion="subtle"] .pin.bunker::after {
   }
   .orion-icon { transition: none; transform: none; filter: none; }
 }
+
+/* Unified flagship visual system */
+.route-overlay,
+.route-eta-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.route-eta-badge,
+.route-eta-inline {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--eta, var(--cyan)) 70%, white 10%);
+  background: rgba(8, 12, 28, 0.9);
+  color: #f8fbff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  box-shadow: 0 0 16px color-mix(in srgb, var(--eta, var(--cyan)) 35%, transparent);
+  white-space: nowrap;
+}
+.route-eta-inline {
+  position: static;
+  display: inline-flex;
+  transform: none;
+  margin: 8px 0 0;
+  --eta: var(--chip, var(--cyan));
+}
+.stage-bar {
+  padding: 18px 28px 8px;
+}
+.stage-bar h1 {
+  letter-spacing: -0.045em;
+  background: linear-gradient(90deg, #f8fbff, #bae6fd 42%, #c4b5fd);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.stage-bar .eyebrow { color: var(--cyan); }
+.card,
+.panel,
+.ops-card,
+.setup-card,
+.desk article,
+.account > .card,
+.identity,
+.link-tile,
+.appearance-card {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  background:
+    linear-gradient(180deg, rgba(125, 211, 252, 0.08), transparent 38%),
+    linear-gradient(135deg, rgba(168, 85, 247, 0.08), transparent 46%),
+    var(--glass);
+  box-shadow: var(--elev-1), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.card:hover,
+.ops-card:hover,
+.link-tile:hover,
+.desk article:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--hairline));
+  box-shadow: var(--elev-2), 0 0 24px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.primary,
+.ghost,
+.secondary,
+.desk-tones button,
+.chips button,
+.tones button {
+  border-radius: 12px;
+  transition: transform 140ms ease, box-shadow 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+.primary:hover,
+.ghost:hover,
+.secondary:hover {
+  transform: translateY(-1px);
+}
+.primary {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 88%, white), var(--accent));
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+input, textarea, select {
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+input:focus, textarea:focus, select:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.empty,
+.desk-empty,
+.ops-empty {
+  padding: 28px 8px;
+}
+.empty h2, .desk-empty {
+  background: linear-gradient(90deg, var(--cyan), var(--violet));
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+.cat-pill,
+.safety-badge,
+.stage-status span,
+.account-kicker {
+  letter-spacing: 0.08em;
+}
+.desk.studio-board {
+  gap: 18px;
+}
+.desk.studio-board article {
+  background:
+    radial-gradient(420px 180px at 0% 0%, rgba(56, 189, 248, 0.14), transparent 55%),
+    radial-gradient(360px 180px at 100% 0%, rgba(168, 85, 247, 0.14), transparent 52%),
+    var(--glass);
+}
+.desk-log article[data-role="user"] {
+  background: color-mix(in srgb, var(--cyan) 16%, rgba(8, 14, 28, 0.88));
+  border: 1px solid color-mix(in srgb, var(--cyan) 28%, transparent);
+}
+.desk-log article[data-role="assistant"] {
+  background: color-mix(in srgb, var(--violet) 14%, rgba(8, 14, 28, 0.88));
+  border: 1px solid color-mix(in srgb, var(--violet) 26%, transparent);
+}
+.stations .air-feature,
+.stations .air-cinematic,
+.stations .air-side,
+.stations .air-dock {
+  border-color: var(--hairline);
+  box-shadow: var(--elev-1);
+}
+.app[data-view="stations"] .stage-bar h1 {
+  background: linear-gradient(90deg, #f8fbff, #67e8f9, #34d399);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+.app[data-view="room"] .stage,
+.app[data-view="global"] .stage {
+  background:
+    radial-gradient(520px 220px at 100% 0%, rgba(52, 211, 153, 0.08), transparent 55%);
+}
+.gc-banner,
+.gc-rail,
+.gc-side,
+.gc-feed,
+.gc-compose {
+  border-color: var(--hairline);
+}
+.account .card,
+.appearance-card,
+.identity {
+  background:
+    radial-gradient(380px 160px at 12% 0%, rgba(56, 189, 248, 0.16), transparent 58%),
+    radial-gradient(320px 160px at 92% 8%, rgba(251, 191, 36, 0.1), transparent 55%),
+    var(--glass);
+}
+.appearance-card { padding: 18px 20px 8px; }
+.appearance-label {
+  margin: 12px 0 6px;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.accent-pill[data-accent="cyan"] { --chip: var(--cyan); }
+.accent-pill[data-accent="amber"] { --chip: var(--amber); }
+.accent-pill[data-accent="green"] { --chip: var(--emerald); }
+.accent-pill[data-accent="violet"] { --chip: var(--violet); }
+.accent-pill[data-active="true"] {
+  color: var(--chip);
+  border-color: color-mix(in srgb, var(--chip) 70%, transparent);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--chip) 28%, transparent);
+}
+.link-tile[data-on="1"] { box-shadow: 0 0 0 1px color-mix(in srgb, var(--emerald) 45%, transparent), var(--elev-1); }
+.link-tile[data-on="wait"] { box-shadow: 0 0 0 1px color-mix(in srgb, var(--amber) 40%, transparent), var(--elev-1); }
+.update-screen .card,
+.about-tabs button[aria-selected="true"] {
+  border-color: color-mix(in srgb, var(--indigo) 40%, var(--hairline));
+}
+.about-tabs button[aria-selected="true"] {
+  background: color-mix(in srgb, var(--indigo) 18%, transparent);
+  color: #eef2ff;
+}
+html[data-theme="daylight"] .stage-bar h1 {
+  background: none;
+  color: var(--text);
+}
+html[data-motion="reduced"] .route-overlay,
+html[data-motion="reduced"] .route-eta-badge {
+  animation: none;
+}
+

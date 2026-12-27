@@ -1156,6 +1156,7 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
   return (
     <div
       className={`app${phone ? " shell-android" : ""}${aside ? " rail-aside" : ""}${planet ? " observing" : ""}${view === "global" ? " view-global" : ""}${view === "dashboard" ? " view-dashboard" : ""}${view === "dashboard" || view === "eye" || view === "room" || view === "global" ? " fill" : ""}`}
+      data-view={view}
       style={!phone && !planet && !aside ? { ["--rail" as string]: `${railWidth}px` } : undefined}
     >
       <aside className="rail">
@@ -1663,7 +1664,9 @@ export default function Studio({ shell = "web" }: { shell?: "web" | "android" | 
 
         {view === "preferences" ? (
           <section className="account" aria-label="Preferences">
-            <AppearanceControls />
+            <div className="card appearance-card">
+              <AppearanceControls />
+            </div>
             <p className="account-kicker">Chat</p>
             <ChatSettings />
             <p className="account-kicker">Privacy</p>

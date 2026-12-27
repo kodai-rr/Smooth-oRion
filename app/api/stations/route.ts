@@ -39,11 +39,20 @@ export async function GET(request: Request) {
     }
     return NextResponse.json(channel, { headers: { "Cache-Control": "no-store" } });
   }
-  const list = await listChannels(sourceOf(url.searchParams.get("source")), {
-    q: url.searchParams.get("q") || "",
-    group: url.searchParams.get("group") || "",
-    offset: Number(url.searchParams.get("offset") || "0"),
-    limit: Number(url.searchParams.get("limit") || "48"),
+  const source = sourceOf(url.searchParams.get("source"));
+  const { publicFeeds } = await import("@/lib/feed-engine");
+  const packed = await publicFeeds.load({
+    id: `stations:list:${source}:${url.searchParams.get("q") || ""}:${url.searchParams.get("group") || ""}:${url.searchParams.get("offset") || "0"}:${url.searchParams.get("limit") || "48"}`,
+    ttlMs: 60_000,
+    staleMs: 10 * 60_000,
+    timeoutMs: 10_000,
+    fallback: { source, total: 0, groupTotal: 0, groups: [], genres: [], sections: [] },
+    load: () => listChannels(source, {
+      q: url.searchParams.get("q") || "",
+      group: url.searchParams.get("group") || "",
+      offset: Number(url.searchParams.get("offset") || "0"),
+      limit: Number(url.searchParams.get("limit") || "48"),
+    }),
   });
-  return NextResponse.json(list, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json(packed.value, { headers: { "Cache-Control": "no-store" } });
 }

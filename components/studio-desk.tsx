@@ -155,7 +155,7 @@ export default function StudioDesk({
   }
 
   return (
-    <section className="desk" aria-label="Studio">
+    <section className="desk studio-board" aria-label="Studio">
       <article className="desk-think">
         <header>
           <h2><Sparkles size={18} strokeWidth={1.75} /> Think</h2>

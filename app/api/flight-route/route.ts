@@ -16,8 +16,16 @@ export async function GET(request: Request) {
   const hit = cache.get(callsign);
   if (hit && Date.now() - hit.at < 30 * 60_000) return NextResponse.json(hit.route);
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(6000), headers: { Accept: "application/json" }, cache: "no-store" });
-    const route = response.ok ? routeFromStanding(await response.json().catch(() => null), callsign) : routeFromStanding(null, callsign);
+    const { publicFeeds } = await import("@/lib/feed-engine");
+    const payload = await publicFeeds.readJson({
+      id: `flight-route:${callsign}`,
+      url,
+      timeoutMs: 6000,
+      ttlMs: 30 * 60_000,
+      staleMs: 2 * 60 * 60_000,
+      headers: { Accept: "application/json" },
+    }).catch(() => null);
+    const route = routeFromStanding(payload, callsign);
     cache.set(callsign, { at: Date.now(), route });
     return NextResponse.json(route, { headers: { "Cache-Control": "no-store" } });
   } catch {

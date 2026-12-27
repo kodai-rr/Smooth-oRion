@@ -28,8 +28,10 @@ import type { SolaCam, SolaDepth } from "@/lib/sola-view";
 import { LEGEND, drawFa, iconFor, iconTurn, inkFor } from "./eye-icons";
 import { NuclearOverlay } from "./nuclear-overlay";
 import { LAYER_ICON, OrionIcon, pinSvgMarkup } from "./orion-icons";
+import { RouteOverlay } from "./route-overlay";
 import { SafetyOverlay } from "./safety-overlay";
 import { SolaCrumb } from "./sola-crumb";
+import type { RouteTrack } from "@/lib/route-eta";
 
 const CAMERA_POP = { width: 260, height: 292 };
 const MAX_ZOOM = 18;
@@ -233,14 +235,14 @@ function ensureOverlays(map: MapLibreMap) {
     id: "sola-routes",
     type: "line",
     source: "sola-routes",
-    paint: { "line-color": "#f3c56b", "line-width": 2, "line-dasharray": [2, 1.4] },
+    paint: { "line-color": "#fb923c", "line-width": 2.2, "line-opacity": 0.28, "line-dasharray": [2, 1.4] },
   });
   map.addLayer({
     id: "sola-trails",
     type: "line",
     source: "sola-trails",
     paint: {
-      "line-color": ["case", ["boolean", ["get", "hot"], false], "#083344", "rgba(8, 51, 68, 0.72)"],
+      "line-color": ["case", ["boolean", ["get", "hot"], false], "#7dd3fc", "rgba(56, 189, 248, 0.35)"],
       "line-width": ["case", ["boolean", ["get", "hot"], false], 3.2, 2.2],
     },
   });
@@ -249,7 +251,7 @@ function ensureOverlays(map: MapLibreMap) {
     type: "line",
     source: "sola-vectors",
     paint: {
-      "line-color": ["case", ["boolean", ["get", "hot"], false], "#3b1d00", "#7a3e00"],
+      "line-color": ["case", ["boolean", ["get", "hot"], false], "#e0f2fe", "#38bdf8"],
       "line-width": ["case", ["boolean", ["get", "hot"], false], 2.8, 2],
     },
   });
@@ -326,6 +328,7 @@ export default function EyeMap({
   routes = [],
   trails = [],
   vectors = [],
+  tracks = [],
   selectedId,
   wide: _wide = false,
   showGrid = false,
@@ -376,6 +379,7 @@ export default function EyeMap({
   routes?: { id: string; points: { lat: number; lon: number }[] }[];
   trails?: { id: string; points: { lat: number; lon: number }[]; hot?: boolean }[];
   vectors?: { id: string; from: { lat: number; lon: number }; to: { lat: number; lon: number }; hot?: boolean }[];
+  tracks?: RouteTrack[];
   selectedId: string | null;
   wide?: boolean;
   showGrid?: boolean;
@@ -853,6 +857,7 @@ export default function EyeMap({
       <div ref={canvasHost} className="eye-map-canvas" />
       <SafetyOverlay map={ready ? mapRef.current : null} zones={safetyZones} active={Boolean(safetyOn && ready)} />
       <NuclearOverlay map={ready ? mapRef.current : null} zones={nuclearZones} bunkers={bunkers} nuclearOn={Boolean(nuclearOn && ready)} bunkersOn={Boolean(bunkersOn && ready)} />
+      <RouteOverlay map={ready ? mapRef.current : null} tracks={tracks} active={Boolean(ready && atlas)} />
       {onSolaBack && onSolaDepth ? (
         <SolaCrumb depth="ground" world="Earth" onBack={onSolaBack} onDepth={onSolaDepth} showPill={false} />
       ) : null}

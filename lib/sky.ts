@@ -1,4 +1,5 @@
 import { telescopeFixes } from "./eye";
+import { publicFeeds } from "./feed-engine";
 import type { CometOrbit } from "./kepler";
 
 export type SkyApproach = {
@@ -27,13 +28,13 @@ const COMETS = ["1P", "2P", "9P", "21P", "29P", "46P", "67P", "81P", "96P", "103
 let cached: { at: number; feed: SkyFeed } | null = null;
 
 async function readJson(url: string, timeoutMs: number) {
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: { Accept: "application/json", "User-Agent": "SmoothOrion/1.0" },
-    cache: "no-store",
+  return publicFeeds.readJson({
+    id: `sky:${url}`,
+    url,
+    timeoutMs,
+    ttlMs: 15 * 60_000,
+    staleMs: 60 * 60_000,
   });
-  if (!response.ok) throw new Error(String(response.status));
-  return response.json() as Promise<unknown>;
 }
 
 function dayStamp(date: Date) {
@@ -80,13 +81,15 @@ async function loadApproaches(): Promise<SkyApproach[]> {
 }
 
 async function loadTelescopes(): Promise<SkyTelescope[]> {
-  const response = await fetch("https://celestrak.org/NORAD/elements/gp.php?GROUP=science&FORMAT=tle", {
-    signal: AbortSignal.timeout(8000),
-    headers: { Accept: "text/plain", "User-Agent": "SmoothOrion/1.0" },
-    cache: "no-store",
+  const text = await publicFeeds.readText({
+    id: "sky:telescopes",
+    url: "https://celestrak.org/NORAD/elements/gp.php?GROUP=science&FORMAT=tle",
+    timeoutMs: 8000,
+    ttlMs: 15 * 60_000,
+    staleMs: 60 * 60_000,
+    headers: { Accept: "text/plain" },
   });
-  if (!response.ok) throw new Error(String(response.status));
-  return telescopeFixes(await response.text());
+  return telescopeFixes(text);
 }
 
 export async function skyFeed(): Promise<SkyFeed> {

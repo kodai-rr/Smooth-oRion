@@ -5,6 +5,15 @@ import { PanelLeft, PanelLeftClose } from "lucide-react";
 import { cameraMarkers, cameraStillUrl } from "@/lib/broadcast";
 import { EYE_BOXES, EYE_LAYERS, type EyePicture, type Marker, type SignalLayer } from "@/lib/eye";
 import { altitudeBand, appendTrail, headingPoint, type FlightRoute, type TrackPoint } from "@/lib/flight-track";
+import {
+  flightEtaLabel,
+  launchEtaLabel,
+  launchTrajectory,
+  orbitPoints,
+  satelliteEtaLabel,
+  shipEtaLabel,
+  type RouteTrack,
+} from "@/lib/route-eta";
 import { MAP_STYLES, focusZoom, type MapStyle } from "@/lib/map-tiles";
 import { SEA_LANES, laneMarkers } from "@/lib/lanes";
 import { cometLoop, cometPlace, span as orbitSpan } from "@/lib/kepler";
@@ -119,6 +128,7 @@ export default function Eye({
   const seenLive = useRef(new Set<string>());
   const livePrimed = useRef(false);
   const trailBook = useRef(new Map<string, TrackPoint[]>());
+  const inspectRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (document.querySelector(".app.shell-android")) setPanels(false);
     setSoundOn(safetySoundOn());
@@ -330,6 +340,79 @@ export default function Eye({
       return [{ id: marker.id, points, hot: marker.id === hotId }];
     });
   }, [visible, flightTrails, hotId, trailTick]);
+  const routeTracks = useMemo(() => {
+    const tracks: RouteTrack[] = [];
+    if (layers.has("lane")) {
+      for (const lane of SEA_LANES) {
+        const ship = ships.find((item) => item.id === lane.id);
+        tracks.push({
+          id: lane.id,
+          layer: "lane",
+          points: lane.points,
+          heading: ship?.heading,
+          knots: 18,
+          speedMs: 9.26,
+          eta: ship ? shipEtaLabel(lane.points, ship, 18) : undefined,
+          hot: hotId === lane.id,
+        });
+      }
+    }
+    for (const marker of visible) {
+      if ((marker.layer === "flight" || marker.layer === "military") && (flightTrails || vectorsOn)) {
+        const trail = trailBook.current.get(marker.id) ?? [];
+        const ahead = marker.heading != null ? headingPoint(marker.lat, marker.lon, marker.heading, marker.id === hotId ? 86 : 42) : null;
+        const filed = marker.id === picked?.id && route?.found
+          ? route.airports.map((airport) => ({ lat: airport.lat, lon: airport.lon }))
+          : [];
+        const points = filed.length > 1
+          ? filed
+          : [...trail, { lat: marker.lat, lon: marker.lon }, ...(ahead ? [ahead] : [])];
+        if (points.length < 2) continue;
+        const dest = filed.length > 1 ? filed[filed.length - 1] : ahead;
+        tracks.push({
+          id: `track-${marker.id}`,
+          layer: marker.layer === "military" ? "military" : "flight",
+          points,
+          heading: marker.heading,
+          speedMs: marker.speed,
+          eta: flightEtaLabel({
+            from: { lat: marker.lat, lon: marker.lon },
+            to: dest,
+            path: filed.length > 1 ? filed : undefined,
+            speedMs: marker.speed,
+          }),
+          hot: marker.id === hotId,
+        });
+      }
+      if (marker.layer === "launch") {
+        tracks.push({
+          id: `track-${marker.id}`,
+          layer: "launch",
+          points: launchTrajectory(marker.lat, marker.lon, marker.heading ?? 78),
+          heading: marker.heading ?? 78,
+          epoch: marker.epoch,
+          eta: launchEtaLabel(marker.epoch),
+          hot: marker.id === hotId,
+        });
+      }
+      if (marker.layer === "satellite" && marker.orbit && marker.orbit.length > 1 && (!marker.detail.startsWith("starlink") || marker.id === hotId)) {
+        tracks.push({
+          id: `track-${marker.id}`,
+          layer: "satellite",
+          points: orbitPoints(marker.orbit),
+          heading: marker.heading,
+          periodMin: marker.period,
+          epoch: marker.epoch,
+          eta: satelliteEtaLabel(marker.period, marker.epoch, tick),
+          hot: marker.id === hotId,
+        });
+      }
+    }
+    return tracks;
+  }, [visible, layers, ships, flightTrails, vectorsOn, hotId, picked, route, trailTick, tick]);
+  const pickedEta = picked
+    ? routeTracks.find((track) => track.id === picked.id || track.id === `track-${picked.id}`)?.eta ?? null
+    : null;
   const vectorLines = useMemo(() => {
     if (!vectorsOn) return [];
     const lines = visible.flatMap((marker) => {
@@ -498,6 +581,9 @@ export default function Eye({
     setPane("inspector");
     setPanels(true);
   };
+  useEffect(() => {
+    if (inspectRef.current) inspectRef.current.scrollTop = 0;
+  }, [picked?.id, pickedSafety?.id, pickedNuclear?.id, pickedBunker?.id, pane, sheet]);
 
   useEffect(() => {
     const parsed = parseSolaQuery(window.location.search);
@@ -617,6 +703,7 @@ export default function Eye({
           ]}
           trails={trailLines}
           vectors={vectorLines}
+          tracks={routeTracks}
           showGrid={gridOn}
           showRings={ringsOn}
           mapStyle={mapStyle}
@@ -890,6 +977,7 @@ export default function Eye({
           </div>
           ) : (
           <aside
+            ref={inspectRef}
             className="tracker-sheet"
             data-layer={pickedBunker ? "bunker" : pickedNuclear ? "nuclear" : pickedSafety ? "safety" : picked?.layer ?? ""}
             data-level={pickedNuclear?.tier ?? pickedSafety?.level ?? ""}
@@ -986,6 +1074,7 @@ export default function Eye({
                   {picked ? <p className="cat-pill" data-layer={picked.layer}>{LAYER_LABEL[picked.layer]}</p> : null}
                   <h2>{focus.title}</h2>
                   <p>{focus.detail}</p>
+                  {pickedEta ? <p className="route-eta-inline">{pickedEta}</p> : null}
                   {picked && picked.layer === "camera" && picked.still ? (
                     <div className="camera-hud">
                       <img src={cameraStillUrl(picked.still, cameraStamp)} alt={picked.title} />
@@ -999,6 +1088,7 @@ export default function Eye({
                         <div><dt>Route</dt><dd>{route?.found ? route.label : "Route airports are not broadcast"}</dd></div>
                         <div><dt>Altitude</dt><dd>{picked.alt != null ? `${picked.alt.toLocaleString()} m` : "—"}</dd></div>
                         <div><dt>Ground speed</dt><dd>{picked.speed != null ? `${picked.speed} m/s` : "—"}</dd></div>
+                        <div><dt>ETA</dt><dd>{pickedEta || "—"}</dd></div>
                         <div><dt>Heading</dt><dd>{picked.heading != null ? `${picked.heading}°` : "—"}</dd></div>
                         <div><dt>Vertical rate</dt><dd>{picked.vertical != null ? `${picked.vertical} m/s` : "—"}</dd></div>
                         <div><dt>Country</dt><dd>{picked.country || "Not broadcast"}</dd></div>

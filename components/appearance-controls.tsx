@@ -25,7 +25,7 @@ export default function AppearanceControls({ compact = false }: { compact?: bool
       <p className="appearance-label">Accent</p>
       <div className="tracker-pills" role="group" aria-label="Accent colour">
         {(["cyan", "amber", "green", "violet"] as const).map((accent) => (
-          <button key={accent} type="button" className="ghost" data-active={look.accent === accent} onClick={() => update({ accent })}>
+          <button key={accent} type="button" className="ghost accent-pill" data-accent={accent} data-active={look.accent === accent} onClick={() => update({ accent })}>
             {accent}
           </button>
         ))}
