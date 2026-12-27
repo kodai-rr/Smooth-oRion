@@ -27,6 +27,7 @@ if (desktop) {
   await run(process.execPath, ["scripts/build-android-web.mjs", "shell/www", "desktop/web/main.tsx"]);
   await access(path.join(root, "shell/www/index.html"));
   await access(path.join(root, "shell/www/app.js"));
+  await access(path.join(root, "shell/www/maplibre/maplibre-gl-worker.mjs"));
 }
 
 const built = [];
