@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const { createShellServer, postHttps, getHttps, downloadOfficial, SHELL_PORT } = require("./serve.cjs");
 const { officialRelease, studioPage } = require("./release-check.cjs");
 const { attachIdentity, attachSession } = require("./identity-store.cjs");
+const { windowsRestartScript } = require("./windows-restart.cjs");
 
 let window;
 let server;
@@ -130,19 +131,7 @@ function stageRestart(dest) {
       throw new Error("The update could not be applied in place.");
     }
     const script = path.join(updates, "restart.bat");
-    writeRestart(script, [
-      "@echo off",
-      `set WAIT=${process.pid}`,
-      ":loop",
-      "tasklist /FI \"PID eq %WAIT%\" | find \"%WAIT%\" >nul",
-      "if %ERRORLEVEL%==0 (",
-      "  timeout /t 1 /nobreak >nul",
-      "  goto loop",
-      ")",
-      `"${dest}" /S`,
-      `start "" "${process.execPath}"`,
-      "",
-    ].join("\r\n"));
+    writeRestart(script, windowsRestartScript(process.pid, dest, process.execPath));
     handOff("cmd.exe", ["/d", "/c", script]);
     return;
   }
@@ -300,6 +289,16 @@ if (!locked) {
         return;
       }
       report({ phase: "install", progress: 100, log: "Closing Smooth Orion to install the update. It will open again." });
+      const installerPath = feed.installerPath;
+      if (windowsInstalled() && typeof installerPath === "string" && path.extname(installerPath).toLowerCase() === ".exe") {
+        try {
+          stageRestart(installerPath);
+        } catch (error) {
+          const message = error instanceof Error && error.message ? error.message : "The update did not apply.";
+          report({ phase: "failed", progress: 100, log: message, error: true, done: true });
+        }
+        return;
+      }
       feed.quitAndInstall(true, true);
     });
     ipcMain.on("orion-install", (event, url) => {

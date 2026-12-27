@@ -28,6 +28,7 @@ module.exports = {
     "desktop/address-seal.cjs",
     "desktop/serve.cjs",
     "desktop/release-check.cjs",
+    "desktop/windows-restart.cjs",
     "node_modules/@noble/ciphers/**",
     "node_modules/@noble/hashes/**",
     "node_modules/@noble/curves/**",
